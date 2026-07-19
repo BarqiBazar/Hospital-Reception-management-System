@@ -61,11 +61,14 @@ npm run start
 
 ## Building installers
 ```bash
-npm run dist          # Windows (.exe) — run in each app folder
-npm run dist:mac      # macOS (.dmg) — must be run ON macOS
+npm run dist          # Windows (.exe)      — run in each app folder
+npm run dist:mac      # macOS (.dmg)        — must be run ON macOS
+npm run dist:linux    # Linux (.AppImage/.deb) — must be run ON Linux
 ```
-Installer binaries are **not** committed (see `.gitignore`). See `Software Release/` for the user
-setup + working guides, and `development-utils/LAN-Server-Client-Setup.md` for LAN deployment.
+Each platform's installer must be built **on that platform** (electron-builder needs the OS's own
+packaging tools; the server app also has a native DB module that compiles per-OS). Installer binaries
+are **not** committed (see `.gitignore`). See `Software Release/` for the user setup + working guides,
+and `development-utils/LAN-Server-Client-Setup.md` for LAN deployment.
 
 ## Docs
 See **`development-utils/`** (start with its `README.md`): PRD, Architecture, Rules, Phases, Design,

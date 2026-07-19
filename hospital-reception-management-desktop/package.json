@@ -10,6 +10,7 @@
     "pack": "electron-builder --dir",
     "dist": "electron-builder build --win --publish never",
     "dist:mac": "electron-builder build --mac --publish never",
+    "dist:linux": "electron-builder build --linux --publish never",
     "dist:signed": "powershell -ExecutionPolicy Bypass -File scripts/dist-signed.ps1"
   },
   "build": {
@@ -75,7 +76,8 @@
         "AppImage",
         "deb"
       ],
-      "icon": "./assets/logo.png"
+      "icon": "./assets/logo.png",
+      "category": "Office"
     },
     "nsis": {
       "oneClick": false,
