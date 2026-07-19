@@ -5,9 +5,10 @@ import { printElement } from "@/utils/printReceipt";
 import { FeeReceipt } from "./FeeReceipt";
 import { PrescriptionSlip } from "./PrescriptionSlip";
 
+// Slip first (the doctor's pad the patient carries in), Invoice second (fee/payment record).
 const DOC_OPTIONS = [
-  { label: "Invoice", value: "receipt", icon: "pi pi-receipt", sub: "Fee / payment" },
   { label: "Prescription Slip", value: "slip", icon: "pi pi-file-edit", sub: "Doctor's pad" },
+  { label: "Invoice", value: "receipt", icon: "pi pi-receipt", sub: "Fee / payment" },
 ];
 
 /**
@@ -16,11 +17,11 @@ const DOC_OPTIONS = [
  * both, then mark the collection Received on Done.
  */
 export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose, onNew, onDone, doneBusy }) => {
-  const [doc, setDoc] = useState("receipt");
+  const [doc, setDoc] = useState("slip");
   const viewRef = useRef(null);
   const bothRef = useRef(null);
 
-  useEffect(() => { if (visible) setDoc("receipt"); }, [visible]);
+  useEffect(() => { if (visible) setDoc("slip"); }, [visible]);
 
   const printCurrent = () => printElement(viewRef.current, doc === "slip" ? "Prescription Slip" : "Invoice");
   const printBoth = () => printElement(bothRef.current, "Documents");
@@ -32,8 +33,10 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
       visible={visible}
       onHide={onClose}
       modal
+      maximizable
       draggable={false}
-      style={{ width: "74rem", maxWidth: "97vw" }}
+      style={{ width: "90rem", maxWidth: "98vw" }}
+      breakpoints={{ "1400px": "96vw" }}
       contentStyle={{ paddingTop: "1rem" }}
       header={<span className="flex items-center gap-2" style={{ color: "#16a34a" }}><i className="pi pi-check-circle" /> {title}</span>}
     >
@@ -77,10 +80,11 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
           </div>
         </div>
 
-        {/* ===== RIGHT — document preview ===== */}
-        <div className="flex-1 min-w-0 print-backdrop" style={{ maxHeight: "72vh", overflow: "auto" }}>
-          <div id="recipt-content">
-            <div key={doc} className="hms-swap doc-sheet" ref={viewRef}>
+        {/* ===== RIGHT — document preview (centered paper on a soft backdrop) ===== */}
+        <div className="flex-1 min-w-0 print-backdrop rounded-xl" style={{ maxHeight: "80vh", overflow: "auto", background: "#f1f5f9", padding: "18px" }}>
+          <div id="recipt-content" className="flex justify-center">
+            <div key={doc} className="hms-swap doc-sheet" ref={viewRef}
+              style={{ background: "#fff", boxShadow: "0 6px 24px rgba(15,23,42,0.12)", borderRadius: 6, padding: "22px 26px", width: "100%", maxWidth: 420 }}>
               {doc === "receipt" ? <FeeReceipt transaction={transaction} /> : <PrescriptionSlip transaction={transaction} />}
             </div>
           </div>

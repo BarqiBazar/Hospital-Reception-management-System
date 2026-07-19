@@ -181,7 +181,7 @@ async function buildSeed(hash, uuid, nowIso) {
     clinicContactNumber: "05823-920001",
     clinicSecondContactNumber: "",
     logo: "",
-    receiptFooter: "Government of AJK — Health Department",
+    receiptFooter: "Government of AJK - Health Department",
     hospitalFee: 20,
     appointmentGap: 5, appointmentStartTime: "09:00", appointmentEndTime: "16:00",
     createdAt: nowIso,
