@@ -1,0 +1,420 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App.jsx";
+import "@/assets/css/index.css";
+import "@/assets/css/layout/layout.scss";
+
+import { PrimeReactProvider } from "primereact/api";
+import "primereact/resources/themes/lara-light-blue/theme.css";
+import "primereact/resources/primereact.min.css";
+import "primeicons/primeicons.css";
+import ErrorBoundary from "./providers/ErrorBoundary.jsx";
+import ErrorPage from "./pages/Error/ErrorPage.jsx";
+import { createHashRouter, RouterProvider } from "react-router-dom";
+import SettingsProvider from "./providers/SettingsProvider.jsx";
+import { AuthLayout } from "./components/index.js";
+
+import {
+  AdminLogin,
+  Home,
+  StaffLogin,
+  AddStaff,
+  Staff,
+  Settings,
+  AddAppointment,
+  AddExpense,
+  ViewExpenses,
+  ViewPatients,
+  ViewAppoinments,
+  Transactions,
+  SalesSummary,
+  CreateDoctor,
+  DoctorsIndex,
+  CreateOpd,
+  OpdsIndex,
+  CreateVisitCategory,
+  VisitCategoriesIndex,
+  CreateLabTest,
+  LabTestsIndex,
+  CreateLocation,
+  LocationsIndex,
+  FeeCollectionPage,
+  LabCollectionPage,
+  HealthCardPage,
+  DashboardPage,
+  ReconciliationPage,
+  DoctorSchedulePage,
+  HospitalSetupPage,
+  PrinterPage,
+  StaffOverviewPage,
+  SystemPage,
+  CollectionsPage,
+  ConfigurationPage,
+} from "./pages/index.js";
+import Layout from "./Layout.jsx";
+import CreateExpenseCategoryPage from "./pages/expensecategories/create.jsx";
+import ExpenseCategoriesIndex from "./pages/expensecategories/index.jsx";
+import GlobalToastProvider from "./providers/GlobalToastProvider.jsx";
+import CreatePatientPage from "./pages/patients/create.jsx";
+import QueueIndex from "./pages/queue/index.jsx";
+
+const router = createHashRouter([
+  {
+    path: "/",
+    element: <App />,
+    errorElement: <ErrorPage />,
+    children: [
+      {
+        path: "/admin/login",
+        element: (
+          <AuthLayout path="/admin/login">
+            <AdminLogin />
+          </AuthLayout>
+        ),
+        errorElement: <ErrorPage />,
+      },
+      {
+        path: "/staff/login",
+        element: (
+          <AuthLayout path="/staff/login">
+            <StaffLogin />
+          </AuthLayout>
+        ),
+        errorElement: <ErrorPage />,
+      },
+      {
+        path: "/",
+        element: <Layout />,
+        errorElement: <ErrorPage />,
+        children: [
+          {
+            path: "/",
+            element: (
+              <AuthLayout path="/">
+                <Home />
+              </AuthLayout>
+            ),
+            errorElement: <ErrorPage />,
+          },
+          {
+            path: "/staff",
+            element: (
+              <AuthLayout path="/staff">
+                <Staff />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/staff/create",
+            element: (
+              <AuthLayout path="/staff/create">
+                <AddStaff />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/doctor/create",
+            element: (
+              <AuthLayout path="/doctor/create">
+                <CreateDoctor />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/doctors",
+            element: (
+              <AuthLayout path="/doctors">
+                <DoctorsIndex />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/doctor-schedule",
+            element: (
+              <AuthLayout path="/doctor-schedule">
+                <DoctorSchedulePage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/hospital-setup",
+            element: (
+              <AuthLayout path="/hospital-setup">
+                <HospitalSetupPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/printer",
+            element: (
+              <AuthLayout path="/printer">
+                <PrinterPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/staff-overview",
+            element: (
+              <AuthLayout path="/staff-overview">
+                <StaffOverviewPage />
+              </AuthLayout>
+            ),
+          },
+
+          {
+            path: "/opd/create",
+            element: (
+              <AuthLayout path="/opd/create">
+                <CreateOpd />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/opds",
+            element: (
+              <AuthLayout path="/opds">
+                <OpdsIndex />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/visitcategory/create",
+            element: (
+              <AuthLayout path="/visitcategory/create">
+                <CreateVisitCategory />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/visitcategories",
+            element: (
+              <AuthLayout path="/visitcategories">
+                <VisitCategoriesIndex />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/labtest/create",
+            element: (
+              <AuthLayout path="/labtest/create">
+                <CreateLabTest />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/labtests",
+            element: (
+              <AuthLayout path="/labtests">
+                <LabTestsIndex />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/location/create",
+            element: (
+              <AuthLayout path="/location/create">
+                <CreateLocation />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/locations",
+            element: (
+              <AuthLayout path="/locations">
+                <LocationsIndex />
+              </AuthLayout>
+            ),
+          },
+
+          {
+            path: "/collections",
+            element: (
+              <AuthLayout path="/collections">
+                <CollectionsPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/configuration",
+            element: (
+              <AuthLayout path="/configuration">
+                <ConfigurationPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/feecollection",
+            element: (
+              <AuthLayout path="/feecollection">
+                <FeeCollectionPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/labcollection",
+            element: (
+              <AuthLayout path="/labcollection">
+                <LabCollectionPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/healthcard",
+            element: (
+              <AuthLayout path="/healthcard">
+                <HealthCardPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/dashboard",
+            element: (
+              <AuthLayout path="/dashboard">
+                <DashboardPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/reconciliation",
+            element: (
+              <AuthLayout path="/reconciliation">
+                <ReconciliationPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/system",
+            element: (
+              <AuthLayout path="/system">
+                <SystemPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/appointments",
+            element: (
+              <AuthLayout path="/appointments">
+                <ViewAppoinments />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/appointment/create",
+            element: (
+              <AuthLayout path="/appointment/create">
+                <AddAppointment />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/patients",
+            element: (
+              <AuthLayout path="/patients">
+                <ViewPatients />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/patient/create",
+            element: (
+              <AuthLayout path="/patient/create">
+                <CreatePatientPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/settings",
+            element: (
+              <AuthLayout path="/settings">
+                <Settings />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/transactions",
+            element: (
+              <AuthLayout path="/transactions">
+                <Transactions />
+              </AuthLayout>
+            ),
+            errorElement: <ErrorPage />,
+          },
+          {
+            path: "/queue",
+            element: (
+              <AuthLayout path="/queue">
+                <QueueIndex />
+              </AuthLayout>
+            ),
+            errorElement: <ErrorPage />,
+          },
+          {
+            path: "/expensecategory/create",
+            element: (
+              <AuthLayout path="/expensecategory/create">
+                <CreateExpenseCategoryPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/expensecategories",
+            element: (
+              <AuthLayout path="/expensecategories">
+                <ExpenseCategoriesIndex />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/expense/create",
+            element: (
+              <AuthLayout path="/expense/create">
+                <AddExpense />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/expenses",
+            element: (
+              <AuthLayout path="/expenses">
+                <ViewExpenses />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/report/salesummary",
+            element: (
+              <AuthLayout path="/report/salesummary">
+                <SalesSummary />
+              </AuthLayout>
+            ),
+          },
+        ],
+      },
+    ],
+  },
+]);
+
+createRoot(document.getElementById("root")).render(
+  <ErrorBoundary>
+    <PrimeReactProvider>
+      <StrictMode>
+        <SettingsProvider>
+          <GlobalToastProvider>
+            <RouterProvider router={router} />
+          </GlobalToastProvider>
+        </SettingsProvider>
+      </StrictMode>
+    </PrimeReactProvider>
+  </ErrorBoundary>
+);
+
+// Fade out and remove the branded boot splash once the app has mounted (smooth hand-off).
+const splash = document.getElementById("app-splash");
+if (splash) {
+  requestAnimationFrame(() => {
+    setTimeout(() => {
+      splash.classList.add("hide");
+      setTimeout(() => splash.remove(), 500);
+    }, 350);
+  });
+}

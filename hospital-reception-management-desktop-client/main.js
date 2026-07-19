@@ -1,0 +1,483 @@
+const setupEvents = require("./installers/setupEvents");
+if (setupEvents.handleSquirrelEvent()) {
+  return;
+}
+
+const { app, BrowserWindow, screen, ipcMain, dialog, Menu, shell } = require("electron");
+const path = require("path");
+const fs = require("fs");
+const os = require("os");
+const { logInfo, logError, getLogPath } = require("./logger");
+
+// -------------------------------
+// App-scoped state
+// -------------------------------
+let store;
+let mainWindow;
+
+// -------------------------------
+// Paths
+// -------------------------------
+let appDataPath;
+if (process.platform === "win32") {
+  appDataPath = path.join(process.env.APPDATA, "clinic-management-system-client", "client");
+} else {
+  appDataPath = path.join(os.homedir(), ".clinic-management-system-client", "client");
+}
+// (Kept for compatibility if referenced elsewhere; not used here)
+const serverUrlFile = path.join(appDataPath, "serverUrl.json");
+
+// -------------------------------
+// Electron-Store helpers
+// -------------------------------
+async function ensureStore() {
+  if (!store) await loadStore();
+}
+
+async function loadStore() {
+  try {
+    const { default: Store } = await import("electron-store");
+    store = new Store();
+    logInfo("electron-store initialized");
+  } catch (error) {
+    logError(`Error loading electron-store: ${error.message}`);
+    throw error;
+  }
+}
+
+function saveServerUrl(serverIp) {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    const normalized =
+      typeof serverIp === "string" ? serverIp.trim().replace(/\/+$/g, "") : "";
+    if (!normalized) {
+      logInfo("saveServerUrl called with empty/undefined value; ignoring.");
+      return;
+    }
+    console.log("Saving Server URL:", normalized);
+
+    store.set("serverUrl", normalized);
+    // Force sync and verify
+    const verify = store.get("serverUrl", "");
+    if (verify !== normalized) {
+      console.log("Verification mismatch:", verify, "vs", normalized);
+      logError("Server URL verification mismatch after saving.");
+    } else {
+      logInfo(`Server URL saved and verified: ${normalized}`);
+    }
+  } catch (error) {
+    logError(`Error saving server URL: ${error.message}`);
+  }
+}
+
+function getServerUrl() {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    const serverUrl = store.get("serverUrl", "");
+    logInfo(`Retrieved Server URL: ${serverUrl}`);
+    return serverUrl;
+  } catch (error) {
+    logError(`Error retrieving server URL: ${error.message}`);
+    return "";
+  }
+}
+
+function saveUserData(userData) {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    store.set("userData", userData || null); // store object directly
+    logInfo("User data saved");
+  } catch (e) {
+    logError(`saveUserData failed: ${e.message}`);
+  }
+}
+
+function getUserData() {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    const userData = store.get("userData", null);
+    if (!userData) logInfo("No user data found");
+    return userData;
+  } catch (e) {
+    logError(`getUserData failed: ${e.message}`);
+    return null;
+  }
+}
+
+function deleteUserData() {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    store.delete("userData");
+    logInfo("User data deleted");
+  } catch (e) {
+    logError(`deleteUserData failed: ${e.message}`);
+  }
+}
+
+function saveClientSettings(clientSettings) {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    store.set("clientSettings", clientSettings || null);
+    logInfo("Client settings saved");
+  } catch (e) {
+    logError(`saveClientSettings failed: ${e.message}`);
+  }
+}
+
+function getClientSettings() {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    const s = store.get("clientSettings", null);
+    if (!s) logInfo("No Client Settings Found...");
+    return s;
+  } catch (e) {
+    logError(`getClientSettings failed: ${e.message}`);
+    return null;
+  }
+}
+
+// -------------------------------
+// Menu (optional)
+// -------------------------------
+function createCustomMenu() {
+  const menuTemplate = [
+    {
+      label: "Support",
+      submenu: [
+        { label: "Check for Updates", click: () => logInfo("Todo - Implement Check for updates") },
+        { label: "Report an Issue", click: () => logInfo("Todo - Implement Reporting") },
+        {
+          label: "Toggle Developer Tools",
+          accelerator: "Ctrl+Shift+I",
+          click: (_menuItem, focusedWindow) => focusedWindow && focusedWindow.webContents.toggleDevTools(),
+        },
+      ],
+    },
+  ];
+  const customMenu = Menu.buildFromTemplate(menuTemplate);
+  Menu.setApplicationMenu(customMenu);
+}
+
+// -------------------------------
+// Window
+// -------------------------------
+function createWindow() {
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width, height } = primaryDisplay.workAreaSize;
+
+  mainWindow = new BrowserWindow({
+    width,
+    height,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, "preload.js"),
+      devTools: true,
+    },
+    autoHideMenuBar: false,
+    frame: true,
+    fullscreen: false,
+    resizable: true,
+    maximizable: true,
+    minimizable: true,
+    icon: path.join(__dirname, "assets", "icon.ico"),
+  });
+
+  // Security hardening for navigation/popups
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (e, targetUrl) => {
+    const isFile = targetUrl.startsWith("file://");
+    if (!isFile) e.preventDefault();
+  });
+
+  // Initially load the loading screen
+  mainWindow.loadFile("loading.html");
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+}
+
+async function switchToMainContent() {
+  const indexPath = path.join(__dirname, "interface", "dist", "index.html");
+  if (!fs.existsSync(indexPath)) {
+    const msg = `Index file not found at ${indexPath}`;
+    logError(msg);
+    throw new Error(msg);
+  }
+  await mainWindow.loadFile(indexPath);
+}
+
+// -------------------------------
+// Dialog helper
+// -------------------------------
+function showErrorDialog(message) {
+  dialog.showErrorBox("Error", message);
+}
+
+// -------------------------------
+// Single instance lock (safer)
+// -------------------------------
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
+
+// -------------------------------
+// App lifecycle
+// -------------------------------
+app.whenReady().then(async () => {
+  createWindow();
+
+  try {
+    await loadStore();
+    // createCustomMenu();
+    await switchToMainContent();
+  } catch (error) {
+    logError(`Error during app initialization: ${error.message}`);
+    if (error?.stack) logError(error.stack);
+    showErrorDialog(`Failed to initialize app: ${error.message}`);
+    app.quit();
+  }
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});
+
+// -------------------------------
+// IPC handlers
+// -------------------------------
+ipcMain.handle("save-client-settings", async (_evt, clientSettings) => {
+  try {
+    await ensureStore();
+    saveClientSettings(clientSettings);
+    return { success: true };
+  } catch (error) {
+    logError(`Error saving client settings: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("get-client-settings", async () => {
+  try {
+    await ensureStore();
+    return getClientSettings();
+  } catch (error) {
+    logError(`Error Getting Client Settings: ${error.message}`);
+    return null;
+  }
+});
+
+ipcMain.handle("save-user-data", async (_evt, userData) => {
+  try {
+    await ensureStore();
+    saveUserData(userData);
+    return { success: true };
+  } catch (error) {
+    logError(`Error saving user data: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("get-user-data", async () => {
+  try {
+    await ensureStore();
+    return getUserData();
+  } catch (error) {
+    logError(`Error getting user data: ${error.message}`);
+    return null;
+  }
+});
+
+ipcMain.handle("delete-user-data", async () => {
+  try {
+    await ensureStore();
+    deleteUserData();
+    return { success: true };
+  } catch (error) {
+    logError(`Error deleting user data: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("save-server-url", async (_event, serverIp) => {
+  try {
+    await ensureStore();
+    saveServerUrl(serverIp);
+    // Return confirmation for front-end
+    const confirmed = getServerUrl();
+    return { success: true, saved: confirmed };
+  } catch (error) {
+    logError(`Error saving server url: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("get-server-url", async () => {
+  try {
+    await ensureStore();
+    return getServerUrl();
+  } catch (error) {
+    logError(`Error getting server url: ${error.message}`);
+    return "";
+  }
+});
+
+ipcMain.handle("get-log-path", () => {
+  try {
+    return typeof getLogPath === "function" ? getLogPath() : null;
+  } catch (e) {
+    logError(`Error getting log path: ${e.message}`);
+    return null;
+  }
+});
+
+// Open an external URL (e.g. the developer's website) in the user's default browser — never in-app.
+ipcMain.handle("open-external", async (_evt, url) => {
+  try {
+    if (typeof url === "string" && /^https?:\/\//i.test(url)) { await shell.openExternal(url); return true; }
+    return false;
+  } catch (e) {
+    logError(`Error opening external url: ${e.message}`);
+    return false;
+  }
+});
+
+// Auto-discover the HRMS server on the LAN by scanning the local /24 subnet(s) on the HRMS port.
+// Returns { url, self } — `self:true` means this machine is the server (localhost).
+ipcMain.handle("discover-server", async () => {
+  const http = require("http");
+  const PORT = 8100;
+
+  const probe = (host, timeout = 500) =>
+    new Promise((resolve) => {
+      const req = http.request(
+        { host, port: PORT, path: "/", method: "GET", timeout },
+        (res) => {
+          // Any HTTP response on the HRMS port = server present (401 without a token is expected).
+          res.resume();
+          resolve(`http://${host}:${PORT}`);
+        }
+      );
+      req.on("timeout", () => { req.destroy(); resolve(null); });
+      req.on("error", () => resolve(null));
+      req.end();
+    });
+
+  try {
+    // 1) This machine might be the server.
+    const local = await probe("127.0.0.1", 400);
+    if (local) return { url: local, self: true };
+
+    // 2) Candidate hosts from the local /24 subnets (gateway .1 first).
+    const bases = new Set();
+    const ifaces = os.networkInterfaces();
+    for (const list of Object.values(ifaces)) {
+      for (const ni of list || []) {
+        if (ni.family === "IPv4" && !ni.internal) {
+          bases.add(ni.address.split(".").slice(0, 3).join("."));
+        }
+      }
+    }
+    const candidates = [];
+    for (const base of bases) {
+      candidates.push(`${base}.1`);
+      for (let i = 2; i <= 254; i++) candidates.push(`${base}.${i}`);
+    }
+
+    // 3) Concurrency-limited scan; first responder wins.
+    let idx = 0;
+    let found = null;
+    const workers = Array.from({ length: Math.min(40, candidates.length) }, async () => {
+      while (!found && idx < candidates.length) {
+        const host = candidates[idx++];
+        const url = await probe(host, 500);
+        if (url && !found) found = url;
+      }
+    });
+    await Promise.all(workers);
+    return { url: found, self: false };
+  } catch (error) {
+    logError(`Error discovering server: ${error.message}`);
+    return { url: null, self: false };
+  }
+});
+
+// List the system printers the app can reach (used by the Printer screen).
+ipcMain.handle("get-printers", async () => {
+  try {
+    if (!mainWindow || !mainWindow.webContents) return [];
+    const printers = await mainWindow.webContents.getPrintersAsync();
+    return (printers || []).map((p) => ({
+      name: p.name,
+      displayName: p.displayName || p.name,
+      description: p.description || "",
+      status: p.status,
+      isDefault: !!p.isDefault,
+    }));
+  } catch (e) {
+    logError(`Error listing printers: ${e.message}`);
+    return [];
+  }
+});
+
+// Print the given (inline-styled) HTML silently to a chosen printer (no OS dialog). The receipt/slip
+// documents use inline styles, so an offscreen window renders them correctly without the app CSS.
+ipcMain.handle("print-html", async (_evt, payload) => {
+  const { html, deviceName } = payload || {};
+  if (!html) return { success: false, reason: "no-content" };
+  return await new Promise((resolve) => {
+    let win;
+    let settled = false;
+    const finish = (r) => { if (settled) return; settled = true; resolve(r); setTimeout(() => { try { win && win.close(); } catch (e) { /* ignore */ } }, 800); };
+    try {
+      win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+    } catch (e) {
+      return resolve({ success: false, reason: e.message });
+    }
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><style>@page{margin:12mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font-family:Arial,Helvetica,sans-serif}.page-break-after{page-break-after:always;break-after:page}</style></head><body>${html}</body></html>`;
+    win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(doc)).catch(() => finish({ success: false, reason: "load-failed" }));
+    win.webContents.once("did-finish-load", () => {
+      const opts = { silent: true, printBackground: true };
+      if (deviceName) opts.deviceName = deviceName;
+      try {
+        win.webContents.print(opts, (success, reason) => finish({ success, reason: reason || null }));
+      } catch (e) {
+        finish({ success: false, reason: e.message });
+      }
+    });
+    win.webContents.once("did-fail-load", (_e, _c, desc) => finish({ success: false, reason: desc || "load-failed" }));
+    setTimeout(() => finish({ success: false, reason: "timeout" }), 12000);
+  });
+});
+
+// -------------------------------
+// Global error handling
+// -------------------------------
+process.on("uncaughtException", (error) => {
+  logError("Uncaught Exception:");
+  if (error?.stack) logError(error.stack);
+  showErrorDialog(`An unexpected error occurred: ${error.message}`);
+  app.quit();
+});
+
+process.on("unhandledRejection", (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason);
+  logError(`Unhandled Rejection: ${msg}`);
+});

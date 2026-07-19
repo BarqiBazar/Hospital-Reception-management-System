@@ -1,0 +1,95 @@
+{
+  "name": "hospital-reception-management-system-client",
+  "version": "1.0.0",
+  "description": "Hospital Reception Management System — reception desk client (connects to the admin/server over LAN).",
+  "main": "main.js",
+  "scripts": {
+    "sync-interface": "node scripts/sync-interface.js",
+    "build-interface": "cd interface && npm run build",
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder build --win --publish never",
+    "dist:mac": "electron-builder build --mac --publish never",
+    "dist:signed": "powershell -ExecutionPolicy Bypass -File scripts/dist-signed.ps1"
+  },
+  "build": {
+    "appId": "com.logicexer.hospitalreceptionmanagementsystemclient",
+    "productName": "Hospital Reception Management System Client",
+    "copyright": "Copyright © 2026 DoonKhav Pvt Ltd, Islamabad",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "**/*",
+      "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
+      "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}",
+      "!**/node_modules/.bin",
+      "!**/*.{iml,o,hprof,orig,pyc,pyo,rbc,swp,csproj,sln,xproj}",
+      "!.editorconfig",
+      "!**/._*",
+      "!**/{.DS_Store,.git,.hg,.svn,CVS,RCS,SCCS,.gitattributes}",
+      "!**/{__pycache__,thumbs.db,.flowconfig,.idea,.vs,.nyc_output}",
+      "main.js",
+      "preload.js",
+      "logger.js",
+      "interface/dist/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "./assets/icon.ico",
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ],
+        "timeStampServer": "http://timestamp.digicert.com",
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+      }
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "./assets/logo.png",
+      "category": "public.app-category.medical"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "./assets/logo.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Hospital Reception Management System Client"
+    }
+  },
+  "keywords": [],
+  "author": {
+    "name": "DoonKhav Pvt Ltd",
+    "url": "https://msameer.vercel.app"
+  },
+  "homepage": "https://msameer.vercel.app",
+  "license": "ISC",
+  "devDependencies": {
+    "electron": "^32.1.0",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "electron-is-dev": "^3.0.1",
+    "electron-store": "^10.0.0",
+    "electron-updater": "^6.3.9",
+    "express": "^4.21.1",
+    "http": "^0.0.1-security",
+    "moment-timezone": "^0.5.46",
+    "papaparse": "^5.5.3",
+    "winston": "^3.15.0",
+    "winston-daily-rotate-file": "^5.0.0"
+  }
+}

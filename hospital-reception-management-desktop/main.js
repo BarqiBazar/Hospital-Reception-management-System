@@ -1,0 +1,640 @@
+const setupEvents = require("./installers/setupEvents");
+if (setupEvents.handleSquirrelEvent()) {
+  return;
+}
+
+const { app, BrowserWindow, screen, ipcMain, dialog, Menu, shell } = require("electron");
+const path = require("path");
+const url = require("url");
+const fs = require("fs");
+const os = require("os");
+const http = require("http");
+const net = require("net");
+const { logInfo, logError, getLogPath } = require("./logger");
+
+// -------------------------------
+// App-scoped state
+// -------------------------------
+let store;
+let mainWindow;
+
+// -------------------------------
+// Paths (kept from your original)
+// -------------------------------
+let appDataPath;
+if (process.platform === "win32") {
+  appDataPath = path.join(process.env.APPDATA, "hospital-reception-management-system-client", "client");
+} else {
+  appDataPath = path.join(os.homedir(), ".hospital-reception-management-system-client", "client");
+}
+const serverUrlFile = path.join(appDataPath, "serverUrl.json"); // kept for compatibility
+
+// -------------------------------
+// Electron-Store helpers
+// -------------------------------
+async function ensureStore() {
+  if (!store) {
+    await loadStore();
+  }
+}
+
+async function loadStore() {
+  try {
+    const { default: Store } = await import("electron-store");
+    store = new Store();
+    logInfo("electron-store initialized");
+  } catch (error) {
+    logError(`Error loading electron-store: ${error.message}`);
+    throw error;
+  }
+}
+
+function saveServerUrl(serverIp) {
+  try {
+    if (!store) {
+      logError("Error saving server URL: store is not initialized");
+      return;
+    }
+    const normalized =
+      typeof serverIp === "string" ? serverIp.trim().replace(/\/+$/g, "") : "";
+    if (!normalized) {
+      logInfo("saveServerUrl called with empty/undefined value; ignoring.");
+      return;
+    }
+    store.set("serverUrl", normalized);
+    logInfo(`Server URL saved: ${normalized}`);
+  } catch (error) {
+    logError(`Error saving server URL: ${error.message}`);
+  }
+}
+
+function getServerUrl() {
+  try {
+    if (!store) {
+      logError("Error retrieving server URL: store is not initialized");
+      return "";
+    }
+    const serverUrl = store.get("serverUrl", "");
+    logInfo(`Retrieved Server URL: ${serverUrl}`);
+    return serverUrl;
+  } catch (error) {
+    logError(`Error retrieving server URL: ${error.message}`);
+    return "";
+  }
+}
+
+function saveUserData(userData) {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    store.set("userData", userData || null);
+    logInfo("User data saved");
+  } catch (e) {
+    logError(`saveUserData failed: ${e.message}`);
+  }
+}
+
+function getUserData() {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    const userData = store.get("userData", null);
+    if (!userData) logInfo("No user data found");
+    return userData;
+  } catch (e) {
+    logError(`getUserData failed: ${e.message}`);
+    return null;
+  }
+}
+
+function deleteUserData() {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    store.delete("userData");
+    logInfo("User data deleted");
+  } catch (e) {
+    logError(`deleteUserData failed: ${e.message}`);
+  }
+}
+
+function saveClientSettings(clientSettings) {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    store.set("clientSettings", clientSettings || null);
+    logInfo("Client settings saved");
+  } catch (e) {
+    logError(`saveClientSettings failed: ${e.message}`);
+  }
+}
+
+function getClientSettings() {
+  try {
+    if (!store) throw new Error("Store is not initialized");
+    const s = store.get("clientSettings", null);
+    if (!s) logInfo("No Client Settings Found...");
+    return s;
+  } catch (e) {
+    logError(`getClientSettings failed: ${e.message}`);
+    return null;
+  }
+}
+
+// -------------------------------
+function createCustomMenu() {
+  const menuTemplate = [
+    {
+      label: "Support",
+      submenu: [
+        { label: "Check for Updates", click: () => logInfo("Todo - Implement Check for updates") },
+        { label: "Report an Issue", click: () => logInfo("Todo - Implement Reporting") },
+        {
+          label: "Toggle Developer Tools",
+          accelerator: "Ctrl+Shift+I",
+          click: (_menuItem, focusedWindow) => focusedWindow && focusedWindow.webContents.toggleDevTools(),
+        },
+      ],
+    },
+  ];
+  const customMenu = Menu.buildFromTemplate(menuTemplate);
+  Menu.setApplicationMenu(customMenu);
+}
+
+function createWindow() {
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width, height } = primaryDisplay.workAreaSize;
+
+  mainWindow = new BrowserWindow({
+    width,
+    height,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, "preload.js"),
+      devTools: true,
+    },
+    autoHideMenuBar: false,
+    frame: true,
+    fullscreen: false,
+    resizable: true,
+    maximizable: true,
+    minimizable: true,
+    icon: path.join(__dirname, "assets", "icon.ico"),
+  });
+
+  // Security hardening for navigation/popups
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (e, targetUrl) => {
+    const isFile = targetUrl.startsWith("file://");
+    if (!isFile) e.preventDefault();
+  });
+
+  // Initially load the loading screen
+  mainWindow.loadFile("loading.html");
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+}
+
+async function switchToMainContent() {
+  const indexPath = path.join(__dirname, "interface", "dist", "index.html");
+  if (!fs.existsSync(indexPath)) {
+    const msg = `Index file not found at ${indexPath}`;
+    logError(msg);
+    throw new Error(msg);
+  }
+  await mainWindow.loadFile(indexPath);
+}
+
+// -------------------------------
+function showErrorDialog(message) {
+  dialog.showErrorBox("Error", message);
+}
+
+// -------------------------------
+// Single instance lock (safer)
+// -------------------------------
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
+
+// -------------------------------
+// Backend bootstrap (auto-start)
+// -------------------------------
+// Electron-side default. main.js does not read server/.env, and it presets process.env.PORT
+// before the backend loads (dotenv won't override it), so this MUST match PORT in server/.env (8100)
+// to keep HRMS isolated from the clinic app (which uses 8000).
+const SERVER_PORT = process.env.PORT || 8100;
+const SERVER_BASE = `http://localhost:${SERVER_PORT}`;
+const HEALTH_PATHS = ["/health", "/api/health", "/"]; // optional, informational
+
+function resolveServerEntry() {
+  const devCandidates = [
+    path.join(__dirname, "server", "index.js"),
+    path.join(__dirname, "server", "server.js"),
+    path.join(__dirname, "server", "app.js"),
+  ];
+  const prodRoot = path.join(process.resourcesPath || "", "app", "server");
+  const prodCandidates = [
+    path.join(prodRoot, "index.js"),
+    path.join(prodRoot, "server.js"),
+    path.join(prodRoot, "app.js"),
+  ];
+
+  for (const p of devCandidates) if (fs.existsSync(p)) return { entry: p, mode: "dev" };
+  for (const p of prodCandidates) if (fs.existsSync(p)) return { entry: p, mode: "prod" };
+  return { entry: null, mode: null };
+}
+
+// Treat any HTTP response as reachable (headers received)
+function httpGet(targetUrl, timeout = 3000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(targetUrl, (res) => {
+      if (res.statusCode >= 100 && res.statusCode < 600) {
+        res.resume();
+        resolve(true);
+      } else {
+        res.resume();
+        reject(new Error(`HTTP ${res.statusCode}`));
+      }
+    });
+    req.on("error", reject);
+    req.setTimeout(timeout, () => {
+      req.destroy(new Error("timeout"));
+    });
+  });
+}
+
+// Primary readiness: TCP port reachable?
+function isPortReachable(port, host = "127.0.0.1", timeout = 1200) {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    const onFail = () => {
+      try { socket.destroy(); } catch { }
+      resolve(false);
+    };
+    socket.setTimeout(timeout);
+    socket.once("error", onFail);
+    socket.once("timeout", onFail);
+    socket.connect(port, host, () => {
+      try { socket.end(); } catch { }
+      resolve(true);
+    });
+  });
+}
+
+async function isServerUp() {
+  // Primary: TCP port is open?
+  const reachable = await isPortReachable(Number(SERVER_PORT), "127.0.0.1", 1200);
+  if (reachable) return true;
+
+  // Optional HTTP probe
+  for (const hp of HEALTH_PATHS) {
+    try {
+      const ok = await httpGet(`${SERVER_BASE}${hp}`, 1200);
+      if (ok) return true;
+    } catch {
+      /* try next */
+    }
+  }
+  return false;
+}
+
+/**
+ * Start backend by requiring the entry module and invoking its exported starter.
+ * Your server/index.js exports: { startServer, stopServer } — so we call startServer().
+ * Works in both dev & packaged modes.
+ */
+async function startBackend() {
+  const { entry, mode } = resolveServerEntry();
+  if (!entry) {
+    const msg = "Server entry file not found in ./server or resources/app/server";
+    logError(msg);
+    throw new Error(msg);
+  }
+
+  logInfo(`[Backend] Requiring ${entry} (mode=${mode})`);
+  // Make sure the server binds to the port Electron expects
+  process.env.PORT = String(SERVER_PORT);
+
+  try {
+    const mod = require(entry);
+
+    if (mod && typeof mod.startServer === "function") {
+      logInfo("[Backend] Calling startServer()");
+      await mod.startServer();
+      logInfo(`[Backend] startServer() resolved, listening should begin on ${SERVER_BASE}`);
+      return;
+    }
+
+    if (typeof mod === "function") {
+      logInfo("[Backend] Entry module is a function, invoking it()");
+      mod();
+      return;
+    }
+
+    if (mod && typeof mod.start === "function") {
+      logInfo("[Backend] Calling exported start()");
+      await mod.start();
+      return;
+    }
+
+    if (mod && typeof mod.listen === "function") {
+      logInfo("[Backend] Calling exported listen()");
+      mod.listen(SERVER_PORT, () => logInfo(`[Backend] listening on ${SERVER_BASE}`));
+      return;
+    }
+
+    // If we get here, we didn't find a usable starter
+    const msg = "Server module did not export startServer()/start()/listen() or a callable function.";
+    logError(msg);
+    throw new Error(msg);
+  } catch (err) {
+    logError(`Failed to load backend: ${err.message}`);
+    throw err;
+  }
+}
+
+async function waitForServerReady({ tries = 80, interval = 500 } = {}) { // ~40s
+  for (let i = 0; i < tries; i++) {
+    if (await isServerUp()) return true;
+    await new Promise((r) => setTimeout(r, interval));
+  }
+  return false;
+}
+
+// -------------------------------
+// App lifecycle
+// -------------------------------
+app.whenReady().then(async () => {
+  createWindow();
+
+  try {
+    await loadStore();
+    // createCustomMenu();
+
+    // Ensure backend is up (auto-start if needed)
+    if (!(await isServerUp())) {
+      await startBackend();
+      const up = await waitForServerReady({ tries: 80, interval: 500 }); // ~40s
+      if (!up) {
+        const msg = `Backend did not start on ${SERVER_BASE}.
+• Is another process using port ${SERVER_PORT}?
+• Did the server crash on startup (see logs)?
+• If your API binds to a different port, set PORT before launch.`;
+        logError(msg);
+        showErrorDialog(msg);
+        app.quit();
+        return;
+      }
+    } else {
+      logInfo(`[Backend] detected running at ${SERVER_BASE}`);
+    }
+
+    await switchToMainContent();
+  } catch (error) {
+    logError(`Error during app initialization: ${error.message}`);
+    if (error?.stack) logError(error.stack);
+    showErrorDialog(`Failed to initialize app: ${error.message}`);
+    app.quit();
+  }
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});
+
+// -------------------------------
+// IPC handlers
+// -------------------------------
+ipcMain.handle("save-client-settings", async (_evt, clientSettings) => {
+  try {
+    await ensureStore();
+    saveClientSettings(clientSettings);
+    return { success: true };
+  } catch (error) {
+    logError(`Error saving client settings: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("get-client-settings", async () => {
+  try {
+    await ensureStore();
+    return getClientSettings();
+  } catch (error) {
+    logError(`Error Getting Client Settings: ${error.message}`);
+  }
+  return null;
+});
+
+ipcMain.handle("save-user-data", async (_evt, userData) => {
+  try {
+    await ensureStore();
+    saveUserData(userData);
+    return { success: true };
+  } catch (error) {
+    logError(`Error saving user data: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("get-user-data", async () => {
+  try {
+    await ensureStore();
+    return getUserData();
+  } catch (error) {
+    logError(`Error getting user data: ${error.message}`);
+    return null;
+  }
+});
+
+ipcMain.handle("delete-user-data", async () => {
+  try {
+    await ensureStore();
+    deleteUserData();
+    return { success: true };
+  } catch (error) {
+    logError(`Error deleting user data: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("save-server-url", async (_event, serverIp) => {
+  try {
+    await ensureStore();
+    saveServerUrl(serverIp);
+    return { success: true };
+  } catch (error) {
+    logError(`Error saving server url: ${error.message}`);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("get-server-url", async () => {
+  try {
+    await ensureStore();
+    return getServerUrl();
+  } catch (error) {
+    logError(`Error getting server url: ${error.message}`);
+    return "";
+  }
+});
+
+// Auto-discover the HRMS server on the LAN by scanning the local /24 subnet(s) on the HRMS port.
+// Returns { url, self } — `self:true` means this machine is the server (localhost).
+ipcMain.handle("discover-server", async () => {
+  const os = require("os");
+  const http = require("http");
+  const PORT = 8100;
+
+  const probe = (host, timeout = 500) =>
+    new Promise((resolve) => {
+      const req = http.request(
+        { host, port: PORT, path: "/", method: "GET", timeout },
+        (res) => {
+          // Any HTTP response on the HRMS port = server present (401 without a token is expected).
+          res.resume();
+          resolve(`http://${host}:${PORT}`);
+        }
+      );
+      req.on("timeout", () => { req.destroy(); resolve(null); });
+      req.on("error", () => resolve(null));
+      req.end();
+    });
+
+  try {
+    // 1) This machine might be the server.
+    const local = await probe("127.0.0.1", 400);
+    if (local) return { url: local, self: true };
+
+    // 2) Candidate hosts from the local /24 subnets (gateway .1 first).
+    const bases = new Set();
+    const ifaces = os.networkInterfaces();
+    for (const list of Object.values(ifaces)) {
+      for (const ni of list || []) {
+        if (ni.family === "IPv4" && !ni.internal) {
+          bases.add(ni.address.split(".").slice(0, 3).join("."));
+        }
+      }
+    }
+    const candidates = [];
+    for (const base of bases) {
+      candidates.push(`${base}.1`);
+      for (let i = 2; i <= 254; i++) candidates.push(`${base}.${i}`);
+    }
+
+    // 3) Concurrency-limited scan; first responder wins.
+    let idx = 0;
+    let found = null;
+    const workers = Array.from({ length: Math.min(40, candidates.length) }, async () => {
+      while (!found && idx < candidates.length) {
+        const host = candidates[idx++];
+        const url = await probe(host, 500);
+        if (url && !found) found = url;
+      }
+    });
+    await Promise.all(workers);
+    return { url: found, self: false };
+  } catch (error) {
+    logError(`Error discovering server: ${error.message}`);
+    return { url: null, self: false };
+  }
+});
+
+ipcMain.handle("get-log-path", () => {
+  try {
+    return typeof getLogPath === "function" ? getLogPath() : null;
+  } catch (e) {
+    logError(`Error getting log path: ${e.message}`);
+    return null;
+  }
+});
+
+// Open an external URL (e.g. the developer's website) in the user's default browser — never in-app.
+ipcMain.handle("open-external", async (_evt, url) => {
+  try {
+    if (typeof url === "string" && /^https?:\/\//i.test(url)) { await shell.openExternal(url); return true; }
+    return false;
+  } catch (e) {
+    logError(`Error opening external url: ${e.message}`);
+    return false;
+  }
+});
+
+// List the system printers the app can reach (used by the Printer screen).
+ipcMain.handle("get-printers", async () => {
+  try {
+    if (!mainWindow || !mainWindow.webContents) return [];
+    const printers = await mainWindow.webContents.getPrintersAsync();
+    return (printers || []).map((p) => ({
+      name: p.name,
+      displayName: p.displayName || p.name,
+      description: p.description || "",
+      status: p.status,
+      isDefault: !!p.isDefault,
+    }));
+  } catch (e) {
+    logError(`Error listing printers: ${e.message}`);
+    return [];
+  }
+});
+
+// Print the given (inline-styled) HTML silently to a chosen printer (no OS dialog). The receipt/slip
+// documents use inline styles, so an offscreen window renders them correctly without the app CSS.
+ipcMain.handle("print-html", async (_evt, payload) => {
+  const { html, deviceName } = payload || {};
+  if (!html) return { success: false, reason: "no-content" };
+  return await new Promise((resolve) => {
+    let win;
+    let settled = false;
+    const finish = (r) => { if (settled) return; settled = true; resolve(r); setTimeout(() => { try { win && win.close(); } catch (e) { /* ignore */ } }, 800); };
+    try {
+      win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+    } catch (e) {
+      return resolve({ success: false, reason: e.message });
+    }
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><style>@page{margin:12mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font-family:Arial,Helvetica,sans-serif}.page-break-after{page-break-after:always;break-after:page}</style></head><body>${html}</body></html>`;
+    win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(doc)).catch(() => finish({ success: false, reason: "load-failed" }));
+    win.webContents.once("did-finish-load", () => {
+      const opts = { silent: true, printBackground: true };
+      if (deviceName) opts.deviceName = deviceName;
+      try {
+        win.webContents.print(opts, (success, reason) => finish({ success, reason: reason || null }));
+      } catch (e) {
+        finish({ success: false, reason: e.message });
+      }
+    });
+    win.webContents.once("did-fail-load", (_e, _c, desc) => finish({ success: false, reason: desc || "load-failed" }));
+    setTimeout(() => finish({ success: false, reason: "timeout" }), 12000);
+  });
+});
+
+// -------------------------------
+// Global error handling
+// -------------------------------
+process.on("uncaughtException", (error) => {
+  logError("Uncaught Exception:");
+  if (error?.stack) logError(error.stack);
+  showErrorDialog(`An unexpected error occurred: ${error.message}`);
+  app.quit();
+});
+
+process.on("unhandledRejection", (reason) => {
+  const msg = reason instanceof Error ? reason.message : String(reason);
+  logError(`Unhandled Rejection: ${msg}`);
+});

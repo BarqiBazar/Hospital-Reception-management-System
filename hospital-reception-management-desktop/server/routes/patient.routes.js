@@ -1,0 +1,79 @@
+/**
+ * @module Routes/PatientRoutes
+ * @version 1.0.0
+ * 
+ * @description
+ * This file defines the routes for the Patient entity, including operations
+ * to create and retrieve patients. Routes are organized by REST methods
+ * to ensure clarity and avoid conflicts.
+ */
+
+const express = require("express");
+const router = express.Router();
+
+/**
+ * Importing Controller Functions
+ * These functions handle the business logic for Patient routes.
+ */
+const {
+    createPatient,
+    getAllPatients,
+    getPatientById,
+    updatePatient,
+    deletePatient,
+} = require("../controllers/patient.controller");
+
+//
+// Route Definitions
+//
+
+/**
+ * GET Routes
+ */
+
+/**
+ * @route GET /patients
+ * @description Retrieve all patients
+ * @access Private
+ */
+router.get("/patients", getAllPatients);
+
+/**
+ * @route GET /patient/:id
+ * @description Retrieve a single patient by its ID
+ * @param {string} id - The unique identifier of the patient
+ * @access Private
+ */
+router.get("/patient/:id", getPatientById);
+
+/**
+ * POST Routes
+ */
+
+/**
+ * @route POST /patients
+ * @description Create a new patient
+ * @access Private
+ */
+router.post("/patients", createPatient);
+
+
+/**
+ * @route PUT /patient
+ * @description Update patient
+ * @access Private
+ */
+router.put("/patients", updatePatient);
+
+
+/**
+ * @route DELETE /patient
+ * @description Delete patient
+ * @access Private
+ */
+router.delete("/patient/:id", deletePatient);
+
+//
+// Export Router
+//
+module.exports = router;

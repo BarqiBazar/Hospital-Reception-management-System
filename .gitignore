@@ -1,0 +1,77 @@
+# ───────────────────────────────────────────────────────────────
+#  Hospital Reception Management System — monorepo .gitignore
+#  (server app + client app + docs). Keep source; exclude installs,
+#  build output, secrets, local runtime data and large binaries.
+# ───────────────────────────────────────────────────────────────
+
+# Dependencies
+node_modules/
+**/node_modules/
+.npm/
+.pnp
+.pnp.js
+
+# Build output
+dist/
+**/dist/
+out/
+build/
+**/interface/dist/
+
+# Environment & secrets  (NEVER commit real secrets)
+.env
+**/.env
+.env.*
+!**/.env.example
+# …but keep the client build flag (non-secret: VITE_CLIENT_MODE=1, hides Super Admin on desks)
+!hospital-reception-management-desktop-client/interface/.env
+
+# Code-signing certificates
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Auto-generated / local runtime state
+jwt.secret
+system-config.json
+backup-config.json
+backup-status.json
+undefined/
+databases/
+**/databases/
+
+# Installers & large binaries (GitHub rejects >100 MB — build these locally)
+*.exe
+*.dmg
+*.blockmap
+*.AppImage
+*.deb
+*.snap
+*.zip
+*.7z
+
+# Logs
+*.log
+logs/
+**/logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Editor / OS
+.vscode/
+.idea/
+.vs/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+
+# Claude local settings (keep CLAUDE.md, ignore machine-local settings)
+**/.claude/settings.local.json
+.claude/settings.local.json
+
+# Misc scratch
+extra.txt
+*.tmp

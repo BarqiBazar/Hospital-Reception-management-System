@@ -1,0 +1,19 @@
+/node_modules/
+interface/node_modules/
+interface/src/temp/
+interface/dist
+.env
+interface/.env
+server/.env
+server/node_modules/
+dist
+out/
+undefined
+
+# Code-signing certificates — never commit these
+*.pfx
+*.p12
+*.pem
+*.key
+extra.txt
+.claude/settings.local.json
