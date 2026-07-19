@@ -181,11 +181,14 @@ export default function Navbar() {
     }
 
     if (hasPermission("dashboard", "view")) items.push(nav("Home", "pi pi-home", "/"));
-    // Front-desk daily flow kept together: Collections → Appointments → Queue.
-    if (hasAnyModule(["feecollection", "labcollection", "healthcard"], "create"))
-      items.push(nav("Collections", "pi pi-money-bill", "/collections"));
-    if (hasPermission("appointments", "view")) items.push(nav("Appointments", "pi pi-calendar", "/appointments"));
-    if (hasPermission("transactions", "view")) items.push(nav("Queue", "pi pi-sort-amount-down", "/queue"));
+    // FRONT DESK — the daily reception tasks grouped in ONE menu so fee collection and appointment
+    // booking sit right next to each other and are managed from a single place.
+    const frontDesk = [
+      hasAnyModule(["feecollection", "labcollection", "healthcard"], "create") && nav("Fee Collection", "pi pi-money-bill", "/collections"),
+      hasPermission("appointments", "view") && nav("Appointment Booking", "pi pi-calendar-plus", "/appointments"),
+      hasPermission("transactions", "view") && nav("OPD Queue", "pi pi-sort-amount-down", "/queue"),
+    ].filter(Boolean);
+    if (frontDesk.length) items.push({ label: "Front Desk", icon: "pi pi-desktop", items: frontDesk });
     if (hasPermission("patients", "view")) items.push(nav("Patients", "pi pi-users", "/patients"));
     items.push(nav("Doctor Schedule", "pi pi-calendar-clock", "/doctor-schedule"));
     items.push(nav("Printer", "pi pi-print", "/printer"));
