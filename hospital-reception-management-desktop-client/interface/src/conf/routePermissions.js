@@ -18,6 +18,8 @@ export const routePermissions = {
     "/visitcategory/create": "visitcategories.create",
     "/labtests": "labtests.view",
     "/labtest/create": "labtests.create",
+    "/procedures": "procedures.view",
+    "/procedure/create": "procedures.create",
     "/locations": "locations.view",
     "/location/create": "locations.create",
     "/collections": "feecollection.create",

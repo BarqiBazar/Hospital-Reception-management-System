@@ -3,6 +3,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { OpdDataTable } from "@/features/opds/components/OpdDataTable";
 import { VisitCategoryDataTable } from "@/features/visitcategories/components/VisitCategoryDataTable";
 import { LabTestDataTable } from "@/features/labtests/components/LabTestDataTable";
+import { ProcedureDataTable } from "@/features/procedures/components/ProcedureDataTable";
 import { LocationDataTable } from "@/features/locations/components/LocationDataTable";
 import { DoctorDataTable } from "@/features/doctors/components/DoctorDataTable";
 import { PrintSettingsEditor } from "@/features/settings/components/PrintSettingsEditor";
@@ -26,6 +27,9 @@ const ConfigurationPage = () => {
         )}
         {can("labtests") && (
           <TabPanel header="Lab Tests" leftIcon="pi pi-list mr-2"><LabTestDataTable {...tableProps} /></TabPanel>
+        )}
+        {can("procedures") && (
+          <TabPanel header="Procedures" leftIcon="pi pi-briefcase mr-2"><ProcedureDataTable {...tableProps} /></TabPanel>
         )}
         {can("locations") && (
           <TabPanel header="Locations" leftIcon="pi pi-map-marker mr-2"><LocationDataTable {...tableProps} /></TabPanel>

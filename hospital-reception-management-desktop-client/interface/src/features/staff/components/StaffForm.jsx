@@ -28,6 +28,7 @@ const ROLE_PRESETS = {
     opds: ["create", "view", "edit", "delete"],
     visitcategories: ["create", "view", "edit", "delete"],
     labtests: ["create", "view", "edit", "delete"],
+    procedures: ["create", "view", "edit", "delete"],
     locations: ["create", "view", "edit", "delete"],
     doctors: ["create", "view", "edit", "delete"],
     patients: ["create", "view", "edit", "delete"],
@@ -42,7 +43,6 @@ const ROLE_PRESETS = {
   receptionist: {
     feecollection: ["create", "view"],
     labcollection: ["create", "view"],
-    healthcard: ["create", "view"],
     patients: ["create", "view", "edit"],
     appointments: ["create", "view"],
     dashboard: ["view"],
@@ -60,9 +60,8 @@ const ROLE_PRESETS = {
 // combination (one, some, or all three) — this maps directly to the feecollection / labcollection /
 // healthcard module permissions and drives which tabs appear under "Collections".
 const COLLECTION_MODULES = [
-  { key: "feecollection", label: "OPD Fee Collection", icon: "pi pi-money-bill", sub: "General / Emergency OPD fees", tone: "#2563eb" },
+  { key: "feecollection", label: "OPD & Procedure Fees", icon: "pi pi-money-bill", sub: "Consultation, procedures & surgery", tone: "#2563eb" },
   { key: "labcollection", label: "Laboratory", icon: "pi pi-list", sub: "Lab test fees", tone: "#0891b2" },
-  { key: "healthcard", label: "Health Card", icon: "pi pi-id-card", sub: "Non-cash program visits", tone: "#f59e0b" },
 ];
 
 /**
@@ -78,9 +77,8 @@ export const StaffForm = ({
   // Plain-language module names (front desk uses these — keep them simple, not technical keys).
   const permissions = [
     // Front desk
-    { key: "feecollection", label: "Collect OPD Fees", actions: ["create", "view"] },
+    { key: "feecollection", label: "Collect OPD & Procedure Fees", actions: ["create", "view"] },
     { key: "labcollection", label: "Collect Lab Fees", actions: ["create", "view"] },
-    { key: "healthcard", label: "Health Card Visits", actions: ["create", "view"] },
     { key: "appointments", label: "Appointments", actions: ["create", "view", "delete"] },
     { key: "patients", label: "Patient Records", actions: ["create", "view", "edit", "delete"] },
     { key: "doctors", label: "Doctors", actions: ["create", "view", "edit", "delete"] },
@@ -89,6 +87,7 @@ export const StaffForm = ({
     { key: "opds", label: "Departments (OPD)", actions: ["create", "view", "edit", "delete"] },
     { key: "visitcategories", label: "Fee Categories", actions: ["create", "view", "edit", "delete"] },
     { key: "labtests", label: "Lab Tests", actions: ["create", "view", "edit", "delete"] },
+    { key: "procedures", label: "Procedures / Surgery", actions: ["create", "view", "edit", "delete"] },
     { key: "locations", label: "Areas (District/Tehsil)", actions: ["create", "view", "edit", "delete"] },
 
     // Money

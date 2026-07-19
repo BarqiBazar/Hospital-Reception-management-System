@@ -57,6 +57,8 @@ import ExpenseCategoriesIndex from "./pages/expensecategories/index.jsx";
 import GlobalToastProvider from "./providers/GlobalToastProvider.jsx";
 import CreatePatientPage from "./pages/patients/create.jsx";
 import QueueIndex from "./pages/queue/index.jsx";
+import ProceduresIndex from "./pages/procedures/index.jsx";
+import CreateProcedurePage from "./pages/procedures/create.jsx";
 
 const router = createHashRouter([
   {
@@ -206,6 +208,22 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/labtests">
                 <LabTestsIndex />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/procedure/create",
+            element: (
+              <AuthLayout path="/procedure/create">
+                <CreateProcedurePage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/procedures",
+            element: (
+              <AuthLayout path="/procedures">
+                <ProceduresIndex />
               </AuthLayout>
             ),
           },

@@ -6,6 +6,7 @@ import { InputText } from "primereact/inputtext";
 import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
 import { SelectButton } from "primereact/selectbutton";
+import { InputSwitch } from "primereact/inputswitch";
 
 import { usePatient } from "@/features/patients/hooks/usePatient";
 import { PatientForm } from "@/features/patients/components/PatientForm";
@@ -13,6 +14,7 @@ import { useVisitCategory } from "@/features/visitcategories/hooks/useVisitCateg
 import { useOpd } from "@/features/opds/hooks/useOpd";
 import { useDoctor } from "@/features/doctors/hooks/useDoctor";
 import { useLabTest } from "@/features/labtests/hooks/useLabTest";
+import { useProcedure } from "@/features/procedures/hooks/useProcedure";
 import { useFeeCollection } from "../hooks/useFeeCollection";
 import { useFeeReport } from "@/features/reports/hooks/useFeeReport";
 import { useAuth } from "@/hooks/useAuth";
@@ -22,16 +24,20 @@ import { ReceiptModal } from "./ReceiptModal";
 import { DoctorPickerModal } from "./DoctorPickerModal";
 
 const toISODate = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
-
 const pkr = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
-const CAT_ICON = { general: "pi pi-user", emergency: "pi pi-bolt", laboratory: "pi pi-list", health_card: "pi pi-id-card" };
+const CAT_ICON = { general: "pi pi-user", emergency: "pi pi-bolt" };
+
+// Payment methods — Health Card is a PAYMENT METHOD available on ANY service (the program pays,
+// tracked as non-cash for reimbursement), not a service type of its own.
 const PAYMENT_OPTIONS = [
-  { label: "Cash", value: "cash" }, { label: "Bank", value: "bank_transfer" }, { label: "Wallet", value: "digital_wallet" },
+  { label: "Cash", value: "cash" }, { label: "Bank", value: "bank_transfer" },
+  { label: "Wallet", value: "digital_wallet" }, { label: "Health Card", value: "health_card" },
 ];
+// Services (the REASON for the fee). Each is a separate collection desk, gated by access.
 const TYPES = [
-  { key: "opd", label: "OPD Fee", icon: "pi pi-money-bill", perm: "feecollection", tone: "#2563eb" },
+  { key: "opd", label: "OPD Consultation", icon: "pi pi-user", perm: "feecollection", tone: "#2563eb" },
   { key: "lab", label: "Laboratory", icon: "pi pi-list", perm: "labcollection", tone: "#0891b2" },
-  { key: "health", label: "Health Card", icon: "pi pi-id-card", perm: "healthcard", tone: "#f59e0b" },
+  { key: "procedure", label: "Procedure / Surgery", icon: "pi pi-briefcase", perm: "feecollection", tone: "#7c3aed" },
 ];
 
 const Step = ({ n, title, hint }) => (
@@ -43,9 +49,9 @@ const Step = ({ n, title, hint }) => (
 );
 
 /**
- * Unified collection desk — ONE full-width form (no tabs). The reception picks the collection type
- * (OPD Fee / Laboratory / Health Card, limited to their Collection Access), fills in, and collects.
- * Printing opens a modal (ReceiptModal); marking Done records the collection as received.
+ * Collection desk — real-world flow: pick the SERVICE (OPD Consultation / Laboratory /
+ * Procedure-Surgery), enter its details, choose HOW it is paid (cash / bank / wallet / health card),
+ * then collect & print. Health Card works for any service; choosing it reveals the card fields.
  */
 export const UnifiedCollectionForm = ({ initialType = null }) => {
   const { isAdmin, userPermissions, department, defaultCategory } = useAuth();
@@ -54,14 +60,12 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
   const { getAllOpds } = useOpd();
   const { getAllDoctors } = useDoctor();
   const { getAllLabTests } = useLabTest();
+  const { getAllProcedures } = useProcedure();
   const { collectFee, markReceived, isLoading } = useFeeCollection();
   const { getFeeReport } = useFeeReport();
   const { showGlobalToast } = useContext(GlobalToastContext);
 
-  const allowedTypes = useMemo(
-    () => TYPES.filter((t) => isAdmin || userPermissions?.[t.perm]?.create),
-    [isAdmin, userPermissions]
-  );
+  const allowedTypes = useMemo(() => TYPES.filter((t) => isAdmin || userPermissions?.[t.perm]?.create), [isAdmin, userPermissions]);
 
   const [type, setType] = useState(null);
   const [patients, setPatients] = useState([]);
@@ -69,20 +73,23 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
   const [opds, setOpds] = useState([]);
   const [doctors, setDoctors] = useState([]);
   const [tests, setTests] = useState([]);
+  const [procedures, setProcedures] = useState([]);
 
   const [patientId, setPatientId] = useState("walk-in");
   const [opdId, setOpdId] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState("cash");
-  // OPD
   const [categoryId, setCategoryId] = useState(null);
   const [doctorId, setDoctorId] = useState(null);
   const [discount, setDiscount] = useState(0);
-  // Lab
   const [selectedTestIds, setSelectedTestIds] = useState([]);
-  // Health card
+  // Procedure
+  const [procedureId, setProcedureId] = useState(null);
+  const [useCustomProc, setUseCustomProc] = useState(false);
+  const [customProcName, setCustomProcName] = useState("");
+  const [customProcFee, setCustomProcFee] = useState(0);
+  // Health-card payment fields
   const [cardNumber, setCardNumber] = useState("");
   const [beneficiary, setBeneficiary] = useState("");
-  const [amount, setAmount] = useState(0);
 
   const [patientSearch, setPatientSearch] = useState("");
   const debouncedSearch = useDebounce(patientSearch, 400);
@@ -92,6 +99,8 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
   const [saved, setSaved] = useState(null);
   const [doneBusy, setDoneBusy] = useState(false);
 
+  const isHealthCard = paymentMethod === "health_card";
+
   useEffect(() => {
     if (type || !allowedTypes.length) return;
     const preferred = allowedTypes.find((t) => t.key === initialType);
@@ -100,18 +109,18 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
 
   useEffect(() => {
     (async () => {
-      const [c, o, d, t] = await Promise.all([
+      const [c, o, d, t, pr] = await Promise.all([
         getAllVisitCategories(0, 200, "name", 1, ""),
         getAllOpds(0, 200, "name", 1, ""),
         getAllDoctors(0, 200, "name", 1, ""),
         getAllLabTests(0, 500, "name", 1, ""),
+        getAllProcedures(0, 500, "name", 1, ""),
       ]);
       setCategories((c?.visitCategories || []).filter((x) => x.status !== "inactive"));
       setOpds((o?.opds || []).filter((x) => x.status !== "inactive"));
       setDoctors((d?.doctors || []).filter((x) => x.status !== "inactive"));
       setTests((t?.labTests || []).filter((x) => x.status !== "inactive"));
-
-      // Today's per-doctor patient load (for the doctor picker overview).
+      setProcedures((pr?.procedures || []).filter((x) => x.status !== "inactive"));
       const iso = toISODate(new Date());
       const rep = await getFeeReport(iso, iso);
       const map = {};
@@ -122,62 +131,62 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
   }, []);
 
   useEffect(() => {
-    (async () => {
-      const r = await getAllPatients(0, 50, "patient_id", -1, debouncedSearch || "");
-      setPatients(r?.patients || []);
-    })();
+    (async () => { const r = await getAllPatients(0, 50, "patient_id", -1, debouncedSearch || ""); setPatients(r?.patients || []); })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearch]);
 
-  // Receptionist defaults: their OPD, and their default fee category (for OPD type).
   useEffect(() => {
     if (department?.id && !opdId && opds.some((o) => o._id === department.id)) setOpdId(department.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [department, opds]);
   useEffect(() => {
-    if (type === "opd" && defaultCategory?.id && !categoryId && categories.some((c) => c._id === defaultCategory.id)) {
-      setCategoryId(defaultCategory.id);
-    }
+    if (type === "opd" && defaultCategory?.id && !categoryId && categories.some((c) => c._id === defaultCategory.id)) setCategoryId(defaultCategory.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type, defaultCategory, categories]);
 
-  // Category lists specific to the OPD type (exclude lab / health-card categories).
   const opdCategories = categories.filter((c) => c.code !== "laboratory" && c.code !== "health_card");
   const labCategory = categories.find((c) => c.code === "laboratory") || { _id: null, name: "Laboratory", code: "laboratory", billingType: "lab" };
-  const hcCategory = categories.find((c) => c.code === "health_card") || { _id: null, name: "Health Card", code: "health_card", billingType: "program" };
-
   const selectedCat = opdCategories.find((c) => c._id === categoryId);
   const selectedTests = useMemo(() => tests.filter((t) => selectedTestIds.includes(t._id)), [tests, selectedTestIds]);
+  const selectedProc = procedures.find((p) => p._id === procedureId);
   const selectedPatient = patients.find((p) => p._id === patientId);
   const selectedDoctor = doctors.find((d) => d._id === doctorId);
 
-  // Fee maths per type
-  const base = type === "opd" ? (selectedCat?.fee || 0)
+  const base =
+    type === "opd" ? (selectedCat?.fee || 0)
     : type === "lab" ? selectedTests.reduce((s, t) => s + (Number(t.price) || 0), 0)
-      : Number(amount) || 0;
-  const total = type === "health" ? base : Math.max(0, base - (Number(discount) || 0));
+    : (useCustomProc ? Number(customProcFee) || 0 : (selectedProc?.price || 0));
+  const total = Math.max(0, base - (Number(discount) || 0));
 
-  const canSave =
-    !isLoading &&
-    (type === "opd" ? !!categoryId : type === "lab" ? selectedTests.length > 0 : cardNumber.trim().length > 0);
+  const serviceReady =
+    type === "opd" ? !!categoryId
+    : type === "lab" ? selectedTests.length > 0
+    : (useCustomProc ? (customProcName.trim().length > 0 && Number(customProcFee) > 0) : !!procedureId);
+  const canSave = !isLoading && serviceReady && (!isHealthCard || cardNumber.trim().length > 0);
 
   const patientOptions = [
     { label: "Walk-in (no patient record)", value: "walk-in" },
     ...patients.map((p) => ({ label: `${p.name}${p.patient_id ? ` — ${p.patient_id}` : ""}${p.phone ? ` — ${p.phone}` : ""}`, value: p._id })),
   ];
+  const procedureOptions = procedures.map((p) => ({ label: `${p.name}${p.category ? ` (${p.category})` : ""} — ${pkr(p.price)}`, value: p._id }));
 
   const buildPayload = () => {
     const opd = opds.find((o) => o._id === opdId);
     const opdObj = opd ? { id: opd._id, name: opd.name } : null;
+    const doc = doctors.find((d) => d._id === doctorId);
+    const doctorObj = doc ? { id: doc._id, name: doc.name, specialization: doc.specialization } : null;
+    // Payer: Health Card = program-paid (non-cash), else the patient pays by the chosen method.
+    const payer = isHealthCard
+      ? { paymentMethod: "health_card", paymentStatus: "health_card", healthCard: { number: cardNumber.trim(), beneficiary: beneficiary.trim() } }
+      : { paymentMethod, paymentStatus: "paid" };
+
     if (type === "opd") {
-      const doc = doctors.find((d) => d._id === doctorId);
       return {
         patient_id: patientId || "walk-in",
         category: selectedCat ? { id: selectedCat._id, name: selectedCat.name, code: selectedCat.code, billingType: selectedCat.billingType } : null,
-        opd: opdObj,
-        doctor: doc ? { id: doc._id, name: doc.name, specialization: doc.specialization } : null,
+        opd: opdObj, doctor: doctorObj,
         fee: { base, tests: [], discount: Number(discount) || 0, total },
-        paymentMethod, paymentStatus: "paid",
+        ...payer,
       };
     }
     if (type === "lab") {
@@ -186,16 +195,17 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
         category: { id: labCategory._id, name: labCategory.name, code: "laboratory", billingType: "lab" },
         opd: opdObj, doctor: null,
         fee: { base: 0, tests: selectedTests.map((t) => ({ name: t.name, price: Number(t.price) || 0 })), discount: Number(discount) || 0, total },
-        paymentMethod, paymentStatus: "paid",
+        ...payer,
       };
     }
+    // procedure / surgery
+    const procName = useCustomProc ? customProcName.trim() : (selectedProc?.name || "Procedure");
     return {
       patient_id: patientId || "walk-in",
-      category: { id: hcCategory._id, name: hcCategory.name, code: "health_card", billingType: "program" },
-      opd: opdObj, doctor: null,
-      fee: { base, tests: [], discount: 0, total: base },
-      paymentMethod: "health_card", paymentStatus: "health_card",
-      healthCard: { number: cardNumber.trim(), beneficiary: beneficiary.trim() },
+      category: { id: useCustomProc ? null : (selectedProc?._id || null), name: procName, code: "procedure", billingType: "procedure" },
+      opd: opdObj, doctor: doctorObj,
+      fee: { base, tests: [], discount: Number(discount) || 0, total },
+      ...payer,
     };
   };
 
@@ -211,33 +221,28 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
   };
 
   const resetForm = () => {
-    setPatientId("walk-in"); setCategoryId(defaultCategory?.id || null); setDoctorId(null);
-    setDiscount(0); setSelectedTestIds([]); setCardNumber(""); setBeneficiary(""); setAmount(0);
-    setPaymentMethod("cash");
+    setPatientId("walk-in"); setCategoryId(defaultCategory?.id || null); setDoctorId(null); setDiscount(0);
+    setSelectedTestIds([]); setProcedureId(null); setUseCustomProc(false); setCustomProcName(""); setCustomProcFee(0);
+    setCardNumber(""); setBeneficiary(""); setPaymentMethod("cash");
   };
-
   const closeAndReset = () => { setSaved(null); resetForm(); };
 
   const handleDone = async () => {
     if (!saved?._id) { closeAndReset(); return; }
     setDoneBusy(true);
-    try {
-      await markReceived(saved._id);
-      showGlobalToast({ severity: "success", summary: "Recorded", detail: "Collection marked as received.", life: 2500 });
-    } finally {
-      setDoneBusy(false);
-      closeAndReset();
-    }
+    try { await markReceived(saved._id); showGlobalToast({ severity: "success", summary: "Recorded", detail: "Collection marked as received.", life: 2500 }); }
+    finally { setDoneBusy(false); closeAndReset(); }
   };
 
   const onPatientRegistered = (created) => {
     setShowRegister(false);
     const p = created?.patient;
-    if (p?._id) { setPatients((prev) => [p, ...prev]); setPatientId(p._id); if (type === "health" && !beneficiary) setBeneficiary(p.name || ""); }
+    if (p?._id) { setPatients((prev) => [p, ...prev]); setPatientId(p._id); if (isHealthCard && !beneficiary) setBeneficiary(p.name || ""); }
   };
 
   const activeType = TYPES.find((t) => t.key === type);
-  const resultTitle = type === "opd" ? "OPD Fee Recorded" : type === "lab" ? "Lab Fee Recorded" : "Health Card Visit Recorded";
+  const resultTitle = type === "opd" ? "OPD Fee Recorded" : type === "lab" ? "Lab Fee Recorded" : "Procedure Fee Recorded";
+  const stepN = (n) => (allowedTypes.length > 1 ? n : n - 1);
 
   return (
     <div className="w-full">
@@ -246,16 +251,16 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
           <i className="pi pi-money-bill" style={{ color: "#2563eb", fontSize: "1.3rem" }} />
           <span className="text-2xl font-bold">Fee Collection</span>
         </div>
-        <div className="text-sm text-gray-500 mt-1">Pick the collection type, fill in the details, then collect &amp; print.</div>
+        <div className="text-sm text-gray-500 mt-1">Pick the service, add the details, choose how it's paid, then collect &amp; print.</div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
         {/* ===== LEFT — form ===== */}
         <div className="lg:col-span-2 space-y-4">
-          {/* Type selector */}
+          {/* Service */}
           {allowedTypes.length > 1 && (
             <div className="card p-4">
-              <Step n={1} title="Collection Type" />
+              <Step n={1} title="What is the fee for?" />
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {allowedTypes.map((tp) => {
                   const active = type === tp.key;
@@ -276,7 +281,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
 
           {/* Patient */}
           <div className="card p-4">
-            <Step n={allowedTypes.length > 1 ? 2 : 1} title="Patient" hint={selectedPatient ? selectedPatient.name : "Walk-in"} />
+            <Step n={stepN(2)} title="Patient" hint={selectedPatient ? selectedPatient.name : "Walk-in"} />
             <div className="flex gap-2">
               <Dropdown value={patientId} options={patientOptions} onChange={(e) => setPatientId(e.value)} filter onFilter={(e) => setPatientSearch(e.filter)} placeholder="Search patient by name / phone / ref" className="flex-1" />
               <Button label="New" icon="pi pi-user-plus" type="button" outlined onClick={() => setShowRegister(true)} />
@@ -295,9 +300,9 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
             )}
           </div>
 
-          {/* Type-specific step */}
+          {/* Service details */}
           <div className="card p-4">
-            <Step n={allowedTypes.length > 1 ? 3 : 2} title={activeType?.label || "Details"} />
+            <Step n={stepN(3)} title={activeType?.label || "Details"} />
             {type === "opd" && (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {opdCategories.map((c) => {
@@ -320,42 +325,47 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
                 <MultiSelect value={selectedTestIds} options={tests.map((t) => ({ label: `${t.name} — ${pkr(t.price)}`, value: t._id }))} onChange={(e) => setSelectedTestIds(e.value)} filter display="chip" placeholder="Select one or more tests" className="w-full" emptyMessage="No tests — add them under Configuration → Lab Tests" />
                 {selectedTests.length > 0 && (
                   <table className="w-full text-sm">
-                    <tbody>
-                      {selectedTests.map((t) => (
-                        <tr key={t._id} className="border-b"><td className="py-1">{t.name}</td><td className="py-1 text-end">{pkr(t.price)}</td></tr>
-                      ))}
-                    </tbody>
+                    <tbody>{selectedTests.map((t) => (<tr key={t._id} className="border-b"><td className="py-1">{t.name}</td><td className="py-1 text-end">{pkr(t.price)}</td></tr>))}</tbody>
                   </table>
                 )}
               </div>
             )}
-            {type === "health" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="flex flex-col gap-1">
-                  <label className="text-sm text-gray-500">Health Card Number *</label>
-                  <InputText value={cardNumber} onChange={(e) => setCardNumber(e.target.value)} placeholder="Card / beneficiary number" />
+            {type === "procedure" && (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-gray-500">Pick from list</span>
+                  <InputSwitch checked={useCustomProc} onChange={(e) => setUseCustomProc(e.value)} />
+                  <span className="text-sm text-gray-500">Custom procedure</span>
                 </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-sm text-gray-500">Beneficiary Name</label>
-                  <InputText value={beneficiary} onChange={(e) => setBeneficiary(e.target.value)} placeholder="Defaults to patient name" />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-sm text-gray-500">Amount covered (optional)</label>
-                  <InputNumber value={amount} onValueChange={(e) => setAmount(e.value ?? 0)} min={0} mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0} />
-                </div>
+                {!useCustomProc ? (
+                  <Dropdown value={procedureId} options={procedureOptions} onChange={(e) => setProcedureId(e.value)} filter
+                    placeholder="Select a procedure / surgery" className="w-full"
+                    emptyMessage="No procedures — add them under Configuration → Procedures, or use Custom" />
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-sm text-gray-500">Procedure / surgery name *</label>
+                      <InputText value={customProcName} onChange={(e) => setCustomProcName(e.target.value)} placeholder="e.g. Wound dressing, Minor surgery" />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-sm text-gray-500">Fee *</label>
+                      <InputNumber value={customProcFee} onValueChange={(e) => setCustomProcFee(e.value ?? 0)} min={0} mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0} />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Details */}
+          {/* Details: OPD, doctor, discount, payment */}
           <div className="card p-4">
-            <Step n={allowedTypes.length > 1 ? 4 : 3} title="Details" hint="optional" />
+            <Step n={stepN(4)} title="Payment & details" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex flex-col gap-1">
-                <label className="text-sm text-gray-500">OPD</label>
+                <label className="text-sm text-gray-500">OPD / Department</label>
                 <Dropdown value={opdId} options={opds.map((o) => ({ label: o.name, value: o._id }))} onChange={(e) => setOpdId(e.value)} placeholder="Select OPD" showClear />
               </div>
-              {type === "opd" && (
+              {(type === "opd" || type === "procedure") && (
                 <div className="flex flex-col gap-1">
                   <label className="text-sm text-gray-500">Doctor</label>
                   <button type="button" onClick={() => setShowDoctorPicker(true)}
@@ -364,24 +374,32 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
                     {selectedDoctor ? (
                       <span className="min-w-0">
                         <span className="block text-sm font-medium truncate">{selectedDoctor.name}</span>
-                        <span className="block text-[11px] text-gray-400 truncate">{selectedDoctor.specialization || "General"} · queue #{(doctorLoad[selectedDoctor._id] || 0) + 1}</span>
+                        <span className="block text-[11px] text-gray-400 truncate">{selectedDoctor.specialization || "General"}</span>
                       </span>
-                    ) : (
-                      <span className="text-gray-400 text-sm">Choose a doctor…</span>
-                    )}
+                    ) : (<span className="text-gray-400 text-sm">Choose a doctor…</span>)}
                     <i className="pi pi-users text-gray-400 ml-2" />
                   </button>
                 </div>
               )}
-              {type !== "health" && (
+              <div className="flex flex-col gap-1">
+                <label className="text-sm text-gray-500">Discount (PKR)</label>
+                <InputNumber value={discount} onValueChange={(e) => setDiscount(e.value ?? 0)} min={0} max={base} mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0} />
+              </div>
+              <div className="flex flex-col gap-1 sm:col-span-2">
+                <label className="text-sm text-gray-500">How is it paid?</label>
+                <SelectButton value={paymentMethod} options={PAYMENT_OPTIONS} onChange={(e) => e.value && setPaymentMethod(e.value)} allowEmpty={false} />
+              </div>
+
+              {/* Health-card fields appear for ANY service when Health Card is the payment method */}
+              {isHealthCard && (
                 <>
                   <div className="flex flex-col gap-1">
-                    <label className="text-sm text-gray-500">Discount (PKR)</label>
-                    <InputNumber value={discount} onValueChange={(e) => setDiscount(e.value ?? 0)} min={0} max={base} mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0} />
+                    <label className="text-sm text-gray-500">Health Card Number *</label>
+                    <InputText value={cardNumber} onChange={(e) => setCardNumber(e.target.value)} placeholder="Card / beneficiary number" />
                   </div>
                   <div className="flex flex-col gap-1">
-                    <label className="text-sm text-gray-500">Payment Method</label>
-                    <SelectButton value={paymentMethod} options={PAYMENT_OPTIONS} onChange={(e) => e.value && setPaymentMethod(e.value)} allowEmpty={false} />
+                    <label className="text-sm text-gray-500">Beneficiary Name</label>
+                    <InputText value={beneficiary} onChange={(e) => setBeneficiary(e.target.value)} placeholder="Defaults to patient name" />
                   </div>
                 </>
               )}
@@ -389,7 +407,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
           </div>
         </div>
 
-        {/* ===== RIGHT — sticky checkout summary ===== */}
+        {/* ===== RIGHT — checkout summary ===== */}
         <div className="lg:col-span-1">
           <div className="card overflow-hidden lg:sticky lg:top-24">
             <div className="px-5 py-3 font-semibold flex items-center gap-2 text-white" style={{ background: "linear-gradient(135deg, #2563eb, #1e40af)" }}>
@@ -397,23 +415,25 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
             </div>
             <div className="p-5 space-y-3">
               <div className="text-sm space-y-2">
-                <div className="flex justify-between gap-2"><span className="text-gray-500">Type</span><span className="font-medium">{activeType?.label}</span></div>
+                <div className="flex justify-between gap-2"><span className="text-gray-500">Service</span><span className="font-medium">{activeType?.label}</span></div>
                 <div className="flex justify-between gap-2"><span className="text-gray-500">Patient</span><span className="font-medium text-right truncate">{selectedPatient?.name || "Walk-in"}</span></div>
                 {type === "opd" && <div className="flex justify-between gap-2"><span className="text-gray-500">Category</span><span className="font-medium text-right truncate">{selectedCat?.name || "—"}</span></div>}
                 {type === "lab" && <div className="flex justify-between"><span className="text-gray-500">Tests</span><span className="font-medium">{selectedTests.length}</span></div>}
-                {type === "health" && <div className="flex justify-between gap-2"><span className="text-gray-500">Card</span><span className="font-medium text-right truncate">{cardNumber || "—"}</span></div>}
+                {type === "procedure" && <div className="flex justify-between gap-2"><span className="text-gray-500">Procedure</span><span className="font-medium text-right truncate">{useCustomProc ? (customProcName || "—") : (selectedProc?.name || "—")}</span></div>}
                 <div className="flex justify-between"><span className="text-gray-500">Fee</span><span className="font-medium">{pkr(base)}</span></div>
-                {type !== "health" && discount ? <div className="flex justify-between text-amber-600"><span>Discount</span><span>- {pkr(discount)}</span></div> : null}
-                <div className="flex justify-between"><span className="text-gray-500">Payment</span><span className="font-medium capitalize">{type === "health" ? "Health Card" : (paymentMethod || "cash").replace("_", " ")}</span></div>
+                {discount ? <div className="flex justify-between text-amber-600"><span>Discount</span><span>- {pkr(discount)}</span></div> : null}
+                <div className="flex justify-between"><span className="text-gray-500">Payment</span><span className="font-medium capitalize">{isHealthCard ? "Health Card" : (paymentMethod || "cash").replace("_", " ")}</span></div>
               </div>
-              <div className="rounded-xl px-4 py-3" style={{ background: "#f0fdf4", border: "1px solid #bbf7d0" }}>
-                <div className="text-xs text-gray-500 uppercase tracking-wider">{type === "health" ? "Covered" : "Total Payable"}</div>
-                <div className="text-3xl font-extrabold" style={{ color: "#166534" }}>{pkr(total)}</div>
+              <div className="rounded-xl px-4 py-3" style={{ background: isHealthCard ? "#fff7ed" : "#f0fdf4", border: `1px solid ${isHealthCard ? "#fed7aa" : "#bbf7d0"}` }}>
+                <div className="text-xs text-gray-500 uppercase tracking-wider">{isHealthCard ? "Program covers" : "Total Payable"}</div>
+                <div className="text-3xl font-extrabold" style={{ color: isHealthCard ? "#b45309" : "#166534" }}>{pkr(total)}</div>
               </div>
               <Button label="Collect & Print" icon="pi pi-check" className="w-full" onClick={handleSave} loading={isLoading} disabled={!canSave} size="large" />
               {!canSave && !isLoading ? (
                 <div className="text-xs text-gray-400 text-center flex items-center justify-center gap-1"><i className="pi pi-info-circle" />
-                  {type === "opd" ? "Select a category." : type === "lab" ? "Select at least one test." : "Enter the health card number."}
+                  {!serviceReady
+                    ? (type === "opd" ? "Select a category." : type === "lab" ? "Select at least one test." : "Pick or enter a procedure.")
+                    : "Enter the health card number."}
                 </div>
               ) : null}
             </div>
@@ -421,28 +441,8 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
         </div>
       </div>
 
-      {/* Print module (modal) */}
-      <ReceiptModal
-        visible={!!saved}
-        transaction={saved}
-        title={resultTitle}
-        onClose={closeAndReset}
-        onNew={closeAndReset}
-        onDone={handleDone}
-        doneBusy={doneBusy}
-      />
-
-      {/* Doctor picker (overview) */}
-      <DoctorPickerModal
-        visible={showDoctorPicker}
-        onHide={() => setShowDoctorPicker(false)}
-        doctors={doctors}
-        loadMap={doctorLoad}
-        selectedId={doctorId}
-        onSelect={(d) => setDoctorId(d?._id || null)}
-      />
-
-      {/* Register patient */}
+      <ReceiptModal visible={!!saved} transaction={saved} title={resultTitle} onClose={closeAndReset} onNew={closeAndReset} onDone={handleDone} doneBusy={doneBusy} />
+      <DoctorPickerModal visible={showDoctorPicker} onHide={() => setShowDoctorPicker(false)} doctors={doctors} loadMap={doctorLoad} selectedId={doctorId} onSelect={(d) => setDoctorId(d?._id || null)} />
       <Dialog visible={showRegister} style={{ width: "48rem" }} breakpoints={{ "960px": "90vw" }} header="Register New Patient" modal onHide={() => setShowRegister(false)} draggable={false}>
         <PatientForm mode="create" onSuccess={onPatientRegistered} onCancel={() => setShowRegister(false)} />
       </Dialog>

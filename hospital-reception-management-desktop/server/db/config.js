@@ -60,6 +60,8 @@ const dbDoctors = new pouchDB(path.join(appDataPath, "doctor"))
 const dbOpds = new pouchDB(path.join(appDataPath, "opds"));
 const dbVisitCategories = new pouchDB(path.join(appDataPath, "visitcategories"));
 const dbLabTests = new pouchDB(path.join(appDataPath, "labtests"));
+// Procedure / surgery catalog (name + fee) — reception picks one or types a custom on a procedure visit.
+const dbProcedures = new pouchDB(path.join(appDataPath, "procedures"));
 // Location hierarchy reference data (Phase 4): District -> Tehsil -> Union Council -> Village.
 const dbLocations = new pouchDB(path.join(appDataPath, "locations"));
 // Saved daily cash closings (accountant day-end reconciliation): one record per day per hospital.
@@ -137,6 +139,7 @@ syncDatabase(dbDoctors, "doctor")
 syncDatabase(dbOpds, "opds");
 syncDatabase(dbVisitCategories, "visitcategories");
 syncDatabase(dbLabTests, "labtests");
+syncDatabase(dbProcedures, "procedures");
 syncDatabase(dbLocations, "locations");
 syncDatabase(dbClosings, "closings");
 
@@ -161,6 +164,7 @@ module.exports = {
   dbOpds,
   dbVisitCategories,
   dbLabTests,
+  dbProcedures,
   dbLocations,
   dbClosings,
 }

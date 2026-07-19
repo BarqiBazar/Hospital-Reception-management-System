@@ -130,6 +130,7 @@ const routes = [
   './routes/opd.routes',
   './routes/visitcategory.routes',
   './routes/labtest.routes',
+  './routes/procedure.routes',
   // Location hierarchy (Phase 4)
   './routes/location.routes',
   // Revenue reporting + reconciliation (Phase 10)

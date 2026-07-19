@@ -28,6 +28,7 @@ const {
   dbOpds,
   dbVisitCategories,
   dbLabTests,
+  dbProcedures,
   dbLocations,
 } = require("../db/config");
 
@@ -50,6 +51,7 @@ const { doctorDesignDoc } = require("../designDocs/doctor.design")
 const { opdDesignDoc } = require("../designDocs/opd.design");
 const { visitCategoryDesignDoc } = require("../designDocs/visitcategory.design");
 const { labTestDesignDoc } = require("../designDocs/labtest.design");
+const { procedureDesignDoc } = require("../designDocs/procedure.design");
 const { locationDesignDoc } = require("../designDocs/location.design");
 const { logInfo, logError } = require("./logger");
 
@@ -80,6 +82,7 @@ async function setupDesignDocs() {
     { db: dbOpds, doc: opdDesignDoc },
     { db: dbVisitCategories, doc: visitCategoryDesignDoc },
     { db: dbLabTests, doc: labTestDesignDoc },
+    { db: dbProcedures, doc: procedureDesignDoc },
     { db: dbLocations, doc: locationDesignDoc },
   ];
 

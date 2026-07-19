@@ -192,7 +192,7 @@ export default function Navbar() {
     if (hasPermission("patients", "view")) items.push(nav("Patients", "pi pi-users", "/patients"));
     items.push(nav("Doctor Schedule", "pi pi-calendar-clock", "/doctor-schedule"));
     items.push(nav("Printer", "pi pi-print", "/printer"));
-    if (hasAnyModule(["opds", "visitcategories", "labtests", "locations", "doctors"], "view"))
+    if (hasAnyModule(["opds", "visitcategories", "labtests", "procedures", "locations", "doctors"], "view"))
       items.push(nav("Configuration", "pi pi-cog", "/configuration"));
     if (hasPermission("visitcategories", "view")) items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));
     // View Collections — the transactions ledger (who collected, patient, amount, status). Top-level so
