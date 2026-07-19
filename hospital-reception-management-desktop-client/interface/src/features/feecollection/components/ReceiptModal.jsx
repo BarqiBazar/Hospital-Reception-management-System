@@ -84,7 +84,7 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
         <div className="flex-1 min-w-0 print-backdrop rounded-xl" style={{ maxHeight: "80vh", overflow: "auto", background: "#f1f5f9", padding: "18px" }}>
           <div id="recipt-content" className="flex justify-center">
             <div key={doc} className="hms-swap doc-sheet" ref={viewRef}
-              style={{ background: "#fff", boxShadow: "0 6px 24px rgba(15,23,42,0.12)", borderRadius: 6, padding: "22px 26px", width: "100%", maxWidth: 420 }}>
+              style={{ background: "#fff", boxShadow: "0 6px 24px rgba(15,23,42,0.12)", borderRadius: 6, padding: "24px 28px", width: "100%", maxWidth: doc === "slip" ? 760 : 460 }}>
               {doc === "receipt" ? <FeeReceipt transaction={transaction} /> : <PrescriptionSlip transaction={transaction} />}
             </div>
           </div>
