@@ -5,10 +5,10 @@ import { printElement } from "@/utils/printReceipt";
 import { FeeReceipt } from "./FeeReceipt";
 import { PrescriptionSlip } from "./PrescriptionSlip";
 
-// Slip first (the doctor's pad the patient carries in), Invoice second (fee/payment record).
+// Invoice first (the fee/payment record — opened by default), Prescription Slip second.
 const DOC_OPTIONS = [
-  { label: "Prescription Slip", value: "slip", icon: "pi pi-file-edit", sub: "Doctor's pad" },
   { label: "Invoice", value: "receipt", icon: "pi pi-receipt", sub: "Fee / payment" },
+  { label: "Prescription Slip", value: "slip", icon: "pi pi-file-edit", sub: "Doctor's pad" },
 ];
 
 /**
@@ -17,11 +17,11 @@ const DOC_OPTIONS = [
  * both, then mark the collection Received on Done.
  */
 export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose, onNew, onDone, doneBusy }) => {
-  const [doc, setDoc] = useState("slip");
+  const [doc, setDoc] = useState("receipt");
   const viewRef = useRef(null);
   const bothRef = useRef(null);
 
-  useEffect(() => { if (visible) setDoc("slip"); }, [visible]);
+  useEffect(() => { if (visible) setDoc("receipt"); }, [visible]);
 
   const printCurrent = () => printElement(viewRef.current, doc === "slip" ? "Prescription Slip" : "Invoice");
   const printBoth = () => printElement(bothRef.current, "Documents");
@@ -66,17 +66,21 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 border-t pt-3">
-            <Button label={`Print ${doc === "slip" ? "Slip" : "Invoice"}`} icon="pi pi-print" className="w-full" onClick={printCurrent} />
-            <Button label="Print Both" icon="pi pi-clone" className="w-full" severity="secondary" outlined onClick={printBoth} />
-            {onNew && <Button label="New Collection" icon="pi pi-plus" className="w-full" severity="secondary" text onClick={onNew} />}
+          <div className="border-t pt-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 mb-2">Step 1 · Print</div>
+            <div className="flex flex-col gap-2">
+              <Button label={`Print ${doc === "slip" ? "Slip" : "Invoice"}`} icon="pi pi-print" className="w-full" size="large" onClick={printCurrent} />
+              <Button label="Print Both" icon="pi pi-clone" className="w-full" severity="secondary" outlined onClick={printBoth} />
+            </div>
           </div>
 
           <div className="border-t pt-3">
-            <Button label="Done — Received" icon="pi pi-check" className="w-full" severity="success" loading={doneBusy} onClick={onDone} />
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 mb-2">Step 2 · Finish</div>
+            <Button label="Done — Received" icon="pi pi-check" className="w-full" size="large" severity="success" loading={doneBusy} onClick={onDone} />
             <div className="text-[11px] text-gray-400 text-center mt-2 flex items-center justify-center gap-1">
-              <i className="pi pi-info-circle" /> Records the collection as received.
+              <i className="pi pi-info-circle" /> Marks the collection as received &amp; handed over.
             </div>
+            {onNew && <Button label="New Collection" icon="pi pi-plus" className="w-full mt-2" severity="secondary" text onClick={onNew} />}
           </div>
         </div>
 
