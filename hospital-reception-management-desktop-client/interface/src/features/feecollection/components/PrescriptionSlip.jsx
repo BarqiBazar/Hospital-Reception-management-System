@@ -67,17 +67,11 @@ export const PrescriptionSlip = ({ transaction, settings: settingsOverride }) =>
           {t.opd?.name ? `${t.opd.name}  ·  ` : ""}{t.category?.name || ""}{t.healthCard?.number ? `  ·  Health Card: ${t.healthCard.number}` : ""}
         </div>
 
-        <div style={{ borderBottom: "1px solid #9ca3af", margin: "9px 0 4px" }} />
-
-        {/* Rx heading */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-          <span style={{ fontSize: 18, fontWeight: 800 }}>℞ <span style={{ ...U, fontSize: "0.8em", fontWeight: 400 }}>نسخہ</span></span>
-          <span style={{ fontSize: 10, color: "#9ca3af" }}>Doctor to write below · <Ur>ڈاکٹر یہاں لکھیں</Ur></span>
-        </div>
+        <div style={{ borderBottom: "1px solid #9ca3af", margin: "9px 0" }} />
       </div>
 
       {/* ===== BODY — ruled writing area that GROWS to fill the page ===== */}
-      <div style={{ flex: 1, minHeight: 180, marginTop: 6, backgroundImage: "repeating-linear-gradient(transparent, transparent 31px, #e5e7eb 31px, #e5e7eb 32px)" }} />
+      <div style={{ flex: 1, minHeight: 180, backgroundImage: "repeating-linear-gradient(transparent, transparent 31px, #e5e7eb 31px, #e5e7eb 32px)" }} />
 
       {/* ===== FOOTER (pinned to bottom) ===== */}
       <div>
