@@ -201,15 +201,18 @@ const validateStaffToken = async (req, res) => {
 
     if (staffMember.rows.length === 0) {
       logError('STAFF VALIDATION: Invalid staff member', decodedToken.username);
-      return res.status(403).json({ message: 'Invalid staff member' });
+      // 401 (not 403) so the client cleanly logs out and returns to the login screen.
+      return res.status(401).json({ message: 'Your account is no longer available — please log in again.', code: 'SESSION_INVALID' });
     }
 
     const { password, token: storedToken, permissions, ...safeStaffInfo } = staffMember.rows[0].doc;
 
-    // Compare permissions
+    // Permissions changed since this session's token was issued → the admin updated this user. Return
+    // 401 so the client auto-logs-out and shows the login screen (instead of freezing on 403 errors).
+    // The user logs back in and receives their NEW permissions.
     if (JSON.stringify(permissions) !== JSON.stringify(decodedToken.permissions)) {
-      logError('STAFF VALIDATION: Permissions mismatch', decodedToken.username);
-      return res.status(403).json({ message: 'Invalid permissions' });
+      logError('STAFF VALIDATION: Permissions changed', decodedToken.username);
+      return res.status(401).json({ message: 'Your access was updated by an administrator — please log in again.', code: 'PERMISSIONS_CHANGED' });
     }
 
     logInfo('STAFF VALIDATION: Successful validation for', safeStaffInfo.username);

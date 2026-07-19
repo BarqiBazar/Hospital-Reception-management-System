@@ -13,13 +13,20 @@ let sessionExpiredHandled = false;
 const handleSessionExpired = async () => {
     if (sessionExpiredHandled) return;
     sessionExpiredHandled = true;
+    // Send the user to the RIGHT login: Super Admin (email) vs staff (username). Read the role
+    // BEFORE clearing the session.
+    let loginRoute = "#/staff/login";
+    try {
+        const data = await getAuthData();
+        if (data?.role === "admin") loginRoute = "#/admin/login";
+    } catch (e) { /* default to staff login */ }
     try {
         clearAuthCache();
         if (window.electronAPI?.deleteUserData) await window.electronAPI.deleteUserData();
     } catch (e) { /* ignore */ }
     const hash = window.location.hash || "";
     if (!hash.includes("/admin/login") && !hash.includes("/staff/login")) {
-        window.location.hash = "#/admin/login";
+        window.location.hash = loginRoute;
     }
     // allow future logins to arm the handler again
     setTimeout(() => { sessionExpiredHandled = false; }, 1500);

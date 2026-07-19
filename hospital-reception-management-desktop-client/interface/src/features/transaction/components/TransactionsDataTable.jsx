@@ -250,7 +250,8 @@ export const TransactionsDataTable = () => {
             onClick={() => { setVoidTarget(rowData); setVoidReason(""); }}
           />
         )}
-        {!isDeleted && !isVoided && (
+        {/* Delete is restricted to Super Admin / MS / Accountant (same rule as Void) — receptionists view only. */}
+        {canVoid && !isDeleted && !isVoided && (
           <Button
             icon="pi pi-trash"
             severity="danger"

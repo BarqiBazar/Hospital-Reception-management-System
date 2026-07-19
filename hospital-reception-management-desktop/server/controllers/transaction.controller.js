@@ -636,6 +636,11 @@ const removePendingTransaction = async (req, res) => {
 
 const deleteTransaction = async (req, res) => {
   try {
+    // Deleting a recorded fee is restricted to Super Admin / Medical Superintendent / Accountant —
+    // receptionists can only view collections, not remove them.
+    if (!canVoidTransaction(req.user)) {
+      return res.status(403).json({ message: "You are not allowed to delete a collection. Ask an Accountant or the Medical Superintendent." });
+    }
     const adminScopeId = req.user.role === "admin" ? req.user._id : req.user.adminId;
     const { id } = req.params;
 

@@ -75,38 +75,35 @@ export const StaffForm = ({
   mode = "create", // 'create' or 'edit'
 }) => {
   // Permission modules (extended & aligned with routes and navbar)
+  // Plain-language module names (front desk uses these — keep them simple, not technical keys).
   const permissions = [
-    // Reception ops
-    { key: "feecollection", label: "Fee Collection", actions: ["create", "view"] },
-    { key: "labcollection", label: "Lab Collection", actions: ["create", "view"] },
+    // Front desk
+    { key: "feecollection", label: "Collect OPD Fees", actions: ["create", "view"] },
+    { key: "labcollection", label: "Collect Lab Fees", actions: ["create", "view"] },
     { key: "healthcard", label: "Health Card Visits", actions: ["create", "view"] },
     { key: "appointments", label: "Appointments", actions: ["create", "view", "delete"] },
-    { key: "patients", label: "Patients", actions: ["create", "view", "edit", "delete"] },
+    { key: "patients", label: "Patient Records", actions: ["create", "view", "edit", "delete"] },
     { key: "doctors", label: "Doctors", actions: ["create", "view", "edit", "delete"] },
 
-    // Hospital Configuration (Admin/MS surface)
-    { key: "opds", label: "OPDs / Departments", actions: ["create", "view", "edit", "delete"] },
-    { key: "visitcategories", label: "Visit Categories", actions: ["create", "view", "edit", "delete"] },
+    // Hospital setup (MS / Super Admin)
+    { key: "opds", label: "Departments (OPD)", actions: ["create", "view", "edit", "delete"] },
+    { key: "visitcategories", label: "Fee Categories", actions: ["create", "view", "edit", "delete"] },
     { key: "labtests", label: "Lab Tests", actions: ["create", "view", "edit", "delete"] },
-    { key: "locations", label: "Locations", actions: ["create", "view", "edit", "delete"] },
+    { key: "locations", label: "Areas (District/Tehsil)", actions: ["create", "view", "edit", "delete"] },
 
-    // Finance
-    { key: "transactions", label: "Transactions", actions: ["create", "view"] },
+    // Money
+    { key: "transactions", label: "View Collections", actions: ["create", "view"] },
     { key: "expenses", label: "Expenses", actions: ["create", "view", "edit", "delete"] },
-    { key: "expensecategories", label: "Expense Categories", actions: ["create", "view", "edit", "delete"] },
-
-    // Accountant (screens land in Phase 10)
-    { key: "reconciliation", label: "Daily Reconciliation", actions: ["create", "view"] },
-    { key: "financialreports", label: "Financial Reports", actions: ["create", "view"] },
-
-    // Reports
+    { key: "expensecategories", label: "Expense Types", actions: ["create", "view", "edit", "delete"] },
+    { key: "reconciliation", label: "Daily Cash Closing", actions: ["create", "view"] },
+    { key: "financialreports", label: "Revenue Reports", actions: ["create", "view"] },
     { key: "salesummary", label: "Sales Summary", actions: ["create", "view"] },
 
-    // Meta
-    { key: "dashboard", label: "Dashboard", actions: ["view"] },
-    { key: "staff", label: "Staff", actions: ["create", "view", "edit", "delete"] },
-    { key: "system", label: "System Administration", actions: ["view"] },
-    { key: "settings", label: "Settings", actions: ["view"] },
+    // General
+    { key: "dashboard", label: "Home Dashboard", actions: ["view"] },
+    { key: "staff", label: "Manage Users", actions: ["create", "view", "edit", "delete"] },
+    { key: "system", label: "System Settings", actions: ["view"] },
+    { key: "settings", label: "App Settings", actions: ["view"] },
   ];
 
   // Build default permissions object from the definition above
