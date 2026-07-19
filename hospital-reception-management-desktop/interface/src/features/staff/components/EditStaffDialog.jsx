@@ -15,9 +15,11 @@ export const EditStaffDialog = ({
     return (
         <Dialog
             visible={visible}
-            style={{ width: "70rem" }}
+            style={{ width: "92rem" }}
+            breakpoints={{ "1400px": "95vw" }}
             header="Edit Staff Details"
             modal
+            maximizable
             onHide={onHide}
             draggable={false}
         >

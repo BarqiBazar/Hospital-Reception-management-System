@@ -262,10 +262,11 @@ export const StaffDataTable = () => {
         {/* Create new user */}
         <Dialog
           visible={showCreate}
-          style={{ width: "70rem" }}
-          breakpoints={{ "1200px": "92vw" }}
+          style={{ width: "92rem" }}
+          breakpoints={{ "1400px": "95vw" }}
           header="New User"
           modal
+          maximizable
           draggable={false}
           onHide={() => setShowCreate(false)}
         >

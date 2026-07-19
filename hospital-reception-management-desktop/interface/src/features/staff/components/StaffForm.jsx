@@ -312,10 +312,14 @@ export const StaffForm = ({
   return (
     <div className="w-full">
       <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Wide two-column layout: permissions on the LEFT (roomy matrix), person/role details on the RIGHT. */}
+        <div className="grid grid-cols-1 xl:grid-cols-5 gap-4 items-start">
+        {/* ============ RIGHT COLUMN — details (shown first on small screens) ============ */}
+        <div className="space-y-4 xl:col-span-2 xl:order-2">
         {/* Personal Information */}
         <fieldset className="border rounded-sm p-4">
           <legend className="text-xl font-semibold">Personal Information</legend>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4">
             <div className="w-full">
               <label htmlFor="name" className="block">Name</label>
               <InputText
@@ -403,7 +407,7 @@ export const StaffForm = ({
         {/* Role & Department */}
         <fieldset className="border rounded-sm p-4">
           <legend className="text-xl font-semibold">Role &amp; Department</legend>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-end">
+          <div className="grid grid-cols-1 gap-4 items-end">
             <div className="w-full">
               <label htmlFor="staffRole" className="block">Role</label>
               <Dropdown
@@ -470,10 +474,13 @@ export const StaffForm = ({
           </div>
           <small className="text-gray-500 block mt-2">
             A receptionist scoped to a department is meant to work only that OPD's desk. Applying a
-            preset overwrites the checkboxes below with sensible defaults for the role.
+            preset overwrites the checkboxes on the left with sensible defaults for the role.
           </small>
         </fieldset>
+        </div>
 
+        {/* ============ LEFT COLUMN — permissions (roomy) ============ */}
+        <div className="space-y-4 xl:col-span-3 xl:order-1">
         {/* Collection Access — which collection desks this user may operate (one, some, or all three) */}
         <fieldset className="border rounded-sm p-4">
           <legend className="text-xl font-semibold">Collection Access</legend>
@@ -560,6 +567,8 @@ export const StaffForm = ({
             </table>
           </div>
         </fieldset>
+        </div>
+        </div>
 
         {/* Actions */}
         <div className="flex gap-2 justify-end">
