@@ -11,6 +11,8 @@ export const routePermissions = {
     "/doctor-schedule": "dashboard.view",
     "/hospital-setup": "visitcategories.view",
     "/printer": "dashboard.view",
+    "/my-day": "dashboard.view",
+    "/emergency-report": "financialreports.view",
     "/staff-overview": "staff.view",
     "/opds": "opds.view",
     "/opd/create": "opds.create",

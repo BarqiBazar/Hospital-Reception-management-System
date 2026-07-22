@@ -171,52 +171,42 @@ export default function Navbar() {
       if (hasPermission("dashboard", "view")) items.push(nav("Home", "pi pi-home", "/"));
       if (hasPermission("reconciliation", "create")) items.push(nav("Daily Closing", "pi pi-calculator", "/reconciliation"));
       if (hasPermission("financialreports", "view")) items.push(nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"));
+      if (hasPermission("financialreports", "view")) items.push(nav("Emergency Report", "pi pi-bolt", "/emergency-report"));
       if (hasPermission("transactions", "view")) items.push(nav("Transactions", "pi pi-money-bill", "/transactions"));
-      if (hasPermission("transactions", "view")) items.push(nav("Queue", "pi pi-sort-amount-down", "/queue"));
       if (hasPermission("salesummary", "create")) items.push(nav("Sale Summary", "pi pi-file", "/report/salesummary"));
       if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
-      items.push(nav("Doctor Schedule", "pi pi-calendar-clock", "/doctor-schedule"));
       items.push(nav("Printer", "pi pi-print", "/printer"));
       return items;
     }
 
-    if (hasPermission("dashboard", "view")) items.push(nav("Home", "pi pi-home", "/"));
-    // FRONT DESK — the daily reception tasks grouped in ONE menu so fee collection and appointment
-    // booking sit right next to each other and are managed from a single place.
-    const frontDesk = [
-      hasAnyModule(["feecollection", "labcollection", "healthcard"], "create") && nav("Fee Collection", "pi pi-money-bill", "/collections"),
-      hasPermission("appointments", "view") && nav("Appointment Booking", "pi pi-calendar-plus", "/appointments"),
-      hasPermission("transactions", "view") && nav("OPD Queue", "pi pi-sort-amount-down", "/queue"),
-    ].filter(Boolean);
-    if (frontDesk.length) items.push({ label: "Front Desk", icon: "pi pi-desktop", items: frontDesk });
+    // Minimal, paper-slip nav. Reception: Registration + Patients + Transactions. Money/reports for
+    // accountant & MS. Setup/users/system for the Super Admin. Old catalogs (OPDs, visit categories,
+    // lab tests, procedures, doctors, appointments, queue) are retired for now.
+    const isReception = staffRole === "receptionist";
+    // Reception starts on the registration form (its Home). Everyone else gets the dashboard Home.
+    if (isReception) items.push(nav("Registration", "pi pi-id-card", "/"));
+    else if (hasPermission("dashboard", "view")) items.push(nav("Home", "pi pi-home", "/"));
     if (hasPermission("patients", "view")) items.push(nav("Patients", "pi pi-users", "/patients"));
-    items.push(nav("Doctor Schedule", "pi pi-calendar-clock", "/doctor-schedule"));
-    items.push(nav("Printer", "pi pi-print", "/printer"));
-    if (hasAnyModule(["opds", "visitcategories", "labtests", "procedures", "locations", "doctors"], "view"))
-      items.push(nav("Configuration", "pi pi-cog", "/configuration"));
-    if (hasPermission("visitcategories", "view")) items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));
-    // View Collections — the transactions ledger (who collected, patient, amount, status). Top-level so
-    // every role that can view it (incl. receptionists) reaches it in one click.
-    if (hasPermission("transactions", "view")) items.push(nav("Transactions", "pi pi-money-bill", "/transactions"));
+    // A receptionist sees only THEIR OWN collections + a personal analytics tab.
+    if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
+    if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
 
     const reports = [
       hasPermission("financialreports", "view") && nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"),
-      hasPermission("reconciliation", "create") && nav("Cash Reconciliation", "pi pi-calculator", "/reconciliation"),
+      hasPermission("financialreports", "view") && nav("Emergency Daily Report", "pi pi-bolt", "/emergency-report"),
+      hasPermission("reconciliation", "create") && nav("Daily Closing", "pi pi-calculator", "/reconciliation"),
       hasPermission("salesummary", "create") && nav("Sale Summary", "pi pi-file-word", "/report/salesummary"),
     ].filter(Boolean);
     if (reports.length) items.push({ label: "Reports", icon: "pi pi-chart-bar", items: reports });
 
-    const finance = [
-      hasPermission("expenses", "view") && nav("Expenses", "pi pi-wallet", "/expenses"),
-      hasPermission("expensecategories", "view") && nav("Expense Categories", "pi pi-table", "/expensecategories"),
-    ].filter(Boolean);
-    if (finance.length) items.push({ label: "Finance", icon: "pi pi-money-bill", items: finance });
+    if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
 
-    if (hasPermission("staff", "view")) {
-      items.push(nav("User Management", "pi pi-user-edit", "/staff"));
-      items.push(nav("Staff Overview", "pi pi-chart-line", "/staff-overview"));
-    }
+    // Super Admin only: hospital setup (fees & types), user accounts, system config.
+    if (userRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));
+    if (userRole === "admin") items.push(nav("User Management", "pi pi-user-edit", "/staff"));
     if (hasPermission("system", "view")) items.push(nav("System Config", "pi pi-cog", "/system"));
+
+    items.push(nav("Printer", "pi pi-print", "/printer"));
 
     return items;
   };

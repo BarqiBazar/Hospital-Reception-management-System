@@ -18,6 +18,8 @@ const router = express.Router();
 const {
     createExpense,
     getAllExpenses,
+    updateExpense,
+    deleteExpense,
     getAggregatedExpenses,
 } = require("../controllers/expense.controller");
 
@@ -53,6 +55,24 @@ router.get("/expenses/aggregated-expenses", getAggregatedExpenses);
  * @access Private
  */
 router.post("/expenses", createExpense);
+
+/**
+ * PUT / DELETE Routes
+ */
+
+/**
+ * @route PUT /expenses/:id
+ * @description Update an existing expense
+ * @access Private
+ */
+router.put("/expenses/:id", updateExpense);
+
+/**
+ * @route DELETE /expenses/:id
+ * @description Delete an expense
+ * @access Private
+ */
+router.delete("/expenses/:id", deleteExpense);
 
 //
 // Export Router

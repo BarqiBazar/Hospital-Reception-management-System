@@ -42,19 +42,17 @@ export const AuthShell = ({ title, subtitle, logo, children }) => (
           <div className="text-white text-xl font-extrabold tracking-tight leading-tight">
             Hospital Management System
           </div>
-          <div className="text-white text-[0.7rem] font-medium uppercase tracking-[0.18em] mt-1"
-            style={{ opacity: 0.85 }}>
-            OPD &amp; Revenue Management
-          </div>
         </div>
       </div>
 
       {/* Body */}
       <div className="px-7 py-6">
-        <div className="text-center mb-5">
-          <div className="text-900 text-lg font-bold">{title}</div>
-          {subtitle ? <p className="text-gray-500 text-sm mt-1 mb-0">{subtitle}</p> : null}
-        </div>
+        {title ? (
+          <div className="text-center mb-5">
+            <div className="text-900 text-lg font-bold">{title}</div>
+            {subtitle ? <p className="text-gray-500 text-sm mt-1 mb-0">{subtitle}</p> : null}
+          </div>
+        ) : null}
         {children}
       </div>
     </div>

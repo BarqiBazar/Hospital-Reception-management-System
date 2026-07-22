@@ -20,13 +20,13 @@ const printViaDialog = (innerHTML, title = "Receipt") => {
         <title>${title}</title>
         ${currentStylesheets.join('\n')}
         <style>
-          body { margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
+          html, body { height: 100%; margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
           * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-          @page { margin: 12mm; }
+          @page { size: A4; margin: 12mm; }
           .page-break-after { page-break-after: always; break-after: page; }
         </style>
       </head>
-      <body class="p-8">${innerHTML}</body>
+      <body>${innerHTML}</body>
     </html>
   `);
     printWindow.document.close();

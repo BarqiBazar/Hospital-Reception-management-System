@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
+    // Build identity — this is the SERVER station (hosts the backend + database). The client build
+    // ships its own preload with appMode "client". The UI reads this to gate roles and label the station.
+    appMode: "server",
     saveUserData: (userData) => {
         return ipcRenderer.invoke('save-user-data', userData);
     },

@@ -2,15 +2,18 @@ import { StaffForm } from "../../features/staff/components/StaffForm";
 
 const CreateStaffPage = () => {
   return (
-    <>
-      <div className="card p-4 shadow-2 border-round mx-auto max-w-[70rem]">
-        <div className="text-center mb-5">
-          <div className="text-900 text-3xl font-bold mb-3">Add Staff</div>
+    <div className="w-full max-w-[90rem] mx-auto">
+      <div className="mb-4 flex items-center gap-3">
+        <span className="flex items-center justify-center h-11 w-11 rounded-xl shrink-0" style={{ background: "#2563eb", color: "#fff" }}>
+          <i className="pi pi-user-plus" style={{ fontSize: "1.3rem" }} />
+        </span>
+        <div>
+          <div className="text-2xl font-bold leading-tight">Add User</div>
+          <div className="text-sm text-gray-500">Create a staff account — permissions are set automatically from the role.</div>
         </div>
-        <hr />
-        <StaffForm />
       </div>
-    </>
+      <StaffForm />
+    </div>
   );
 };
 

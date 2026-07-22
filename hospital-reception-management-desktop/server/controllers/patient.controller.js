@@ -12,16 +12,10 @@ const createPatient = async (req, res) => {
   }
 
   try {
-    const existingPatient = await dbPatients.query('patients/byUserIdAndPhoneNumber', {
-      key: [key, req.body.patientPhone]
-    })
-    if (existingPatient.rows.length > 0) {
-      logError(
-        "PATIENT CONTROLLER - CREATE PATIENT: Phone Number already exists",
-        req.body.patientPhone
-      );
-      return res.status(400).json({ message: "Phone Number Alreay Assigned to a patient." });
-    }
+    // Phone is optional and NOT unique — several patients (e.g. a family) may share one number. The
+    // reception UI shows a "same phone?" prompt so the receptionist can pick an existing patient or
+    // deliberately register a new one on the same number.
+    const phone = (req.body.patientPhone || "").trim();
 
     const patientId = await generatePatientId();
 
@@ -34,9 +28,16 @@ const createPatient = async (req, res) => {
       fatherHusbandName: req.body.fatherHusbandName || "",
       gender: req.body.gender || "",
       age: rawAge !== undefined && rawAge !== null && rawAge !== "" ? Number(rawAge) || 0 : null,
-      phone: req.body.patientPhone,
+      dob: req.body.dob || "", // optional date of birth (YYYY-MM-DD); age can be derived from it
+      phone: phone,
       // Denormalized location snapshot: { district, tehsil, unionCouncil, village } names.
       location: req.body.location || null,
+      // Paper-slip model: patient category (Civil / Health Card / …) + card number for card types.
+      patientType: req.body.patientType || "",
+      cardNumber: req.body.cardNumber || "",
+      // Card types (Service / Health Card) also capture the card holder + the patient's relation to them.
+      cardHolderName: req.body.cardHolderName || "",
+      cardHolderRelation: req.body.cardHolderRelation || "",
       createdBy: req.user._id,
       createdAt: new Date().toISOString(),
     };
@@ -160,7 +161,7 @@ const getPatientById = async (req, res) => {
 };
 const updatePatient = async (req, res) => {
   try {
-    const { id, patientName, patientPhone, fatherHusbandName, gender, age, location } =
+    const { id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber, cardHolderName, cardHolderRelation } =
       req.body;
 
     if (!id) {
@@ -214,6 +215,11 @@ const updatePatient = async (req, res) => {
             : null
           : patient.age ?? null,
       location: location !== undefined ? location : patient.location || null,
+      dob: dob !== undefined ? dob : patient.dob || "",
+      patientType: patientType !== undefined ? patientType : patient.patientType || "",
+      cardNumber: cardNumber !== undefined ? cardNumber : patient.cardNumber || "",
+      cardHolderName: cardHolderName !== undefined ? cardHolderName : patient.cardHolderName || "",
+      cardHolderRelation: cardHolderRelation !== undefined ? cardHolderRelation : patient.cardHolderRelation || "",
       updatedAt: new Date().toISOString(),
     };
 

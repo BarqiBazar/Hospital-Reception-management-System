@@ -101,7 +101,7 @@ export const PatientsDataTable = () => {
         severity="info"
         outlined
         rounded
-        tooltip="View Appointments"
+        tooltip="Visits & Appointments"
         tooltipOptions={{ position: "bottom" }}
         onClick={() => handleViewAppointmentsDialog(rowData)}
       />

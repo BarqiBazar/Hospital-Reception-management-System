@@ -1,4 +1,4 @@
-import { useState, useContext, useMemo, useEffect } from "react";
+import { useState, useContext, useEffect } from "react";
 import { InputText } from "primereact/inputtext";
 import { InputMask } from "primereact/inputmask";
 import { Button } from "primereact/button";
@@ -9,116 +9,60 @@ import { Dropdown } from "primereact/dropdown";
 
 import { useStaff } from "../hooks/useStaff";
 import { useAuth } from "@/hooks/useAuth";
-import { useOpd } from "@/features/opds/hooks/useOpd";
-import { useVisitCategory } from "@/features/visitcategories/hooks/useVisitCategory";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
-// Staff role types (government-hospital model, Phase 9). The admin (MS) account and the Super Admin
-// (Phase 11) are separate account types; staff members are one of these front-office roles.
+// A receptionist works ONE desk type (paper-slip model).
+const OPD_TYPE_OPTIONS = [
+  { label: "General OPD", value: "general" },
+  { label: "Emergency OPD", value: "emergency" },
+  { label: "Specialist OPD", value: "specialist" },
+];
 const STAFF_ROLE_OPTIONS = [
   { label: "Medical Superintendent", value: "admin" },
   { label: "Receptionist", value: "receptionist" },
   { label: "Accountant", value: "accountant" },
 ];
 
-// Default module permissions per staff role — one click sets a sensible starting map.
-// (The Super Admin — user/permission/system/identity management — is the separate top account.)
+// Modules that exist in the new flow (old catalogs — lab/procedure/OPD/doctor/appointments — are gone).
+const MODULES = [
+  { key: "feecollection", label: "Registration & Fees", actions: ["create", "view"] },
+  { key: "patients", label: "Patient Records", actions: ["create", "view", "edit", "delete"] },
+  { key: "transactions", label: "View Collections", actions: ["view"] },
+  { key: "reconciliation", label: "Daily Closing", actions: ["create", "view"] },
+  { key: "financialreports", label: "Reports (Revenue / Emergency)", actions: ["create", "view"] },
+  { key: "salesummary", label: "Sale Summary", actions: ["create", "view"] },
+  { key: "expenses", label: "Expenses", actions: ["create", "view", "edit", "delete"] },
+  { key: "staff", label: "Staff Overview", actions: ["view"] },
+  { key: "dashboard", label: "Home", actions: ["view"] },
+  { key: "settings", label: "App Settings", actions: ["view"] },
+];
+const ACTIONS = ["create", "view", "edit", "delete"];
+const ACTION_LABEL = { create: "Create", view: "View", edit: "Edit", delete: "Delete" };
+
+// Sensible defaults per role — applied automatically when the role is chosen.
 const ROLE_PRESETS = {
-  admin: {
-    opds: ["create", "view", "edit", "delete"],
-    visitcategories: ["create", "view", "edit", "delete"],
-    labtests: ["create", "view", "edit", "delete"],
-    procedures: ["create", "view", "edit", "delete"],
-    locations: ["create", "view", "edit", "delete"],
-    doctors: ["create", "view", "edit", "delete"],
-    patients: ["create", "view", "edit", "delete"],
-    appointments: ["create", "view", "delete"],
-    expenses: ["create", "view", "edit", "delete"],
-    expensecategories: ["create", "view", "edit", "delete"],
-    transactions: ["view"],
-    financialreports: ["create", "view"],
-    reconciliation: ["create", "view"],
-    dashboard: ["view"],
-  },
-  receptionist: {
-    feecollection: ["create", "view"],
-    labcollection: ["create", "view"],
-    patients: ["create", "view", "edit"],
-    appointments: ["create", "view"],
-    dashboard: ["view"],
-  },
-  accountant: {
-    transactions: ["view"],
-    reconciliation: ["create", "view"],
-    financialreports: ["create", "view"],
-    salesummary: ["create", "view"],
-    dashboard: ["view"],
-  },
+  admin: { patients: ["view"], transactions: ["view"], financialreports: ["create", "view"], salesummary: ["create", "view"], reconciliation: ["view"], staff: ["view"], dashboard: ["view"] },
+  receptionist: { feecollection: ["create", "view"], patients: ["create", "view", "edit"], transactions: ["view"], dashboard: ["view"] },
+  accountant: { transactions: ["view"], reconciliation: ["create", "view"], financialreports: ["create", "view"], salesummary: ["create", "view"], expenses: ["create", "view", "edit", "delete"], dashboard: ["view"] },
 };
 
-// The three collection desks a receptionist can be allowed to operate. The Super Admin grants any
-// combination (one, some, or all three) — this maps directly to the feecollection / labcollection /
-// healthcard module permissions and drives which tabs appear under "Collections".
-const COLLECTION_MODULES = [
-  { key: "feecollection", label: "OPD & Procedure Fees", icon: "pi pi-money-bill", sub: "Consultation, procedures & surgery", tone: "#2563eb" },
-  { key: "labcollection", label: "Laboratory", icon: "pi pi-list", sub: "Lab test fees", tone: "#0891b2" },
-];
-
-/**
- * StaffForm component that handles both creation and editing
- */
-export const StaffForm = ({
-  initialData = null,
-  onSuccess = null,
-  onCancel = null,
-  mode = "create", // 'create' or 'edit'
-}) => {
-  // Permission modules (extended & aligned with routes and navbar)
-  // Plain-language module names (front desk uses these — keep them simple, not technical keys).
-  const permissions = [
-    // Front desk
-    { key: "feecollection", label: "Collect OPD & Procedure Fees", actions: ["create", "view"] },
-    { key: "labcollection", label: "Collect Lab Fees", actions: ["create", "view"] },
-    { key: "appointments", label: "Appointments", actions: ["create", "view", "delete"] },
-    { key: "patients", label: "Patient Records", actions: ["create", "view", "edit", "delete"] },
-    { key: "doctors", label: "Doctors", actions: ["create", "view", "edit", "delete"] },
-
-    // Hospital setup (MS / Super Admin)
-    { key: "opds", label: "Departments (OPD)", actions: ["create", "view", "edit", "delete"] },
-    { key: "visitcategories", label: "Fee Categories", actions: ["create", "view", "edit", "delete"] },
-    { key: "labtests", label: "Lab Tests", actions: ["create", "view", "edit", "delete"] },
-    { key: "procedures", label: "Procedures / Surgery", actions: ["create", "view", "edit", "delete"] },
-    { key: "locations", label: "Areas (District/Tehsil)", actions: ["create", "view", "edit", "delete"] },
-
-    // Money
-    { key: "transactions", label: "View Collections", actions: ["create", "view"] },
-    { key: "expenses", label: "Expenses", actions: ["create", "view", "edit", "delete"] },
-    { key: "expensecategories", label: "Expense Types", actions: ["create", "view", "edit", "delete"] },
-    { key: "reconciliation", label: "Daily Cash Closing", actions: ["create", "view"] },
-    { key: "financialreports", label: "Revenue Reports", actions: ["create", "view"] },
-    { key: "salesummary", label: "Sales Summary", actions: ["create", "view"] },
-
-    // General
-    { key: "dashboard", label: "Home Dashboard", actions: ["view"] },
-    { key: "staff", label: "Manage Users", actions: ["create", "view", "edit", "delete"] },
-    { key: "system", label: "System Settings", actions: ["view"] },
-    { key: "settings", label: "App Settings", actions: ["view"] },
-  ];
-
-  // Build default permissions object from the definition above
-  const buildPerms = (seed) =>
-    permissions.reduce((acc, { key, actions }) => {
-      acc[key] = actions.reduce((actionAcc, action) => {
-        // For edit mode, hydrate from initialData; otherwise defaults
-        const fromInitial =
-          seed?.permissions?.[key]?.[action] ??
-          (key === "settings" && action === "view" ? true : false);
-
-        actionAcc[action] = fromInitial;
-        return actionAcc;
-      }, {});
-      return acc;
+const buildFromPreset = (role, seed) =>
+  MODULES.reduce((acc, { key, actions }) => {
+    acc[key] = actions.reduce((a, action) => {
+      const forced = key === "settings" && action === "view";
+      const fromSeed = seed?.permissions?.[key]?.[action];
+      a[action] = forced ? true : (seed ? !!fromSeed : (ROLE_PRESETS[role]?.[key] || []).includes(action));
+      return a;
     }, {});
+    return acc;
+  }, {});
+
+/** Create / edit a staff account — new-flow permissions, auto-set by role. */
+export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = null, mode = "create" }) => {
+  const { showGlobalToast } = useContext(GlobalToastContext);
+  const { isAdmin } = useAuth();
+  const roleOptions = isAdmin ? STAFF_ROLE_OPTIONS : STAFF_ROLE_OPTIONS.filter((o) => o.value !== "admin");
+  const { createStaff, isLoading, updateStaff } = useStaff();
 
   const [formData, setFormData] = useState({
     name: initialData?.name || "",
@@ -128,467 +72,106 @@ export const StaffForm = ({
     password: "",
     salary: initialData?.salary || null,
     staffRole: initialData?.staffRole || "receptionist",
-    department: initialData?.department || null, // { id, name } OPD, for receptionists
-    defaultCategory: initialData?.defaultCategory || null, // { id, name, code, billingType }
-    permissions: buildPerms(initialData),
+    opdType: initialData?.opdType || "general",
+    permissions: buildFromPreset(initialData?.staffRole || "receptionist", initialData),
   });
 
-  const { showGlobalToast } = useContext(GlobalToastContext);
-  const { isAdmin } = useAuth();
-  // Only the Super Admin may create/assign the Medical Superintendent role.
-  const roleOptions = isAdmin ? STAFF_ROLE_OPTIONS : STAFF_ROLE_OPTIONS.filter((o) => o.value !== "admin");
-  const { createStaff, isLoading, updateStaff } = useStaff();
-  const { getAllOpds } = useOpd();
-  const { getAllVisitCategories } = useVisitCategory();
-  const [opds, setOpds] = useState([]);
-  const [categories, setCategories] = useState([]);
-
+  // On a NEW form, seed permissions from the default role's preset (automated).
   useEffect(() => {
-    (async () => {
-      const [o, c] = await Promise.all([
-        getAllOpds(0, 200, "name", 1, ""),
-        getAllVisitCategories(0, 200, "name", 1, ""),
-      ]);
-      setOpds((o?.opds || []).filter((x) => x.status !== "inactive"));
-      setCategories((c?.visitCategories || []).filter((x) => x.status !== "inactive"));
-    })();
+    if (!initialData) setFormData((p) => ({ ...p, permissions: buildFromPreset(p.staffRole, null) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Overwrite the permission map from a role preset (keeps settings.view forced on).
-  const applyRolePreset = (role) => {
-    const preset = ROLE_PRESETS[role] || {};
-    const next = permissions.reduce((acc, { key, actions }) => {
-      acc[key] = actions.reduce((a, action) => {
-        const on = key === "settings" && action === "view"
-          ? true
-          : (preset[key] || []).includes(action);
-        a[action] = on;
-        return a;
-      }, {});
-      return acc;
-    }, {});
-    setFormData((prev) => ({ ...prev, permissions: next }));
-    showGlobalToast({
-      severity: "info",
-      summary: "Preset applied",
-      detail: `Default ${role} permissions set — adjust below if needed.`,
-      life: 2500,
-    });
-  };
+  const set = (patch) => setFormData((prev) => ({ ...prev, ...patch }));
+  const setRole = (role) => setFormData((prev) => ({ ...prev, staffRole: role, permissions: buildFromPreset(role, null) }));
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    setFormData({ ...formData, [name]: value });
-  };
-
-  const handleCheckboxChange = (permissionKey, action) => {
-    setFormData((prev) => ({
-      ...prev,
-      permissions: {
-        ...prev.permissions,
-        [permissionKey]: {
-          ...prev.permissions[permissionKey],
-          [action]: !prev.permissions[permissionKey][action],
-        },
-      },
-    }));
-  };
-
-  const handleSalaryChange = (e) => {
-    setFormData({ ...formData, salary: e.value });
-  };
-
-  // Turn every action of one module on/off in a single click (settings.view stays forced on).
-  const setModuleAll = (key, on) => {
-    setFormData((prev) => {
-      const mod = permissions.find((p) => p.key === key);
-      const next = { ...prev.permissions[key] };
-      mod.actions.forEach((a) => { next[a] = key === "settings" && a === "view" ? true : on; });
-      return { ...prev, permissions: { ...prev.permissions, [key]: next } };
-    });
-  };
-
-  // Grant or clear the ENTIRE permission matrix at once.
-  const setAllPermissions = (on) => {
-    setFormData((prev) => {
-      const next = permissions.reduce((acc, { key, actions }) => {
-        acc[key] = actions.reduce((a, action) => {
-          a[action] = key === "settings" && action === "view" ? true : on;
-          return a;
-        }, {});
-        return acc;
-      }, {});
-      return { ...prev, permissions: next };
-    });
-  };
-
-  const moduleAllChecked = (key) => {
-    const mod = permissions.find((p) => p.key === key);
-    return mod.actions.every((a) => formData.permissions[key]?.[a]);
-  };
-
-  // Collection-desk access toggles (create + view together) — the friendly front for feecollection /
-  // labcollection / healthcard permissions.
-  const collectionOn = (key) => !!formData.permissions[key]?.create;
-  const toggleCollection = (key) => {
-    setFormData((prev) => {
-      const on = !prev.permissions[key]?.create;
-      return { ...prev, permissions: { ...prev.permissions, [key]: { ...prev.permissions[key], create: on, view: on } } };
-    });
-  };
+  const toggle = (key, action) => setFormData((prev) => ({
+    ...prev, permissions: { ...prev.permissions, [key]: { ...prev.permissions[key], [action]: !prev.permissions[key][action] } },
+  }));
+  const toggleRow = (key, on) => setFormData((prev) => {
+    const mod = MODULES.find((m) => m.key === key);
+    const next = { ...prev.permissions[key] };
+    mod.actions.forEach((a) => { next[a] = key === "settings" && a === "view" ? true : on; });
+    return { ...prev, permissions: { ...prev.permissions, [key]: next } };
+  });
+  const rowAllOn = (key) => MODULES.find((m) => m.key === key).actions.every((a) => formData.permissions[key]?.[a]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      if (mode === "edit" && initialData?._id) {
-        let response = await updateStaff(initialData._id, formData);
-        showGlobalToast({
-          severity: "success",
-          summary: "Success",
-          detail: `${response?.message}`,
-          life: 3000,
-        });
-      } else {
-        let response = await createStaff(formData);
-        showGlobalToast({
-          severity: "success",
-          summary: "Success",
-          detail: `${response?.message}`,
-          life: 3000,
-        });
-      }
-
-      // Reset form (keep Settings:view true)
-      setFormData({
-        name: "",
-        cnic: "",
-        contactNumber: "",
-        username: "",
-        password: "",
-        salary: null,
-        staffRole: "receptionist",
-        department: null,
-        defaultCategory: null,
-        permissions: buildPerms(null),
-      });
-
+      const res = mode === "edit" && initialData?._id ? await updateStaff(initialData._id, formData) : await createStaff(formData);
+      showGlobalToast({ severity: "success", summary: "Success", detail: `${res?.message}`, life: 3000 });
+      if (mode !== "edit") setFormData({ name: "", cnic: "", contactNumber: "", username: "", password: "", salary: null, staffRole: "receptionist", opdType: "general", permissions: buildFromPreset("receptionist", null) });
       onSuccess?.();
     } catch (error) {
-      showGlobalToast({
-        severity: "error",
-        summary: "Error",
-        detail: `${error?.response?.data?.message}`,
-        life: 3000,
-      });
+      showGlobalToast({ severity: "error", summary: "Error", detail: `${error?.response?.data?.message}`, life: 3000 });
     }
   };
 
-  // Dynamically derive the union of all actions across modules.
-  // This makes the table future-proof for custom actions like "bulkStock".
-  const allActions = useMemo(() => {
-    const set = new Set();
-    permissions.forEach((p) => p.actions.forEach((a) => set.add(a)));
-    // Order core CRUD first, then any custom actions alphabetically
-    const core = ["create", "view", "edit", "delete"];
-    const customs = [...set].filter((a) => !core.includes(a)).sort();
-    return [...core, ...customs];
-  }, [permissions]);
-
-  // Pretty labels for headers
-  const actionLabels = {
-    create: "Create",
-    view: "View",
-    edit: "Edit",
-    delete: "Delete",
-    bulkStock: "Bulk Stock.",
-    stockHistory: "Stock History",
-  };
+  const lbl = "block text-sm font-semibold text-gray-600 mb-1";
 
   return (
-    <div className="w-full">
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Wide two-column layout: permissions on the LEFT (roomy matrix), person/role details on the RIGHT. */}
-        <div className="grid grid-cols-1 xl:grid-cols-5 gap-4 items-start">
-        {/* ============ RIGHT COLUMN — details (shown first on small screens) ============ */}
-        <div className="space-y-4 xl:col-span-2 xl:order-2">
-        {/* Personal Information */}
-        <fieldset className="border rounded-sm p-4">
-          <legend className="text-xl font-semibold">Personal Information</legend>
-          <div className="grid grid-cols-1 gap-4">
-            <div className="w-full">
-              <label htmlFor="name" className="block">Name</label>
-              <InputText
-                id="name"
-                name="name"
-                value={formData.name}
-                onChange={handleChange}
-                placeholder="Enter name"
-                required
-                className="w-full"
-              />
-            </div>
-            <div className="w-full">
-              <label htmlFor="cnic" className="block">CNIC</label>
-              <InputMask
-                id="cnic"
-                name="cnic"
-                value={formData.cnic}
-                onChange={handleChange}
-                mask="99999-9999999-9"
-                placeholder="99999-9999999-9"
-                required
-                className="w-full"
-              />
-            </div>
-            <div className="w-full">
-              <label htmlFor="contactNumber" className="block">Contact Number</label>
-              <InputText
-                id="contactNumber"
-                name="contactNumber"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
-                keyfilter={/[\d+\-\s]/}
-                value={formData.contactNumber}
-                onChange={handleChange}
-                placeholder="e.g. 0300-1234567"
-                required
-                className="w-full"
-              />
-            </div>
-            <div className="w-full">
-              <label htmlFor="username" className="block">Username</label>
-              <InputText
-                id="username"
-                name="username"
-                value={formData.username}
-                onChange={handleChange}
-                placeholder="Enter username"
-                required
-                className="w-full"
-              />
-            </div>
-            <div className="w-full">
-              <label htmlFor="password" className="block">Password</label>
-              <Password
-                id="password"
-                name="password"
-                value={formData.password}
-                onChange={handleChange}
-                toggleMask
-                placeholder="Enter password"
-                minLength={6}
-                className="w-full"
-              />
-            </div>
-            <div className="w-full">
-              <label htmlFor="salary" className="block">Salary</label>
-              <InputNumber
-                id="salary"
-                name="salary"
-                value={formData.salary}
-                onChange={handleSalaryChange}
-                placeholder="Enter salary"
-                required
-                className="w-full"
-                min={0}
-                minFractionDigits={0}
-                maxFractionDigits={0}
-              />
-            </div>
-          </div>
-        </fieldset>
-
-        {/* Role & Department */}
-        <fieldset className="border rounded-sm p-4">
-          <legend className="text-xl font-semibold">Role &amp; Department</legend>
-          <div className="grid grid-cols-1 gap-4 items-end">
-            <div className="w-full">
-              <label htmlFor="staffRole" className="block">Role</label>
-              <Dropdown
-                id="staffRole"
-                value={formData.staffRole}
-                options={roleOptions}
-                onChange={(e) => setFormData({ ...formData, staffRole: e.value })}
-                className="w-full"
-              />
-            </div>
-            {formData.staffRole === "receptionist" && (
-              <div className="w-full">
-                <label htmlFor="department" className="block">Department (OPD)</label>
-                <Dropdown
-                  id="department"
-                  value={formData.department?.id || null}
-                  options={opds.map((o) => ({ label: o.name, value: o._id }))}
-                  onChange={(e) => {
-                    const opd = opds.find((o) => o._id === e.value);
-                    setFormData({
-                      ...formData,
-                      department: opd ? { id: opd._id, name: opd.name } : null,
-                    });
-                  }}
-                  placeholder="Assign to an OPD"
-                  showClear
-                  className="w-full"
-                />
-              </div>
-            )}
-            {formData.staffRole === "receptionist" && (
-              <div className="w-full">
-                <label htmlFor="defaultCategory" className="block">Default Fee Category</label>
-                <Dropdown
-                  id="defaultCategory"
-                  value={formData.defaultCategory?.id || null}
-                  options={categories.map((c) => ({ label: c.name, value: c._id }))}
-                  onChange={(e) => {
-                    const c = categories.find((x) => x._id === e.value);
-                    setFormData({
-                      ...formData,
-                      defaultCategory: c
-                        ? { id: c._id, name: c.name, code: c.code, billingType: c.billingType }
-                        : null,
-                    });
-                  }}
-                  placeholder="Auto-select this at collection"
-                  showClear
-                  className="w-full"
-                />
-              </div>
-            )}
-            <div className="w-full">
-              <Button
-                type="button"
-                label={`Apply ${formData.staffRole} preset`}
-                icon="pi pi-bolt"
-                severity="help"
-                outlined
-                onClick={() => applyRolePreset(formData.staffRole)}
-                className="w-full"
-              />
-            </div>
-          </div>
-          <small className="text-gray-500 block mt-2">
-            A receptionist scoped to a department is meant to work only that OPD's desk. Applying a
-            preset overwrites the checkboxes on the left with sensible defaults for the role.
-          </small>
-        </fieldset>
+    <form onSubmit={handleSubmit} className="w-full space-y-4">
+      {/* Account details — compact grid, full width */}
+      <div className="card p-4">
+        <div className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">Account details</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div><label className={lbl}>Name</label><InputText value={formData.name} onChange={(e) => set({ name: e.target.value })} placeholder="Full name" required className="w-full" /></div>
+          <div><label className={lbl}>CNIC</label><InputMask value={formData.cnic} onChange={(e) => set({ cnic: e.value })} mask="99999-9999999-9" placeholder="99999-9999999-9" required className="w-full" /></div>
+          <div><label className={lbl}>Contact Number</label><InputText value={formData.contactNumber} onChange={(e) => set({ contactNumber: e.target.value })} keyfilter={/[\d+\-\s]/} placeholder="e.g. 0300-1234567" required className="w-full" /></div>
+          <div><label className={lbl}>Salary</label><InputNumber value={formData.salary} onValueChange={(e) => set({ salary: e.value })} min={0} minFractionDigits={0} maxFractionDigits={0} placeholder="Monthly salary" className="w-full" inputClassName="w-full" /></div>
+          <div><label className={lbl}>Username</label><InputText value={formData.username} onChange={(e) => set({ username: e.target.value })} placeholder="Login username" required className="w-full" /></div>
+          <div><label className={lbl}>Password</label><Password value={formData.password} onChange={(e) => set({ password: e.target.value })} toggleMask feedback={false} minLength={6} placeholder={mode === "edit" ? "Leave blank to keep" : "Set a password"} className="w-full" inputClassName="w-full" /></div>
+          <div><label className={lbl}>Role</label><Dropdown value={formData.staffRole} options={roleOptions} onChange={(e) => setRole(e.value)} className="w-full" /></div>
+          {formData.staffRole === "receptionist" && (
+            <div><label className={lbl}>OPD Desk</label><Dropdown value={formData.opdType} options={OPD_TYPE_OPTIONS} onChange={(e) => set({ opdType: e.value })} placeholder="Which desk" className="w-full" /></div>
+          )}
         </div>
+      </div>
 
-        {/* ============ LEFT COLUMN — permissions (roomy) ============ */}
-        <div className="space-y-4 xl:col-span-3 xl:order-1">
-        {/* Collection Access — which collection desks this user may operate (one, some, or all three) */}
-        <fieldset className="border rounded-sm p-4">
-          <legend className="text-xl font-semibold">Collection Access</legend>
-          <p className="text-sm text-gray-600 !mt-0 mb-3">
-            Choose which collection desks this user can operate. Only the selected ones appear under
-            <strong> Collections</strong> for them.
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {COLLECTION_MODULES.map((m) => {
-              const on = collectionOn(m.key);
-              return (
-                <button key={m.key} type="button" onClick={() => toggleCollection(m.key)}
-                  className="rounded-xl border p-3 text-left transition-all flex items-start gap-3"
-                  style={{ borderColor: on ? m.tone : "#e2e8f0", background: on ? `${m.tone}0f` : "#fff", boxShadow: on ? "0 4px 12px rgba(37,99,235,0.12)" : "none" }}>
-                  <span className="flex items-center justify-center h-9 w-9 rounded-lg shrink-0"
-                    style={{ background: on ? m.tone : "#f1f5f9", color: on ? "#fff" : "#94a3b8" }}>
-                    <i className={m.icon} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-sm leading-tight">{m.label}</div>
-                    <div className="text-xs text-gray-500">{m.sub}</div>
-                  </div>
-                  <i className={on ? "pi pi-check-circle" : "pi pi-circle"} style={{ color: on ? m.tone : "#cbd5e1", fontSize: "1.1rem" }} />
-                </button>
-              );
-            })}
+      {/* Permissions — full-width, auto-set by role */}
+      <div className="card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div>
+            <div className="font-semibold">Permissions</div>
+            <div className="text-xs text-gray-500">Set automatically from the role — adjust below if needed.</div>
           </div>
-          <small className="text-gray-400 block mt-2">Tip: leave all off for non-reception roles (MS, Accountant).</small>
-        </fieldset>
-
-        {/* Manage Permissions */}
-        <fieldset className="border rounded-sm p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <legend className="text-xl font-semibold !mb-0">Manage Permissions</legend>
-            <div className="flex gap-2">
-              <Button type="button" label="Grant all" icon="pi pi-check-circle" size="small" outlined
-                onClick={() => setAllPermissions(true)} />
-              <Button type="button" label="Clear all" icon="pi pi-times-circle" size="small" severity="secondary" outlined
-                onClick={() => setAllPermissions(false)} />
-            </div>
-          </div>
-          <blockquote className="!mt-0 text-sm text-gray-600">
-            Apply a role preset above for sensible defaults, then fine-tune. Use each row's <strong>All</strong> box to
-            toggle a whole module, or Grant/Clear all for the entire matrix.
-          </blockquote>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse border mb-4 border-gray-300">
-              <thead className="bg-gray-100 text-gray-700">
-                <tr>
-                  <th className="px-4 py-2 text-left">Module</th>
-                  <th className="px-3 py-2">All</th>
-                  {allActions.map((action) => (
-                    <th key={action} className="px-4 py-2">{actionLabels[action] || action}</th>
+          <Button type="button" label={`Reset to ${formData.staffRole} defaults`} icon="pi pi-bolt" size="small" outlined
+            onClick={() => set({ permissions: buildFromPreset(formData.staffRole, null) })} />
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr className="text-gray-500" style={{ borderBottom: "2px solid #eef2f6" }}>
+                <th className="text-left py-2 px-2 font-semibold">Module</th>
+                <th className="py-2 px-2 font-semibold text-center w-16">All</th>
+                {ACTIONS.map((a) => <th key={a} className="py-2 px-2 font-semibold text-center w-20">{ACTION_LABEL[a]}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {MODULES.map(({ key, label, actions }) => (
+                <tr key={key} className="hover:bg-blue-50/40" style={{ borderBottom: "1px solid #f1f5f9" }}>
+                  <td className="py-1.5 px-2 font-medium text-gray-700">{label}</td>
+                  <td className="py-1.5 px-2 text-center"><Checkbox checked={rowAllOn(key)} onChange={(e) => toggleRow(key, e.checked)} disabled={key === "settings"} /></td>
+                  {ACTIONS.map((a) => (
+                    <td key={a} className="py-1.5 px-2 text-center">
+                      {actions.includes(a)
+                        ? <Checkbox checked={!!formData.permissions[key]?.[a]} onChange={() => toggle(key, a)} disabled={key === "settings" && a === "view"} />
+                        : <span className="text-gray-300">—</span>}
+                    </td>
                   ))}
                 </tr>
-              </thead>
-              <tbody className="text-gray-600">
-                {permissions.map(({ key, label, actions }) => (
-                  <tr key={key} className="border-t hover:bg-blue-50/40">
-                    <td className="px-4 py-2 font-medium">{label}</td>
-                    <td className="px-3 py-2 text-center border-r border-gray-200">
-                      <Checkbox
-                        checked={moduleAllChecked(key)}
-                        onChange={(e) => setModuleAll(key, e.checked)}
-                        disabled={key === "settings"}
-                      />
-                    </td>
-                    {allActions.map((action) => (
-                      <td key={action} className="px-4 py-2 text-center">
-                        {actions.includes(action) ? (
-                          <Checkbox
-                            checked={formData.permissions[key][action]}
-                            onChange={() => handleCheckboxChange(key, action)}
-                            disabled={key === "settings" && action === "view"}
-                          />
-                        ) : (
-                          <span className="text-gray-300">—</span>
-                        )}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </fieldset>
+              ))}
+            </tbody>
+          </table>
         </div>
-        </div>
+      </div>
 
-        {/* Actions */}
-        <div className="flex gap-2 justify-end">
-          {onCancel && (
-            <Button
-              type="button"
-              label="Cancel"
-              severity="secondary"
-              outlined
-              icon="pi pi-times"
-              size="small"
-              onClick={onCancel}
-            />
-          )}
-          <Button
-            type="submit"
-            label={mode === "edit" ? "Save Changes" : "Create Staff"}
-            icon={mode === "edit" ? "pi pi-check" : "pi pi-plus"}
-            loading={isLoading}
-            disabled={isLoading}
-            size="small"
-          />
-        </div>
-      </form>
-    </div>
+      {/* Actions */}
+      <div className="flex gap-2 justify-end">
+        {onCancel && <Button type="button" label="Cancel" severity="secondary" outlined icon="pi pi-times" onClick={onCancel} />}
+        <Button type="submit" label={mode === "edit" ? "Save Changes" : "Create User"} icon={mode === "edit" ? "pi pi-check" : "pi pi-plus"} loading={isLoading} disabled={isLoading} />
+      </div>
+    </form>
   );
 };

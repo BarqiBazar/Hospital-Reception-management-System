@@ -31,28 +31,12 @@ async function buildSeed(hash, uuid, nowIso) {
   });
   const owned = { createdBy: adminId, createdAt: nowIso }; // super-admin-owned entity stamp
 
-  // ---- OPDs / departments
+  // ---- OPDs / departments (paper-slip model: three desk types). No lab/procedure/visit-category/doctor
+  // catalogs — General OPD is a fixed fee, Specialist is a typed doctor + specialty fee, Emergency is free.
   const opdGeneral = { _id: uuid(), name: "General OPD", kind: "general", status: "active", ...owned };
   const opdEmergency = { _id: uuid(), name: "Emergency OPD", kind: "emergency", status: "active", ...owned };
-  const opdLab = { _id: uuid(), name: "Laboratory", kind: "laboratory", status: "active", ...owned };
-  const opdAccounts = { _id: uuid(), name: "Accountant Office", kind: "other", status: "active", ...owned };
-  for (const o of [opdGeneral, opdEmergency, opdLab, opdAccounts]) add("opds", o);
-
-  // ---- Visit categories (flat fees + lab + health card)
-  const cats = [
-    { _id: uuid(), name: "General OPD", code: "general", billingType: "flat", fee: 20, status: "active", ...owned },
-    { _id: uuid(), name: "Emergency OPD", code: "emergency", billingType: "flat", fee: 100, status: "active", ...owned },
-    { _id: uuid(), name: "Laboratory", code: "laboratory", billingType: "lab", fee: 0, status: "active", ...owned },
-    { _id: uuid(), name: "Health Card", code: "health_card", billingType: "program", fee: 0, status: "active", ...owned },
-  ];
-  for (const c of cats) add("visitcategories", c);
-
-  // ---- Lab tests
-  const tests = [
-    { name: "CBC", price: 400 }, { name: "LFT", price: 800 }, { name: "RBS (Sugar)", price: 200 },
-    { name: "Urine R/E", price: 150 }, { name: "X-Ray Chest", price: 500 },
-  ].map((t) => ({ _id: uuid(), name: t.name, price: t.price, status: "active", ...owned }));
-  for (const t of tests) add("labtests", t);
+  const opdSpecialist = { _id: uuid(), name: "Specialist OPD", kind: "other", status: "active", ...owned };
+  for (const o of [opdGeneral, opdEmergency, opdSpecialist]) add("opds", o);
 
   // ---- Location hierarchy (Azad Jammu & Kashmir). All AJK districts, with Bagh (the deployment
   // district) fully expanded tehsil -> union council -> village. Admin can extend any node.
@@ -94,21 +78,10 @@ async function buildSeed(hash, uuid, nowIso) {
     }
   }
 
-  // ---- Doctors (assignment data) with weekly schedules
-  const sched = (days, startTime, endTime) => days.map((day) => ({ day, startTime, endTime, slotLength: 15 }));
-  const doctors = [
-    { name: "Dr. Ahmed Khan", specialization: "Medicine", doctorFee: 0, schedule: sched(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], "09:00", "17:00"), opd: { id: opdGeneral._id, name: "General OPD" } },
-    { name: "Dr. Sara Bibi", specialization: "Gynaecology", doctorFee: 200, schedule: sched(["Monday", "Wednesday", "Friday"], "10:00", "14:00"), opd: { id: opdGeneral._id, name: "General OPD" } },
-  ].map((d) => ({
-    _id: uuid(), name: d.name, specialization: d.specialization, doctorFee: d.doctorFee || 0,
-    status: "active", schedule: d.schedule || [], opd: d.opd, role: "Doctor", ...owned,
-  }));
-  for (const d of doctors) add("doctor", d);
-
   // ---- Patients + counter
   const loc = { district: "Bagh", tehsil: "Bagh", unionCouncil: "Bagh", village: "Chamiati" };
-  const patient1 = { _id: uuid(), patient_id: "P-01", name: "Imran Ali", fatherHusbandName: "Ali Khan", gender: "male", age: 34, phone: "0300-1234567", location: loc, ...owned };
-  const patient2 = { _id: uuid(), patient_id: "P-02", name: "Ayesha Noor", fatherHusbandName: "Noor Muhammad", gender: "female", age: 27, phone: "0301-7654321", location: loc, ...owned };
+  const patient1 = { _id: uuid(), patient_id: "P-000001", name: "Imran Ali", fatherHusbandName: "Ali Khan", gender: "male", age: 34, phone: "0300-1234567", location: loc, patientType: "Civil", cardNumber: "", ...owned };
+  const patient2 = { _id: uuid(), patient_id: "P-000002", name: "Ayesha Noor", fatherHusbandName: "Noor Muhammad", gender: "female", age: 27, phone: "0301-7654321", location: loc, patientType: "Health Card", cardNumber: "HC-4471902", ...owned };
   add("patients", patient1);
   add("patients", patient2);
   add("patients_id", { _id: "id_counter", last_patient_id: 2 });
@@ -143,8 +116,9 @@ async function buildSeed(hash, uuid, nowIso) {
   add("staff", {
     _id: recId, adminId, name: "Reception One", cnic: "12345-1234567-1", contactNumber: "0311-1111111",
     username: "reception", password: await hash("Reception@123"),
-    staffRole: "receptionist", department: { id: opdGeneral._id, name: "General OPD" },
-    defaultCategory: { id: cats[0]._id, name: cats[0].name, code: cats[0].code, billingType: cats[0].billingType },
+    staffRole: "receptionist",
+    // Paper-slip model: a receptionist works ONE desk type.
+    opdType: "general",
     salary: 40000, lastLogin: "N/A", createdAt: nowIso,
     permissions: {
       feecollection: { create: true, view: true },
@@ -157,6 +131,29 @@ async function buildSeed(hash, uuid, nowIso) {
       settings: { view: true },
     },
   });
+
+  // One receptionist per desk type (paper-slip model). Same permissions; only the OPD desk differs.
+  const recPerms = {
+    feecollection: { create: true, view: true },
+    labcollection: { create: true, view: true },
+    healthcard: { create: true, view: true },
+    transactions: { create: false, view: true },
+    patients: { create: true, view: true, edit: true, delete: false },
+    appointments: { create: true, view: true, delete: false },
+    dashboard: { view: true },
+    settings: { view: true },
+  };
+  add("staff", {
+    _id: uuid(), adminId, name: "Reception Emergency", cnic: "12345-1234567-2", contactNumber: "0311-2222222",
+    username: "reception_emergency", password: await hash("Reception@123"),
+    staffRole: "receptionist", opdType: "emergency", salary: 40000, lastLogin: "N/A", createdAt: nowIso, permissions: recPerms,
+  });
+  add("staff", {
+    _id: uuid(), adminId, name: "Reception Specialist", cnic: "12345-1234567-3", contactNumber: "0311-3333333",
+    username: "reception_specialist", password: await hash("Reception@123"),
+    staffRole: "receptionist", opdType: "specialist", salary: 40000, lastLogin: "N/A", createdAt: nowIso, permissions: recPerms,
+  });
+
   const acctId = uuid();
   add("staff", {
     _id: acctId, adminId, name: "Accountant One", cnic: "12345-7654321-9", contactNumber: "0322-2222222",
@@ -173,7 +170,7 @@ async function buildSeed(hash, uuid, nowIso) {
     },
   });
 
-  // ---- Hospital branding (settings)
+  // ---- Hospital settings + fixed fees / types (paper-slip model)
   add("settings", {
     _id: uuid(), createdBy: adminId,
     clinicName: "District Headquarter Hospital, Bagh",
@@ -183,29 +180,75 @@ async function buildSeed(hash, uuid, nowIso) {
     logo: "",
     receiptFooter: "Government of AJK - Health Department",
     hospitalFee: 20,
+    // Fixed General OPD fee; Emergency is free. Specialist OPD fee is per specialty type.
+    opdFee: 20,
+    // Specialist OPD types (higher, per-specialty fee — auto-selected at the specialist desk).
+    specialtyTypes: [
+      { name: "Medical Specialist", fee: 300 },
+      { name: "Surgical Specialist", fee: 500 },
+      { name: "Gynecologist", fee: 400 },
+      { name: "ENT", fee: 300 },
+      { name: "Psychiatry", fee: 350 },
+    ],
+    patientTypes: [
+      { name: "Civil", requiresCard: false },
+      { name: "Government Employee", requiresCard: false },
+      { name: "Health Card", requiresCard: true },
+      { name: "Service Card", requiresCard: true },
+      { name: "Free", requiresCard: false },
+    ],
     appointmentGap: 5, appointmentStartTime: "09:00", appointmentEndTime: "16:00",
     createdAt: nowIso,
   });
 
-  // ---- Sample fee transactions (so dashboard + reconciliation have data)
+  // ---- Expense categories (the view emits doc.admin || doc.createdBy; seeding createdBy=adminId
+  // scopes them to this hospital for both admin and staff queries).
+  const expenseCats = [
+    "Utilities (Electricity/Gas/Water)", "Medical & Surgical Supplies", "Cleaning & Sanitation",
+    "Maintenance & Repairs", "Stationery & Printing", "Fuel & Transport", "Staff Welfare", "Miscellaneous",
+  ].map((name) => ({ _id: uuid(), name, ...owned }));
+  for (const c of expenseCats) add("expensecategories", c);
+
+  // ---- Sample expenses (last few days) referencing the category NAME (schema: selectedCategory).
+  const catName = (i) => expenseCats[i].name;
+  const daysAgoIso = (n) => { const d = new Date(nowIso); d.setDate(d.getDate() - n); return d.toISOString(); };
+  const expenses = [
+    { description: "WAPDA electricity bill (monthly)", amount: 85000, selectedCategory: catName(0), days: 2 },
+    { description: "Surgical gloves, syringes & gauze restock", amount: 42000, selectedCategory: catName(1), days: 5 },
+    { description: "Sui gas bill", amount: 18000, selectedCategory: catName(0), days: 2 },
+    { description: "Sanitary staff supplies (phenyl, bleach)", amount: 9500, selectedCategory: catName(2), days: 7 },
+    { description: "Generator servicing & repair", amount: 15000, selectedCategory: catName(3), days: 10 },
+    { description: "OPD slips & receipt book printing", amount: 12000, selectedCategory: catName(4), days: 4 },
+    { description: "Ambulance fuel (diesel)", amount: 22000, selectedCategory: catName(5), days: 1 },
+    { description: "Water tanker supply", amount: 6000, selectedCategory: catName(0), days: 3 },
+    { description: "Office stationery", amount: 4500, selectedCategory: catName(4), days: 6 },
+    { description: "Miscellaneous ward expenses", amount: 7800, selectedCategory: catName(7), days: 1 },
+  ].map((e) => ({
+    _id: uuid(), description: e.description, amount: e.amount, selectedCategory: e.selectedCategory,
+    createdBy: adminId, createdAt: daysAgoIso(e.days),
+  }));
+  for (const e of expenses) add("expenses", e);
+
+  // ---- Sample fee transactions (so dashboard + reconciliation have data). Paper-slip model: General
+  // OPD = fixed fee; Emergency = free. Snapshot the patient fields the Out-Door Patient Ticket prints.
   const recUser = { _id: recId, name: "Reception One", role: "staff", adminId };
-  const mkTxn = (n, cat, opd, feeObj, method, patient) => ({
+  const mkTxn = (n, code, catName, opd, fee, patient) => ({
     _id: uuid(), orderNumber: `T-${n}-2026`, receiptNumber: `T-${n}-2026`, tokenNumber: n,
     patient_id: patient?._id || "walk-in",
     patient_name: patient?.name || "Walk-in", patient_phone: patient?.phone || "", patient_ref: patient?.patient_id || "",
-    category: { id: cat._id, name: cat.name, code: cat.code, billingType: cat.billingType },
+    patient_father: patient?.fatherHusbandName || "", patient_age: patient?.age ?? null, patient_gender: patient?.gender || "",
+    patient_type: patient?.patientType || "", patient_card: patient?.cardNumber || "", patient_district: patient?.location?.district || "",
+    category: { id: null, name: catName, code, billingType: "flat" },
     opd: opd ? { id: opd._id, name: opd.name } : null, doctor: null,
-    fee: feeObj, subTotal: feeObj.base + (feeObj.tests || []).reduce((s, t) => s + t.price, 0),
-    discount: feeObj.discount, grandTotal: feeObj.total,
-    paidAmount: method === "health_card" ? 0 : feeObj.total,
-    paymentMethod: method, paymentStatus: method === "health_card" ? "health_card" : "paid",
-    status: "paid", adminId, createdBy: recId, createdByUser: recUser, createdAt: nowIso, updatedAt: nowIso,
+    fee: { base: fee, tests: [], discount: 0, total: fee }, subTotal: fee, discount: 0, grandTotal: fee,
+    paidAmount: fee, paymentMethod: "cash", paymentStatus: "paid", status: "paid",
+    queueStatus: opd?._id ? "waiting" : null,
+    adminId, createdBy: recId, createdByUser: recUser, createdAt: nowIso, updatedAt: nowIso,
   });
-  add("transactions", mkTxn(1, cats[0], opdGeneral, { base: 20, tests: [], discount: 0, total: 20 }, "cash", patient1));
-  add("transactions", mkTxn(2, cats[1], opdEmergency, { base: 100, tests: [], discount: 0, total: 100 }, "cash", patient2));
-  add("transactions", mkTxn(3, cats[2], opdLab, { base: 0, tests: [{ name: "CBC", price: 400 }, { name: "LFT", price: 800 }], discount: 0, total: 1200 }, "cash", patient1));
-  add("transactions", mkTxn(4, cats[3], opdGeneral, { base: 0, tests: [], discount: 0, total: 0 }, "health_card", patient2));
-  add("transactions_ref", { _id: "id_counter", last_transaction_ref: 4 });
+  add("transactions", mkTxn(1, "general", "General OPD", opdGeneral, 20, patient1));
+  add("transactions", mkTxn(2, "general", "General OPD", opdGeneral, 20, patient2));
+  add("transactions", mkTxn(3, "emergency", "Emergency OPD", opdEmergency, 0, patient1)); // Emergency is free
+  add("transactions_ref", { _id: "id_counter", last_transaction_ref: 3 });
 
   return { records: out, locCount };
 }

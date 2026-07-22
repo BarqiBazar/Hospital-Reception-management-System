@@ -1,6 +1,25 @@
 const { v4: uuidv4 } = require("uuid");
 const { dbSettings, dbAppointments } = require("../db/config");
 
+// Paper-slip model defaults. Patient types (Super-Admin editable); card types capture a card number.
+const DEFAULT_PATIENT_TYPES = [
+  { name: "Civil", requiresCard: false },
+  { name: "Government Employee", requiresCard: false },
+  { name: "Health Card", requiresCard: true },
+  { name: "Service Card", requiresCard: true },
+  { name: "Free", requiresCard: false },
+];
+
+// Ensure the fee/type config always has sensible values for the client (back-fills older settings docs).
+const withFeeDefaults = (s) => ({
+  ...s,
+  opdFee: s.opdFee ?? s.hospitalFee ?? 0,
+  specialtyTypes: Array.isArray(s.specialtyTypes) ? s.specialtyTypes : [],
+  patientTypes: Array.isArray(s.patientTypes) && s.patientTypes.length ? s.patientTypes : DEFAULT_PATIENT_TYPES,
+  // Official day-end closing time (24h HH:mm). If the accountant closes before this, a reason is required.
+  closingTime: /^([01]\d|2[0-3]):([0-5]\d)$/.test(s.closingTime || "") ? s.closingTime : "18:00",
+});
+
 const createSettings = async (req, res) => {
   const {
     clinicName,
@@ -133,7 +152,7 @@ const getSettings = async (req, res) => {
 
     if (!settings) {
       return res.json({
-        settings: {
+        settings: withFeeDefaults({
           clinicName: "",
           clinicLocation: "",
           clinicContactNumber: "",
@@ -152,10 +171,11 @@ const getSettings = async (req, res) => {
           emergencyText: "",
           signatureLabel: "",
           isDefault: true,
-        },
+        }),
         bookedAppointmentsCount: 0,
       });
     }
+    settings = withFeeDefaults(settings);
 
     // Fetch count of booked appointments using the current appointment settings
     const bookedAppointments = await dbAppointments.query("appointments/byGapAndStatus", {
@@ -239,9 +259,79 @@ const updatePrintSettings = async (req, res) => {
   }
 };
 
+/**
+ * Fixed-fee & type configuration (paper-slip model) — SUPER ADMIN ONLY.
+ *   opdFee: number                      the fixed General OPD fee
+ *   specialtyTypes: [{ name, fee }]     Specialist OPD types + their fees (e.g. Skin Specialist = 200)
+ *   patientTypes: [{ name, requiresCard }]  civil / govt employee / health card / service card / free
+ * Emergency is free (no fee stored). Kept separate from createSettings so it needs no appointment fields.
+ */
+const updateFeeConfig = async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({ message: "Only the Super Admin can set fees and patient types." });
+    }
+    const { opdFee, specialtyTypes, patientTypes } = req.body;
+    const key = req.user._id;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    if (opdFee !== undefined) doc.opdFee = Number(opdFee) || 0;
+    if (Array.isArray(specialtyTypes)) {
+      doc.specialtyTypes = specialtyTypes
+        .map((s) => ({ name: `${s?.name || ""}`.trim(), fee: Number(s?.fee) || 0 }))
+        .filter((s) => s.name);
+    }
+    if (Array.isArray(patientTypes)) {
+      doc.patientTypes = patientTypes
+        .map((p) => ({ name: `${p?.name || ""}`.trim(), requiresCard: !!p?.requiresCard }))
+        .filter((p) => p.name);
+    }
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    res.status(200).json({ message: "Fees & patient types saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving fees & types", error: err.message });
+  }
+};
+
+/**
+ * Set the official DAY-END CLOSING TIME (24h HH:mm). Editable by the Super Admin AND the MS
+ * (staffRole "admin"). The accountant may close the day earlier, but must give a reason when they do.
+ */
+const updateClosingConfig = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
+      return res.status(403).json({ message: "Only the Super Admin or MS can set the closing time." });
+    }
+    const { closingTime } = req.body;
+    if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(closingTime || "")) {
+      return res.status(400).json({ message: "Invalid time. Use HH:mm (24-hour)." });
+    }
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    doc.closingTime = closingTime;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    res.status(200).json({ message: "Closing time saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving closing time", error: err.message });
+  }
+};
+
 module.exports = {
   createSettings,
   getSettings,
   updateHospitalNiche,
   updatePrintSettings,
+  updateFeeConfig,
+  updateClosingConfig,
 };

@@ -9,6 +9,7 @@ Laboratory / Health Card). Read these before/while building. Keep them updated a
 
 | Doc | Purpose |
 |-----|---------|
+| [Simplification-Roadmap.md](Simplification-Roadmap.md) | **★ Active plan (2026-07-21)** — the paper-slip simplification: confirmed decisions, patient flow, and Phases 1–6. Supersedes the relevant parts of `Phases.md`. |
 | [Getting-Started.md](Getting-Started.md) | **Start here** — setup, how to run, default login credentials, key ports/paths |
 | [PRD.md](PRD.md) | Project Requirements — what we build, for whom, the feature set, scope in/out |
 | [Architecture.md](Architecture.md) | Technical stack, app flow, folder structure, databases, auth & permissions |

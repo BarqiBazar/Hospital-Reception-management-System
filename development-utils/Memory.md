@@ -3,6 +3,113 @@
 > Running record of what was done, decided, and deferred, so context survives across sessions.
 > Newest entries at the top. See `Phases.md` for the plan and `Project-Status.md` for the status table.
 
+## Minimized UI + deleted old-model data (Phase 6 cleanup, early) ✅ (2026-07-21)
+
+- **Navbar minimized.** Reception: Home · Registration & Fees · Patients · Transactions · Printer.
+  Reports/Expenses gated to accountant/MS. Hospital Setup + User Management + System = Super Admin only.
+  Removed for now: Front Desk group (appointments/queue), Doctor Schedule, Configuration (opds/visit-
+  categories/lab-tests/procedures/locations/doctors), Expense Categories, Staff Overview.
+- **Collection = General OPD only** — `TYPES` reduced to `opd`; lab/procedure/health-card desks retired
+  (type selector auto-hidden with one type).
+- **Old-model data deleted + re-seeded clean.** build-seed now has NO lab tests / procedures / visit
+  categories / doctors; OPDs = General/Emergency/Specialist. Sample txns = General (fixed 20) + Emergency
+  (free). seed-massive rewritten: no doctor/lab/procedure/cat deps, only General+Emergency txns using
+  settings.opdFee, patient-snapshot fields included. reset-to-base wipes the old DBs.
+- **Verified after re-seed:** labtests/procedures/visitcategories/doctors = **0**; 3 OPDs, 352 patients,
+  ~2684 txns (general+emergency only), 53 expenses. Both apps build; 24 tests pass. App relaunched on :8100.
+
+## Phases 3 & 4 — Specialist + Emergency desks ✅ (2026-07-21)
+
+Each receptionist now lands on their own desk by `opdType` (Home.jsx passes deskType to
+ReceptionRegistration, which is now desk-aware: general | specialist | emergency).
+- **Specialist desk**: patient (search/register) + **Specialty dropdown** (from settings.specialtyTypes,
+  fee auto) + **typed Doctor Name** → Out-Door Patient Ticket (badge SPECIALIST OPD, consultant line =
+  specialty · Dr. name). category.code = "specialist".
+- **Emergency desk**: free (fee 0), **Triage Level P1–P5** (SelectButton) → new **PatientHistorySheet**
+  slip (B.No/Date/PT Name/S-D-W-O/Age-Sex/Address + Complaint|Treatment two-col area). category.code =
+  "emergency"; `emergencyLevel` stored on the transaction (transaction.controller accepts it; +outcome
+  field for the future daily report). ReceiptModal picks the slip by category code.
+- Registration form is one desk-aware component (`ReceptionRegistration deskType=...`); OutDoorTicket +
+  PatientHistorySheet both support compact preview. Both apps build.
+- **To test**: reception=General, reception2=Emergency (Reception@123). Specialist: create one in User
+  Management (Receptionist → OPD Desk: Specialist OPD) — none seeded yet.
+- **Pending**: Emergency Daily Progress Report (P1–P5 × outcomes) + recording the outcome — Phase 6.
+
+## Phase 2 complete — fixed OPD fee + Out-Door Patient Ticket ✅ (2026-07-21)
+
+- **Out-Door Patient Ticket** (`features/feecollection/components/OutDoorTicket.jsx`) — the official govt
+  slip (District/Facility/CRP·Patient ID/Name/Father/Age·Sex/Serial No/Patient type·card/Provisional
+  Diagnosis/ruled clinical area/Fee/Date). Inline-styled for the offscreen print window.
+- **ReceiptModal rewritten** to show ONLY the ticket (Print Ticket + Done). Invoice/PrescriptionSlip
+  swap retired (FeeReceipt.jsx/PrescriptionSlip.jsx kept but unused).
+- **Fixed General OPD fee** — UnifiedCollectionForm OPD branch uses `settings.opdFee`; fee cards removed
+  (single fixed-fee panel), department auto-resolves to the general-kind OPD (read-only), `serviceReady`
+  true for opd, buildPayload uses a synthetic `{code:"general"}` category. Lab/procedure branches intact.
+- **Transaction snapshot enriched** (`transaction.controller`) with patient_father/age/gender/type/card/
+  district so the ticket is complete.
+- Both apps build; 24 tests pass. (Lab/procedure still use the old flow; Emergency/Specialist = Phases 3–4.)
+
+## Phase 1 done + Phase 2 registration — settings, patient types, P-###### 🔄 (2026-07-21)
+
+Completed Phase 1 and started Phase 2 (both apps build; 24 server tests pass; DB re-seeded to new model).
+- **Super-Admin Hospital Setup** (`features/settings/components/HospitalSetup.jsx` rewritten): fixed OPD
+  fee, specialty types (+fee) editor, patient types (+card flag) editor. Server: `updateFeeConfig` +
+  `POST /settings/feeconfig` (Super-Admin only); `getSettings` back-fills opdFee/specialtyTypes/
+  patientTypes (default patient types: Civil/Govt Employee/Health Card*/Service Card*/Free). Nav "Hospital
+  Setup" now Super-Admin-only.
+- **Patient IDs → `P-######`** (`helpers.generatePatientId` padStart 6).
+- **Patient type at registration** — PatientForm shows a type dropdown (from settings.patientTypes) +
+  conditional card-number field; persisted via patient.controller create/edit + patientApi.
+- **Re-seed to new model** — `reset-to-base` + `seed-massive`: settings carries opdFee=20, 7 specialty
+  types, 5 patient types; 352 patients all P-###### with a patientType (card # for card types); 28
+  doctors, ~2586 txns, 52 expenses. Verified.
+- **Remaining Phase 2:** wire the fixed OPD fee into the collection desk + build the **Out-Door Patient
+  Ticket** slip (replaces invoice/slip). The old visit-category collection flow still runs meanwhile.
+
+## Phase 1 (partial) — login, roles, receptionist-by-type ✅ (2026-07-21)
+
+Core of Phase 1 done + build/test-verified (both apps build; 24 server tests pass):
+- **Unified login** (`interface/src/pages/auth/Login.jsx`) — no role selector; email → `/admin/login`
+  (Super Admin), username → `/staff/login` (staff). AdminLogin/StaffLogin now just render `<Login/>`.
+- **Receptionist `opdType`** (`general|emergency|specialist`) added to staff model
+  (`staff.controller` create/edit/login) + StaffForm (single "OPD Desk" dropdown, replaced the
+  allowedOpds multiselect + default-category), `useAuth`, Login persist, staffApi. Seeds set `opdType`.
+- **User management = Super Admin only** — `canManageStaff` = `role === "admin"`; navbar shows "User
+  Management" only for Super Admin (MS keeps Staff Overview).
+- Legacy `allowedOpds`/opdScope + visit-category collection flow left intact (reworked in Phase 2), so
+  existing seeded data keeps working. Existing DB not re-seeded (would need reset-to-base + seed-massive).
+
+**Remaining Phase 1:** Super-Admin settings screen — fixed OPD fee, specialty types (+fee), patient types
+(+card flag), facility identity. Deferred to pair with Phase 2 (which consumes them).
+
+## Major simplification agreed — paper-slip workflow 🔄 (2026-07-21)
+
+Client wants the system *as simple as the paper slip it replaces*. New authoritative plan:
+**`Simplification-Roadmap.md`** (Phases 1–6), which supersedes the relevant parts of `Phases.md`.
+
+**Confirmed decisions:**
+- **Patient types now** — Civil · Govt Employee · Health Card · Service Card · Free (Super-Admin editable;
+  Health/Service capture a card #).
+- **Patient ID `P-123456`** — `P-` + 6-digit, replaces old `P-01`.
+- **Slips = the printed forms exactly** — Out-Door Patient Ticket (General/Specialist, IS the receipt) +
+  Patient History Sheet (Emergency). No separate invoice.
+- **Specialist referral optional** — General doctor may refer, or patient walks in directly; if no slip,
+  the specialist desk **registers a new patient**. Specialty = type + fee; **doctor name is free-typed
+  (no doctor catalog)**.
+- **Receptionist = one OPD type** (`general | emergency | specialist`), replacing the `allowedOpds`
+  multi-OPD model added just before this.
+- **No role selector on login** (role from credentials). **Super Admin manages users, not MS** (for now).
+- **Fixed fees** set by Super Admin. **Emergency free** (tests free too).
+- **Hide (don't delete)** old features/data: lab tests, procedures, doctor catalog, visit categories,
+  health-card-as-payment, multi-OPD picker. **Defer** paid extras (Lab/ECG/OT/Admission on the slip).
+
+**Reports the hospital needs:** Emergency Daily Progress Report (P1–P5 × Sent home/Admitted/Referred/
+Expired), patient-history-by-ID, and accountant end-of-day per-desk cash balance.
+
+**Impact:** the multi-OPD `allowedOpds` + invoice/slip work done earlier collapses into single OPD *type*
++ one official slip (expected; folded into Phases 1–2). **Not started yet** — awaiting go-ahead per phase.
+A shareable roadmap artifact was also produced.
+
 ## Widened, responsive layout ✅ (2026-07-18)
 
 Screens were boxed in narrow columns (max-w-3xl…6xl). Widened consistently for better screen use:

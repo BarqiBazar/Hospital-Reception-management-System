@@ -18,6 +18,7 @@ import { useProcedure } from "@/features/procedures/hooks/useProcedure";
 import { useFeeCollection } from "../hooks/useFeeCollection";
 import { useFeeReport } from "@/features/reports/hooks/useFeeReport";
 import { useAuth } from "@/hooks/useAuth";
+import { useSettings } from "@/hooks/useSettings";
 import { useDebounce } from "@/hooks/useDebounce";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReceiptModal } from "./ReceiptModal";
@@ -33,11 +34,10 @@ const PAYMENT_OPTIONS = [
   { label: "Cash", value: "cash" }, { label: "Bank", value: "bank_transfer" },
   { label: "Wallet", value: "digital_wallet" }, { label: "Health Card", value: "health_card" },
 ];
-// Services (the REASON for the fee). Each is a separate collection desk, gated by access.
+// Paper-slip model: the desk collects the fixed General OPD fee and prints the Out-Door Patient Ticket.
+// Lab / Procedure / Health-Card are retired for now (revisited in a later phase).
 const TYPES = [
-  { key: "opd", label: "OPD Consultation", icon: "pi pi-user", perm: "feecollection", tone: "#2563eb" },
-  { key: "lab", label: "Laboratory", icon: "pi pi-list", perm: "labcollection", tone: "#0891b2" },
-  { key: "procedure", label: "Procedure / Surgery", icon: "pi pi-briefcase", perm: "feecollection", tone: "#7c3aed" },
+  { key: "opd", label: "General OPD", icon: "pi pi-user", perm: "feecollection", tone: "#2563eb" },
 ];
 
 const Step = ({ n, title, hint }) => (
@@ -54,7 +54,9 @@ const Step = ({ n, title, hint }) => (
  * then collect & print. Health Card works for any service; choosing it reveals the card fields.
  */
 export const UnifiedCollectionForm = ({ initialType = null }) => {
-  const { isAdmin, userPermissions, department, defaultCategory } = useAuth();
+  const { isAdmin, userPermissions, staffRole, department, allowedOpds, defaultCategory } = useAuth();
+  const { settings } = useSettings();
+  const opdFee = Number(settings?.opdFee ?? 0); // fixed General OPD fee (Super Admin sets it)
   const { getAllPatients } = usePatient();
   const { getAllVisitCategories } = useVisitCategory();
   const { getAllOpds } = useOpd();
@@ -135,31 +137,63 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearch]);
 
-  useEffect(() => {
-    if (department?.id && !opdId && opds.some((o) => o._id === department.id)) setOpdId(department.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [department, opds]);
-  useEffect(() => {
-    if (type === "opd" && defaultCategory?.id && !categoryId && categories.some((c) => c._id === defaultCategory.id)) setCategoryId(defaultCategory.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [type, defaultCategory, categories]);
+  // OPD desk scoping — mirror server/utils/opdScope.js. Receptionists are limited to their assigned
+  // OPD(s); everyone else (Super Admin, MS, Accountant) sees all. null = unrestricted.
+  const allowedOpdIds = useMemo(() => {
+    if (isAdmin || staffRole === "admin" || staffRole === "accountant") return null;
+    const ids = (allowedOpds || []).map((o) => o?.id).filter(Boolean);
+    if (ids.length) return ids;
+    if (department?.id) return [department.id]; // legacy single-OPD assignment
+    return null; // receptionist with no OPD assigned → unrestricted
+  }, [isAdmin, staffRole, allowedOpds, department]);
 
-  const opdCategories = categories.filter((c) => c.code !== "laboratory" && c.code !== "health_card");
+  const visibleOpds = useMemo(
+    () => (allowedOpdIds ? opds.filter((o) => allowedOpdIds.includes(o._id)) : opds),
+    [opds, allowedOpdIds]
+  );
+  const opdLocked = !!allowedOpdIds && visibleOpds.length <= 1; // exactly one desk → fixed, not chooseable
+
+  // Pre-select the home OPD (or the only allowed desk); keep the selection within the allowed set.
+  // OPD consultations derive their OPD from the chosen fee card instead (see derivedOpd below), so
+  // this only pre-fills the lab / procedure desks.
+  useEffect(() => {
+    if (type === "opd") return;
+    if (!visibleOpds.length) return;
+    if (opdId && visibleOpds.some((o) => o._id === opdId)) return; // already valid
+    if (department?.id && visibleOpds.some((o) => o._id === department.id)) { setOpdId(department.id); return; }
+    if (allowedOpdIds) setOpdId(visibleOpds[0]._id); // restricted: default into an allowed desk
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type, department, visibleOpds, allowedOpdIds]);
+
   const labCategory = categories.find((c) => c.code === "laboratory") || { _id: null, name: "Laboratory", code: "laboratory", billingType: "lab" };
-  const selectedCat = opdCategories.find((c) => c._id === categoryId);
+
+  // General OPD is a single fixed fee — the department is the general-kind OPD, chosen automatically and
+  // shown read-only (no fee cards, no second OPD pick).
+  const generalOpd = useMemo(() => visibleOpds.find((o) => o.kind === "general") || visibleOpds[0], [visibleOpds]);
+  const derivedOpd = useMemo(() => {
+    if (type !== "opd") return { list: visibleOpds, auto: null, unified: false };
+    return generalOpd ? { list: [generalOpd], auto: generalOpd._id, unified: true } : { list: visibleOpds, auto: null, unified: false };
+  }, [type, generalOpd, visibleOpds]);
+
+  // Apply the auto-selected OPD department for consultations.
+  useEffect(() => {
+    if (type === "opd" && derivedOpd.auto && opdId !== derivedOpd.auto) setOpdId(derivedOpd.auto);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type, derivedOpd.auto]);
   const selectedTests = useMemo(() => tests.filter((t) => selectedTestIds.includes(t._id)), [tests, selectedTestIds]);
   const selectedProc = procedures.find((p) => p._id === procedureId);
   const selectedPatient = patients.find((p) => p._id === patientId);
   const selectedDoctor = doctors.find((d) => d._id === doctorId);
 
+  // General OPD is a single FIXED fee (paper-slip model) — no fee-card selection.
   const base =
-    type === "opd" ? (selectedCat?.fee || 0)
+    type === "opd" ? opdFee
     : type === "lab" ? selectedTests.reduce((s, t) => s + (Number(t.price) || 0), 0)
     : (useCustomProc ? Number(customProcFee) || 0 : (selectedProc?.price || 0));
   const total = Math.max(0, base - (Number(discount) || 0));
 
   const serviceReady =
-    type === "opd" ? !!categoryId
+    type === "opd" ? true // fixed fee — just needs a patient (walk-in allowed)
     : type === "lab" ? selectedTests.length > 0
     : (useCustomProc ? (customProcName.trim().length > 0 && Number(customProcFee) > 0) : !!procedureId);
   const canSave = !isLoading && serviceReady && (!isHealthCard || cardNumber.trim().length > 0);
@@ -183,7 +217,8 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
     if (type === "opd") {
       return {
         patient_id: patientId || "walk-in",
-        category: selectedCat ? { id: selectedCat._id, name: selectedCat.name, code: selectedCat.code, billingType: selectedCat.billingType } : null,
+        // General OPD is a single fixed-fee category (paper-slip model) — no visit-category record.
+        category: { id: null, name: "General OPD", code: "general", billingType: "flat" },
         opd: opdObj, doctor: doctorObj,
         fee: { base, tests: [], discount: Number(discount) || 0, total },
         ...payer,
@@ -304,20 +339,15 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
           <div className="card p-4">
             <Step n={stepN(3)} title={activeType?.label || "Details"} />
             {type === "opd" && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {opdCategories.map((c) => {
-                  const active = categoryId === c._id;
-                  return (
-                    <button key={c._id} type="button" onClick={() => setCategoryId(c._id)}
-                      className="relative rounded-xl border p-3 text-left transition-all hover:-translate-y-0.5"
-                      style={{ borderColor: active ? "#2563eb" : "#e2e8f0", background: active ? "#eff6ff" : "#fff", boxShadow: active ? "0 6px 16px rgba(37,99,235,0.20)" : "none" }}>
-                      {active ? <i className="pi pi-check-circle absolute top-2 right-2" style={{ color: "#2563eb" }} /> : null}
-                      <span className="flex items-center justify-center h-9 w-9 rounded-lg mb-2" style={{ background: active ? "#2563eb" : "#eff6ff", color: active ? "#fff" : "#2563eb" }}><i className={CAT_ICON[c.code] || "pi pi-tag"} /></span>
-                      <div className="font-semibold text-sm leading-tight" style={{ color: active ? "#1e40af" : "#334155" }}>{c.name}</div>
-                      <div className="text-lg font-bold" style={{ color: active ? "#2563eb" : "#0f172a" }}>{pkr(c.fee)}</div>
-                    </button>
-                  );
-                })}
+              <div className="rounded-xl border p-4 flex items-center justify-between" style={{ borderColor: "#2563eb", background: "#eff6ff" }}>
+                <div className="flex items-center gap-3">
+                  <span className="flex items-center justify-center h-10 w-10 rounded-lg" style={{ background: "#2563eb", color: "#fff" }}><i className="pi pi-user" /></span>
+                  <div>
+                    <div className="font-semibold" style={{ color: "#1e40af" }}>General OPD</div>
+                    <div className="text-xs text-gray-500">Fixed fee — set in Hospital Setup</div>
+                  </div>
+                </div>
+                <div className="text-2xl font-bold" style={{ color: "#2563eb" }}>{pkr(opdFee)}</div>
               </div>
             )}
             {type === "lab" && (
@@ -361,10 +391,34 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
           <div className="card p-4">
             <Step n={stepN(4)} title="Payment & details" />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1">
-                <label className="text-sm text-gray-500">OPD / Department</label>
-                <Dropdown value={opdId} options={opds.map((o) => ({ label: o.name, value: o._id }))} onChange={(e) => setOpdId(e.value)} placeholder="Select OPD" showClear />
-              </div>
+              {type === "opd" && derivedOpd.unified ? (
+                // Unified: the OPD is taken from the chosen fee card — shown read-only, not asked again.
+                <div className="flex flex-col gap-1">
+                  <label className="text-sm text-gray-500">OPD / Department</label>
+                  <div className="rounded-lg px-3 py-2 bg-gray-50 flex items-center gap-2" style={{ border: "1px solid #e5e7eb", minHeight: "2.6rem" }}>
+                    <i className="pi pi-check-circle" style={{ color: "#2563eb" }} />
+                    <span className="text-sm font-medium">{visibleOpds.find((o) => o._id === opdId)?.name || derivedOpd.list[0]?.name || "—"}</span>
+                    <span className="text-xs text-gray-400 ml-auto">from selected category</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1">
+                  <label className="text-sm text-gray-500">OPD / Department</label>
+                  <Dropdown
+                    value={opdId}
+                    options={(type === "opd" ? derivedOpd.list : visibleOpds).map((o) => ({ label: o.name, value: o._id }))}
+                    onChange={(e) => setOpdId(e.value)}
+                    placeholder="Select OPD"
+                    showClear={!allowedOpdIds}
+                    disabled={type !== "opd" && opdLocked}
+                  />
+                  {allowedOpdIds && (
+                    <span className="text-xs text-gray-400">
+                      {opdLocked ? "Assigned to your OPD desk." : "Limited to your assigned OPD desks."}
+                    </span>
+                  )}
+                </div>
+              )}
               {(type === "opd" || type === "procedure") && (
                 <div className="flex flex-col gap-1">
                   <label className="text-sm text-gray-500">Doctor</label>
@@ -417,7 +471,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
               <div className="text-sm space-y-2">
                 <div className="flex justify-between gap-2"><span className="text-gray-500">Service</span><span className="font-medium">{activeType?.label}</span></div>
                 <div className="flex justify-between gap-2"><span className="text-gray-500">Patient</span><span className="font-medium text-right truncate">{selectedPatient?.name || "Walk-in"}</span></div>
-                {type === "opd" && <div className="flex justify-between gap-2"><span className="text-gray-500">Category</span><span className="font-medium text-right truncate">{selectedCat?.name || "—"}</span></div>}
+                {type === "opd" && <div className="flex justify-between gap-2"><span className="text-gray-500">Service</span><span className="font-medium text-right truncate">General OPD</span></div>}
                 {type === "lab" && <div className="flex justify-between"><span className="text-gray-500">Tests</span><span className="font-medium">{selectedTests.length}</span></div>}
                 {type === "procedure" && <div className="flex justify-between gap-2"><span className="text-gray-500">Procedure</span><span className="font-medium text-right truncate">{useCustomProc ? (customProcName || "—") : (selectedProc?.name || "—")}</span></div>}
                 <div className="flex justify-between"><span className="text-gray-500">Fee</span><span className="font-medium">{pkr(base)}</span></div>

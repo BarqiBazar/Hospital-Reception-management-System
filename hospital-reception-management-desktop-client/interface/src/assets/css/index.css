@@ -634,3 +634,19 @@ body {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #c7d6ef; border-radius: 100vh; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: #9db8e6; background-clip: padding-box; }
+
+/* ── Flat, professional buttons — no drop shadow; a crisp accessible focus ring only ── */
+.p-button {
+  box-shadow: none !important;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.p-button:enabled:hover { box-shadow: none !important; }
+.p-button:focus, .p-button:focus-visible {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgba(37, 99, 235, .40) !important;
+  outline: none;
+}
+/* SelectButton (segmented) — clean pill group used for Sex / Age mode / Patient type / Triage */
+.p-selectbutton .p-button { box-shadow: none !important; }
+.p-selectbutton .p-button.p-highlight { box-shadow: none !important; }

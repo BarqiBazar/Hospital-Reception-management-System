@@ -1,10 +1,10 @@
 /**
- * Massive demo seed → LOCAL PouchDB. Adds a large, realistic dataset for testing every screen:
- *   - ~28 doctors with specialisations + weekly schedules + fees
- *   - ~350 patients (AJK locations)
- *   - a handful of extra receptionists
- *   - ~2800 fee transactions spread over the last 45 days (OPD / Emergency / Lab / Health Card),
- *     assigned to doctors + receptionists, varied payment methods, some handed-over/received.
+ * Massive demo seed → LOCAL PouchDB (paper-slip model). Adds a large, realistic dataset:
+ *   - ~350 patients (P-###### IDs, patient types, AJK locations)
+ *   - a handful of extra receptionists (by desk type)
+ *   - ~2500 fee transactions over the last 45 days: General OPD (fixed fee) + Emergency (free),
+ *     assigned to receptionists, some handed-over/received.
+ *   - daily expenses. No doctor / lab-test / procedure / visit-category catalogs.
  *
  * Run with the desktop app STOPPED (PouchDB is single-writer):  node scripts/seed-massive.js
  * It ADDS to existing data (idempotency is not guaranteed — run once for a clean demo).
@@ -49,37 +49,25 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
     const adminId = superAdmin._id;
 
     const opds = (await allDocs(db.dbOpds)).filter((o) => o.status !== "inactive");
-    const cats = await allDocs(db.dbVisitCategories);
-    const labTests = (await allDocs(db.dbLabTests)).filter((t) => t.status !== "inactive");
-    const generalCat = cats.find((c) => c.code === "general") || cats[0];
-    const emergencyCat = cats.find((c) => c.code === "emergency");
-    const labCat = cats.find((c) => c.code === "laboratory");
-    const hcCat = cats.find((c) => c.code === "health_card");
+    const expenseCats = await allDocs(db.dbExpenseCategories);
+    const settings = (await allDocs(db.dbSettings))[0] || {};
+    const opdFee = Number(settings.opdFee ?? 20);
     const generalOpd = opds.find((o) => o.kind === "general") || opds[0];
+    const emergencyOpd = opds.find((o) => o.kind === "emergency") || opds[0];
     const owned = { createdBy: adminId, createdAt: nowIso };
 
-    // ---- DOCTORS (with schedules)
-    const doctors = [];
-    for (let i = 0; i < 28; i++) {
-      const gender = chance(0.5) ? "male" : "female";
-      doctors.push({
-        _id: uuid(), name: `Dr. ${fullName(gender)}`, specialization: rand(SPECIALIZATIONS),
-        doctorFee: rand([0, 0, 100, 200, 300, 500]), status: "active",
-        schedule: makeSchedule(), opd: { id: rand(opds)._id, name: null }, role: "Doctor", ...owned,
-      });
-    }
-    // fill opd names
-    doctors.forEach((d) => { const o = opds.find((x) => x._id === d.opd.id); d.opd.name = o ? o.name : "General OPD"; });
-    await db.dbDoctors.bulkDocs(doctors);
+    // Paper-slip model: no doctor / lab-test / procedure / visit-category catalogs.
 
     // ---- extra RECEPTIONISTS (so reports have variety) + collect all reception users
     const newReceptionists = [];
     for (let i = 1; i <= 4; i++) {
       const gender = chance(0.5) ? "male" : "female";
+      const homeOpd = rand(opds); // pick ONCE so id + name match (previously rand() was called twice)
       newReceptionists.push({
         _id: uuid(), adminId, name: `${fullName(gender)}`, cnic: `1234${i}-${randInt(1000000, 9999999)}-${randInt(1, 9)}`,
         contactNumber: phone(), username: `reception${i + 1}`, password: await bcrypt.hash("Reception@123", 10),
-        staffRole: "receptionist", department: { id: rand(opds)._id, name: rand(opds).name },
+        staffRole: "receptionist",
+        opdType: homeOpd.kind === "emergency" ? "emergency" : "general", // paper-slip desk type
         salary: randInt(30000, 50000), lastLogin: nowIso, createdAt: nowIso,
         permissions: { feecollection: { create: true, view: true }, labcollection: { create: true, view: true }, healthcard: { create: true, view: true }, patients: { create: true, view: true, edit: true }, appointments: { create: true, view: true }, dashboard: { view: true }, settings: { view: true } },
       });
@@ -96,10 +84,13 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
       pid += 1;
       const gender = chance(0.5) ? "male" : "female";
       const name = fullName(gender);
+      const ptype = rand(["Civil", "Civil", "Civil", "Government Employee", "Health Card", "Service Card", "Free"]);
+      const needsCard = ptype === "Health Card" || ptype === "Service Card";
       patients.push({
-        _id: uuid(), patient_id: `P-${String(pid).padStart(3, "0")}`, name,
+        _id: uuid(), patient_id: `P-${String(pid).padStart(6, "0")}`, name,
         fatherHusbandName: `${rand(FIRST_M)} ${rand(LAST)}`, gender, age: randInt(1, 85), phone: phone(),
-        location: { district: rand(DISTRICTS), tehsil: "", unionCouncil: "", village: "" }, ...owned,
+        location: { district: rand(DISTRICTS), tehsil: "", unionCouncil: "", village: "" },
+        patientType: ptype, cardNumber: needsCard ? `${ptype === "Health Card" ? "HC" : "SC"}-${randInt(1000000, 9999999)}` : "", ...owned,
       });
     }
     await db.dbPatients.bulkDocs(patients);
@@ -122,51 +113,28 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
         created.setHours(randInt(9, 16), randInt(0, 59), randInt(0, 59), 0);
         const year = created.getFullYear();
 
-        // choose a type
-        const roll = Math.random();
-        let category, opd, doctor = null, feeObj, method, paymentStatus;
-        const patient = chance(0.85) ? rand(patients) : null;
+        // Paper-slip model: ~75% General OPD (fixed fee), ~25% Emergency (free).
+        const patient = chance(0.9) ? rand(patients) : null;
         const rec = rand(receptionists);
-        opd = rand(opds);
-
-        if (roll < 0.5 && generalCat) {
-          category = generalCat; feeObj = { base: generalCat.fee || 20, tests: [], discount: chance(0.1) ? 5 : 0, total: 0 };
-          feeObj.total = Math.max(0, feeObj.base - feeObj.discount);
-          const doc = rand(doctors); doctor = { id: doc._id, name: doc.name, specialization: doc.specialization };
-          method = chance(0.8) ? "cash" : rand(["bank_transfer", "digital_wallet"]); paymentStatus = "paid";
-        } else if (roll < 0.68 && emergencyCat) {
-          category = emergencyCat; feeObj = { base: emergencyCat.fee || 100, tests: [], discount: 0, total: emergencyCat.fee || 100 };
-          const doc = rand(doctors); doctor = { id: doc._id, name: doc.name, specialization: doc.specialization };
-          method = chance(0.85) ? "cash" : rand(["bank_transfer", "digital_wallet"]); paymentStatus = "paid";
-        } else if (roll < 0.9 && labCat) {
-          const chosen = labTests.length ? Array.from({ length: randInt(1, 3) }, () => rand(labTests)) : [];
-          const tests = chosen.map((t) => ({ name: t.name, price: Number(t.price) || 0 }));
-          const sum = tests.reduce((s, t) => s + t.price, 0);
-          category = labCat; feeObj = { base: 0, tests, discount: chance(0.1) ? 20 : 0, total: 0 };
-          feeObj.total = Math.max(0, sum - feeObj.discount);
-          method = chance(0.75) ? "cash" : rand(["bank_transfer", "digital_wallet"]); paymentStatus = "paid";
-        } else if (hcCat) {
-          category = hcCat; feeObj = { base: 0, tests: [], discount: 0, total: 0 };
-          method = "health_card"; paymentStatus = "health_card";
-        } else {
-          category = generalCat; feeObj = { base: 20, tests: [], discount: 0, total: 20 }; method = "cash"; paymentStatus = "paid";
-        }
+        const isEmergency = Math.random() < 0.25;
+        const opd = isEmergency ? emergencyOpd : generalOpd;
+        const fee = isEmergency ? 0 : opdFee;
 
         const dayKey = `${created.getFullYear()}-${created.getMonth()}-${created.getDate()}:${opd._id}`;
         dayTokens[dayKey] = (dayTokens[dayKey] || 0) + 1;
         const token = dayTokens[dayKey];
-        const subTotal = feeObj.base + (feeObj.tests || []).reduce((s, t) => s + t.price, 0);
         const isPast = dback > 0;
 
         txns.push({
           _id: uuid(), orderNumber: `T-${ref}-${year}`, receiptNumber: `T-${ref}-${year}`, tokenNumber: token,
           patient_id: patient?._id || "walk-in", patient_name: patient?.name || "Walk-in",
           patient_phone: patient?.phone || "", patient_ref: patient?.patient_id || "",
-          category: { id: category._id, name: category.name, code: category.code, billingType: category.billingType },
-          opd: { id: opd._id, name: opd.name }, doctor,
-          fee: feeObj, subTotal, discount: feeObj.discount || 0, grandTotal: feeObj.total,
-          paidAmount: method === "health_card" ? 0 : feeObj.total,
-          paymentMethod: method, paymentStatus, status: "paid",
+          patient_father: patient?.fatherHusbandName || "", patient_age: patient?.age ?? null, patient_gender: patient?.gender || "",
+          patient_type: patient?.patientType || "", patient_card: patient?.cardNumber || "", patient_district: patient?.location?.district || "",
+          category: { id: null, name: isEmergency ? "Emergency OPD" : "General OPD", code: isEmergency ? "emergency" : "general", billingType: "flat" },
+          opd: { id: opd._id, name: opd.name }, doctor: null,
+          fee: { base: fee, tests: [], discount: 0, total: fee }, subTotal: fee, discount: 0, grandTotal: fee,
+          paidAmount: fee, paymentMethod: "cash", paymentStatus: "paid", status: "paid", queueStatus: "waiting",
           // most past collections were handed over; some of today's aren't yet
           handedOver: isPast ? true : chance(0.6),
           handedOverAt: isPast ? created.toISOString() : (chance(0.6) ? created.toISOString() : undefined),
@@ -179,7 +147,30 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
     for (let i = 0; i < txns.length; i += 500) await db.dbTransactions.bulkDocs(txns.slice(i, i + 500));
     await db.dbTransactionsRef.put({ ...refCounter, last_transaction_ref: ref });
 
-    console.log(`MASSIVE SEED OK — ${doctors.length} doctors, ${newReceptionists.length} receptionists, ${patients.length} patients, ${txns.length} transactions over ${DAYS_BACK} days.`);
+    // ---- EXPENSES across the period (varied categories/amounts) so reports/reconciliation have costs.
+    const EXP_DESCS = ["Electricity bill", "Sui gas bill", "Water tanker supply", "Surgical supplies restock",
+      "Gloves & syringes", "Sanitation & cleaning supplies", "Generator servicing", "Equipment repair",
+      "Receipt & OPD slip printing", "Office stationery", "Ambulance fuel (diesel)", "Vehicle maintenance",
+      "Staff refreshments", "Ward consumables", "Miscellaneous expense"];
+    const expenses = [];
+    if (expenseCats.length) {
+      for (let dback = DAYS_BACK; dback >= 0; dback--) {
+        const perDay = randInt(0, 2);
+        for (let k = 0; k < perDay; k++) {
+          const created = new Date();
+          created.setDate(created.getDate() - dback);
+          created.setHours(randInt(9, 17), randInt(0, 59), 0, 0);
+          const cat = rand(expenseCats);
+          expenses.push({
+            _id: uuid(), description: rand(EXP_DESCS), amount: randInt(2, 90) * 1000,
+            selectedCategory: cat.name, createdBy: adminId, createdAt: created.toISOString(),
+          });
+        }
+      }
+      for (let i = 0; i < expenses.length; i += 500) await db.dbExpenses.bulkDocs(expenses.slice(i, i + 500));
+    }
+
+    console.log(`MASSIVE SEED OK — ${newReceptionists.length} receptionists, ${patients.length} patients, ${txns.length} transactions (General + Emergency), ${expenses.length} expenses over ${DAYS_BACK} days.`);
     process.exit(0);
   } catch (err) {
     console.error("MASSIVE SEED FAILED:", err.message);

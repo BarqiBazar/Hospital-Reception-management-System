@@ -27,6 +27,8 @@ const {
   getTransactionsReport,
   markReceived,
   voidTransaction,
+  setOutcome,
+  setEmergencyLevel,
   getQueue,
   updateQueueStatus,
 } = require("../controllers/transaction.controller");
@@ -119,6 +121,12 @@ router.delete("/transactions/:id", deleteTransaction);
 
 /** @route POST /transactions/:id/received — mark a collection as received/handed over (after print + Done) */
 router.post("/transactions/:id/received", markReceived);
+
+/** @route POST /transactions/:id/outcome — set an Emergency patient's outcome (daily report) */
+router.post("/transactions/:id/outcome", setOutcome);
+
+/** @route POST /transactions/:id/level — set/correct an Emergency patient's triage level P1..P5 */
+router.post("/transactions/:id/level", setEmergencyLevel);
 
 /** @route POST /transactions/:id/void — void a recorded fee (correction), with a reason; excluded from revenue */
 router.post("/transactions/:id/void", voidTransaction);

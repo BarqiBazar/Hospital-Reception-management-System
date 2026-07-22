@@ -3,6 +3,7 @@ const { startOfDay, endOfDay, parseISO, format, addDays, compareAsc } = require(
 
 const { generateTransactionRef, generateTokenNumber } = require("../utils/helpers");
 const { QUEUE_STATES, matchesFilter, canVoidTransaction } = require("../utils/txPolicy");
+const { isOpdAllowed } = require("../utils/opdScope");
 const { logError } = require("../utils/logger");
 const { dbPatients, dbProducts, dbTransactions, dbStock, dbExpenses, dbRefund } = require("../db/config");
 const { createStockHistoryEntry } = require("./stockHistory.controller");
@@ -22,6 +23,16 @@ const createTransaction = async (req, res) => {
     healthCard = null, // { number, beneficiary } — set for Health Card (program-paid) visits
     tokenNumber, // optional; generated per OPD/day when absent
     orderNumber, // optional; used as the receipt number when provided (e.g. reprint/link)
+    emergencyLevel = null, // P1..P5 for Emergency OPD (feeds the daily emergency report)
+    // Emergency (ER) extras — captured at registration, kept on the visit record.
+    arrivalAt = null,
+    arrivalMode = "",
+    broughtByName = "",
+    broughtByRelation = "",
+    isMLC = false,
+    mlcStation = "",
+    mlcRef = "",
+    isUnknown = false,
   } = req.body;
 
   // Multi-tenant scope: always the admin id.
@@ -53,8 +64,19 @@ const createTransaction = async (req, res) => {
       return res.status(400).json({ message: "Fee total cannot be negative." });
     }
 
-    // ---- Resolve patient snapshot (walk-in supported)
-    let patientSnapshot = { patient_name: "Walk-in", patient_phone: "", patient_ref: "" };
+    // OPD desk scoping: a receptionist may only collect under the OPD(s) they were assigned. Everyone
+    // else (Super Admin, MS, Accountant) is unrestricted. Non-OPD collections (e.g. pure lab) pass.
+    if (!isOpdAllowed(req.user, opd?.id)) {
+      return res.status(403).json({ message: "You are not assigned to this OPD desk. Choose one of your assigned OPDs." });
+    }
+
+    // ---- Resolve patient snapshot (walk-in supported). Snapshot the fields the Out-Door Patient
+    // Ticket prints, so the slip is complete even if the patient record later changes.
+    let patientSnapshot = {
+      patient_name: "Walk-in", patient_phone: "", patient_ref: "",
+      patient_father: "", patient_age: null, patient_gender: "",
+      patient_type: "", patient_card: "", patient_card_holder: "", patient_card_relation: "", patient_district: "",
+    };
     if (patient_id && patient_id !== "walk-in") {
       const pResp = await dbPatients.query("patients/byUserIdAndId", {
         key: [adminId, patient_id],
@@ -68,6 +90,14 @@ const createTransaction = async (req, res) => {
         patient_name: p?.name || "Unknown",
         patient_phone: p?.phone || "",
         patient_ref: p?.patient_id || "",
+        patient_father: p?.fatherHusbandName || "",
+        patient_age: p?.age ?? null,
+        patient_gender: p?.gender || "",
+        patient_type: p?.patientType || "",
+        patient_card: p?.cardNumber || "",
+        patient_card_holder: p?.cardHolderName || "",
+        patient_card_relation: p?.cardHolderRelation || "",
+        patient_district: p?.location?.district || "",
       };
     }
 
@@ -106,6 +136,18 @@ const createTransaction = async (req, res) => {
       status: "paid", // recorded financial entry; paymentStatus carries paid/unpaid/partial nuance
       // OPD queue: an OPD visit joins the day's queue as "waiting"; non-OPD (e.g. pure lab) gets no token flow.
       queueStatus: opd && opd.id ? "waiting" : null,
+      // Emergency triage level (P1..P5) + outcome (set later) — feed the daily emergency report.
+      emergencyLevel: emergencyLevel || null,
+      outcome: null,
+      // Emergency (ER) registration extras — stored on the visit for the record & reports.
+      arrivalAt: arrivalAt || null,
+      arrivalMode: `${arrivalMode || ""}`,
+      broughtByName: `${broughtByName || ""}`,
+      broughtByRelation: `${broughtByRelation || ""}`,
+      isMLC: !!isMLC,
+      mlcStation: `${mlcStation || ""}`,
+      mlcRef: `${mlcRef || ""}`,
+      isUnknown: !!isUnknown,
       adminId,
       createdBy: req.user._id,
       createdByUser,
@@ -129,6 +171,15 @@ const createTransaction = async (req, res) => {
 const getAllTransactions = async (req, res) => {
   try {
     const adminId = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    // Viewing one patient's full visit history (patientId) shows ALL their visits regardless of who
+    // registered them. Otherwise a receptionist only sees their OWN collections; MS / Accountant / Super
+    // Admin see the whole hospital.
+    const patientId = (req.query.patientId || "").trim();
+    const date = (req.query.date || "").trim(); // YYYY-MM-DD — single-day filter for daily reports
+    const startDate = (req.query.startDate || "").trim(); // YYYY-MM-DD — inclusive range start (reports)
+    const endDate = (req.query.endDate || "").trim();     // YYYY-MM-DD — inclusive range end (reports)
+    const ownOnly = !patientId && req.user.role !== "admin" && (req.user.staffRole || "receptionist") === "receptionist"
+      ? req.user._id : null;
 
     const page = parseInt(req.query.page) || 0;
     const rows = parseInt(req.query.rows) || 10;
@@ -143,7 +194,7 @@ const getAllTransactions = async (req, res) => {
 
     // FAST PATH: default view (sorted by createdAt), no search/handover filter → page DB-side.
     // Only the requested page of LIGHT rows is materialised, and the total comes from the reduce.
-    if (!filter && !handover && sortField === "createdAt") {
+    if (!filter && !handover && sortField === "createdAt" && !ownOnly && !patientId && !date && !startDate && !endDate) {
       const descending = sortOrder === -1;
       const countResp = await dbTransactions.query(V, {
         startkey: rangeStart, endkey: rangeEnd, reduce: true,
@@ -168,6 +219,12 @@ const getAllTransactions = async (req, res) => {
     // FILTERED PATH: pull LIGHT rows for this admin (not full docs), filter/sort/slice in memory.
     const allResp = await dbTransactions.query(V, { startkey: rangeStart, endkey: rangeEnd, reduce: false });
     let list = allResp.rows.map((r) => r.value);
+
+    if (patientId) list = list.filter((t) => t.patient_ref === patientId || t.patient_id === patientId);
+    if (date) list = list.filter((t) => (t.createdAt || "").slice(0, 10) === date);
+    if (startDate) list = list.filter((t) => (t.createdAt || "").slice(0, 10) >= startDate);
+    if (endDate) list = list.filter((t) => (t.createdAt || "").slice(0, 10) <= endDate);
+    if (ownOnly) list = list.filter((t) => (t.createdBy || t.createdByUser?._id) === ownOnly);
 
     if (handover === "received") list = list.filter((t) => !!t.handedOver);
     else if (handover === "pending") list = list.filter((t) => !t.handedOver && (t.status || "") !== "delete");
@@ -1361,8 +1418,63 @@ const markReceived = async (req, res) => {
   }
 };
 
+// Record an Emergency patient's outcome for the Daily Progress Report (Sent home / Admitted / Referred /
+// Expired). Cleared with "". Any hospital user (MS / Accountant / receptionist) can set it.
+const setOutcome = async (req, res) => {
+  try {
+    const adminScopeId = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const { id } = req.params;
+    const outcome = (req.body?.outcome || "").trim();
+    const allowed = ["", "sent_home", "admitted", "referred", "expired"];
+    if (!allowed.includes(outcome)) return res.status(400).json({ message: "Invalid outcome." });
+
+    let transaction;
+    try { transaction = await dbTransactions.get(id); }
+    catch (e) { return res.status(404).json({ message: "Transaction not found." }); }
+
+    const txAdminId = transaction.adminId || transaction.admin;
+    if (!txAdminId || txAdminId !== adminScopeId) return res.status(403).json({ message: "Not authorized for this transaction." });
+
+    transaction.outcome = outcome || null;
+    transaction.updatedAt = new Date().toISOString();
+    await dbTransactions.put(transaction);
+    return res.status(200).json({ message: "Outcome updated", outcome: transaction.outcome });
+  } catch (err) {
+    logError("TRANSACTION CONTROLLER - SET OUTCOME: ", err.message);
+    return res.status(500).json({ message: "Error updating outcome", error: err.message });
+  }
+};
+
+// Set / correct an Emergency patient's triage level (P1..P5) for the Daily Progress Report. Cleared with "".
+const setEmergencyLevel = async (req, res) => {
+  try {
+    const adminScopeId = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const { id } = req.params;
+    const level = (req.body?.level || "").trim().toUpperCase();
+    const allowed = ["", "P1", "P2", "P3", "P4", "P5"];
+    if (!allowed.includes(level)) return res.status(400).json({ message: "Invalid level." });
+
+    let transaction;
+    try { transaction = await dbTransactions.get(id); }
+    catch (e) { return res.status(404).json({ message: "Transaction not found." }); }
+
+    const txAdminId = transaction.adminId || transaction.admin;
+    if (!txAdminId || txAdminId !== adminScopeId) return res.status(403).json({ message: "Not authorized for this transaction." });
+
+    transaction.emergencyLevel = level || null;
+    transaction.updatedAt = new Date().toISOString();
+    await dbTransactions.put(transaction);
+    return res.status(200).json({ message: "Level updated", emergencyLevel: transaction.emergencyLevel });
+  } catch (err) {
+    logError("TRANSACTION CONTROLLER - SET LEVEL: ", err.message);
+    return res.status(500).json({ message: "Error updating level", error: err.message });
+  }
+};
+
 module.exports = {
   createTransaction,
+  setOutcome,
+  setEmergencyLevel,
   createPendingTransaction,
   getTransactionsByStatus,
   getAllTransactions,

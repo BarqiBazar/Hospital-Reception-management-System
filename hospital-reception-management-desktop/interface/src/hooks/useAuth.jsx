@@ -6,7 +6,9 @@ export const useAuth = () => {
     const [userRole, setUserRole] = useState("");
     const [isAdmin, setIsAdmin] = useState(false);
     const [staffRole, setStaffRole] = useState("");
+    const [opdType, setOpdType] = useState("");
     const [department, setDepartment] = useState(null);
+    const [allowedOpds, setAllowedOpds] = useState([]);
     const [defaultCategory, setDefaultCategory] = useState(null);
     const [isSuperAdmin, setIsSuperAdmin] = useState(false);
     const [userId, setUserId] = useState("");
@@ -22,7 +24,9 @@ export const useAuth = () => {
             setIsSuperAdmin(role === "admin" && userData?.isSuperAdmin === true);
             setUserPermissions(userData?.permissions || {});
             setStaffRole(userData?.staffRole || "");
+            setOpdType(userData?.opdType || "");
             setDepartment(userData?.department || null);
+            setAllowedOpds(Array.isArray(userData?.allowedOpds) ? userData.allowedOpds : []);
             setDefaultCategory(userData?.defaultCategory || null);
         };
 
@@ -38,5 +42,5 @@ export const useAuth = () => {
         return isAdmin || canDelete(userPermissions, module);
     };
 
-    return { userPermissions, userRole, isAdmin, isSuperAdmin, staffRole, department, defaultCategory, userId, hasDeletePermission };
+    return { userPermissions, userRole, isAdmin, isSuperAdmin, staffRole, opdType, department, allowedOpds, defaultCategory, userId, hasDeletePermission };
 };

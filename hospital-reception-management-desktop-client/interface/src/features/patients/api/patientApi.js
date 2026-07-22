@@ -5,17 +5,17 @@ import { apiClient } from '../../../utils/api/apiClient';
  */
 export const patientApi = {
     create: async (formData) => {
-        const { patientName, patientPhone, fatherHusbandName, gender, age, location } = formData;
+        const { patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber } = formData;
         const response = await apiClient.post('patients', {
-            patientName, patientPhone, fatherHusbandName, gender, age, location,
+            patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber,
         });
         return response.data;
     },
 
     update: async (id, formData) => {
-        const { patientName, patientPhone, fatherHusbandName, gender, age, location } = formData;
+        const { patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber } = formData;
         const response = await apiClient.put('patients', {
-            id, patientName, patientPhone, fatherHusbandName, gender, age, location,
+            id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber,
         });
         return response.data;
     },

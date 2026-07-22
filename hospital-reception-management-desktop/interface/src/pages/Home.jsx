@@ -1,6 +1,6 @@
 import { useSettings } from "@/hooks/useSettings";
 import { useAuth } from "@/hooks/useAuth";
-import { ReceptionistWorkspace } from "@/features/workspace/components/ReceptionistWorkspace";
+import { ReceptionRegistration } from "@/features/feecollection/components/ReceptionRegistration";
 import { OverviewWorkspace } from "@/features/workspace/components/OverviewWorkspace";
 import { MSWorkspace } from "@/features/workspace/components/MSWorkspace";
 
@@ -34,12 +34,17 @@ const ROLE_LABELS = {
 
 export default function Home() {
   const { settings } = useSettings();
-  const { isAdmin, staffRole } = useAuth();
+  const { isAdmin, staffRole, opdType } = useAuth();
 
   // role resolution: admin account = Super Admin; staff by staffRole.
   const view = isAdmin ? "superadmin" : staffRole || "receptionist";
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+
+  // Reception's starting screen IS the registration form for their desk (General / Emergency / Specialist).
+  if (view === "receptionist") {
+    return <ReceptionRegistration deskType={opdType || "general"} />;
+  }
 
   return (
     <div className="w-full mt-3">
@@ -58,7 +63,6 @@ export default function Home() {
         </span>
       </div>
 
-      {view === "receptionist" && <ReceptionistWorkspace />}
       {view === "accountant" && (
         <OverviewWorkspace quickActions={ACCOUNTANT_ACTIONS} dimension="byReceptionist" breakdownTitle="Today's cash by receptionist" />
       )}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useContext, useMemo } from "react";
+import { useState, useEffect, useContext, useMemo, useRef } from "react";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Button } from "primereact/button";
@@ -15,10 +15,17 @@ import { Tag } from "primereact/tag";
 import { useAuth } from "@/hooks/useAuth";
 import { useTransaction } from "../hooks/useTransaction";
 import { ViewTransactionsDialog } from "./ViewTransactionDialog";
+import { ReceiptModal } from "@/features/feecollection/components/ReceiptModal";
+import { OutDoorTicket } from "@/features/feecollection/components/OutDoorTicket";
+import { PatientHistorySheet } from "@/features/feecollection/components/PatientHistorySheet";
+import { printElement } from "@/utils/printReceipt";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useStaff } from "../../staff/hooks/useStaff";
 import { TransactionsReportBar } from "./TransactionsReportBar";
+
+const DESK_LABEL = { general: "General OPD", emergency: "Emergency", specialist: "Specialist OPD" };
+const DESK_TONE = { general: "info", emergency: "danger", specialist: "warning" };
 
 export const TransactionsDataTable = () => {
   const { showGlobalToast } = useContext(GlobalToastContext);
@@ -30,6 +37,23 @@ export const TransactionsDataTable = () => {
 
   // dialogs/state
   const [viewTransaction, setViewTransaction] = useState(null);
+  const [reprint, setReprint] = useState(null); // transaction whose slip/token is previewed before printing
+  const [directPrint, setDirectPrint] = useState(null); // transaction being printed straight to the printer
+  const printRef = useRef(null);
+
+  // One-click token reprint: render the slip off-screen, then send it to the printer.
+  useEffect(() => {
+    if (!directPrint) return;
+    const isEmergency = directPrint?.category?.code === "emergency";
+    const label = isEmergency ? "Patient History Sheet" : "Out-Door Patient Ticket";
+    const id = setTimeout(() => {
+      try { printElement(printRef.current, label); }
+      catch { showGlobalToast({ severity: "error", summary: "Print failed", detail: "Could not print the token." }); }
+      setDirectPrint(null);
+    }, 60);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [directPrint]);
 
   // hooks
   const {
@@ -233,11 +257,32 @@ export const TransactionsDataTable = () => {
     const isVoided = status === "void";
     return (
       <div className="flex items-center gap-2">
+        {/* One-click token reprint — prints the Out-Door Ticket / Patient History Sheet straight away. */}
+        {!isDeleted && (
+          <Button
+            icon="pi pi-print"
+            severity="success"
+            rounded
+            loading={directPrint?._id === rowData._id}
+            tooltip="Print token" tooltipOptions={{ position: "bottom" }}
+            onClick={() => setDirectPrint(rowData)}
+          />
+        )}
+        {/* Preview the token first, then print (when you want to check before printing). */}
+        {!isDeleted && (
+          <Button
+            icon="pi pi-search"
+            severity="success"
+            outlined rounded
+            tooltip="Preview token" tooltipOptions={{ position: "bottom" }}
+            onClick={() => setReprint(rowData)}
+          />
+        )}
         <Button
           icon="pi pi-eye"
           severity="info"
           outlined rounded
-          tooltip="View" tooltipOptions={{ position: "bottom" }}
+          tooltip="View details" tooltipOptions={{ position: "bottom" }}
           onClick={() => setViewTransaction(rowData)}
         />
         {/* Void (correction) — permitted roles only, on a live (non-void, non-deleted) fee */}
@@ -356,7 +401,29 @@ export const TransactionsDataTable = () => {
         >
           <Column body={(rowData, options) => options?.rowIndex + 1} header="S. No" />
           <Column field="orderNumber" header="REF No" body={refNoBody} />
-          <Column header="Created By" body={(r) => r?.createdByUser?.name || "---"} />
+          <Column
+            header="Collected By"
+            body={(r) => (
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium">{r?.createdByUser?.name || "---"}</span>
+                <span className="text-xs text-gray-400">Receptionist</span>
+              </div>
+            )}
+          />
+          <Column
+            header="Desk / Type"
+            body={(r) => (
+              <div className="flex flex-col gap-0.5">
+                <Tag value={DESK_LABEL[r.category?.code] || r.category?.name || "—"} severity={DESK_TONE[r.category?.code] || "info"} />
+                {r.category?.code === "specialist" && (r.category?.name || r.doctor?.name) ? (
+                  <span className="text-xs text-gray-500">{r.category?.name}{r.doctor?.name ? ` · Dr. ${r.doctor.name}` : ""}</span>
+                ) : null}
+                {r.category?.code === "emergency" && r.emergencyLevel ? (
+                  <span className="text-xs text-gray-500">Level {r.emergencyLevel}</span>
+                ) : null}
+              </div>
+            )}
+          />
           <Column header="Patient ID" body={(r) => r?.patient_ref || "N/A"} />
           <Column header="Patient Name" body={(r) => r?.patient_name || "Walk In"} />
           <Column header="Phone No" body={(r) => r?.patient_phone || "N/A"} />
@@ -384,6 +451,25 @@ export const TransactionsDataTable = () => {
           loadTransactions(pageIndex, rows, sortField, sortOrder, filter);
         }}
       />
+
+      {/* Preview the token/slip before printing — view + Print only (no receive step). */}
+      <ReceiptModal
+        visible={!!reprint}
+        transaction={reprint}
+        title={`Token · ${reprint?.patient_ref || reprint?.orderNumber || ""}`}
+        onClose={() => setReprint(null)}
+      />
+
+      {/* Off-screen slip used by the one-click "Print token" action. */}
+      <div style={{ position: "absolute", left: "-99999px", top: 0 }} aria-hidden="true">
+        <div ref={printRef}>
+          {directPrint && (
+            directPrint.category?.code === "emergency"
+              ? <PatientHistorySheet transaction={directPrint} />
+              : <OutDoorTicket transaction={directPrint} />
+          )}
+        </div>
+      </div>
 
       {/* Void / correction — record-only, requires a reason */}
       <Dialog

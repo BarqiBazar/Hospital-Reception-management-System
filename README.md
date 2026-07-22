@@ -30,10 +30,54 @@ Hospital Management System/
 
 ## Roles
 Super Admin (owner/IT) · Medical Superintendent · Accountant · Receptionist. The client app shows only
-Accountant + Receptionist; Super Admin & MS sign in on the server PC.
+Accountant + Receptionist; Super Admin & MS sign in on the server PC. **Login has no role selector** —
+the role is derived from the credential (an **email** signs in the Super Admin, a **username** signs in staff).
+
+## Default accounts (seed / demo)
+Each receptionist works **one OPD desk**, set on their account by the Super Admin (User Management).
+A receptionist lands straight on their desk's registration screen.
+
+| Login | Password | Role · desk |
+|-------|----------|-------------|
+| `admin@hospital.test` | `Admin@123` | Super Admin (email login) |
+| `ms` | `Ms@12345` | Medical Superintendent |
+| `accountant` | `Accounts@123` | Accountant |
+| `reception` | `Reception@123` | Receptionist · **General OPD** |
+| `reception_emergency` | `Reception@123` | Receptionist · **Emergency OPD** (free, Patient History Sheet) |
+| `reception_specialist` | `Reception@123` | Receptionist · **Specialist OPD** (specialty + doctor name) |
+
+> Add/remove receptionists any time in **User Management → Add Staff → Receptionist → OPD Desk**. To (re)create
+> the per-desk receptionists on an existing database without wiping data, run
+> `node scripts/add-desk-receptionists.js` in `hospital-reception-management-desktop/server` (app stopped).
 
 ## Tech stack
 Electron 32 · React 18 + Vite · PrimeReact 10 · TailwindCSS · Express · PouchDB (local) ⇄ CouchDB (optional sync) · JWT auth.
+
+---
+
+## Quick start — run the whole system from the repo root
+
+The root `package.json` orchestrates **both apps** (server + client) with one command each. Run these
+from `Hospital Management System/`:
+
+```bash
+npm install            # once — installs the root tooling (concurrently)
+npm run install:all    # install deps for BOTH apps (roots + interfaces + server)
+
+npm run dev            # DEV — both apps at once with live HMR: each Vite dev server runs and
+                       #       Electron loads it, so editing React hot-reloads the window instantly.
+npm start              # RUN  — build both interfaces, then launch both Electron apps (prod-like)
+npm test               # TEST — server unit test suite (node:test)
+npm run dist:all       # PACKAGE — build Windows installers for both apps
+```
+
+Per-app variants exist too: `install:desktop` / `install:client`, `dev:desktop` / `dev:client`,
+`start:desktop` / `start:client`, `dist:desktop` / `dist:client`, `build:all`.
+
+> Dev note: `npm run dev` starts each Vite dev server (desktop UI on **:5173**, client UI on **:5174**)
+> and points Electron at it via the `VITE_DEV_SERVER_URL` env var — so you get real hot-reload. In
+> packaged/`npm start` builds that variable is unset, so `main.js` loads the built `interface/dist` and
+> `webSecurity` stays on, exactly as before. Set up `server/.env` (below) before running the server app.
 
 ---
 

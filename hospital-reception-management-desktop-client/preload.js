@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
+    // Build identity — this is a RECEPTION DESK client (connects to the server over the LAN). The UI
+    // reads this to restrict sign-in to Receptionist / Accountant and to label the station.
+    appMode: "client",
     saveUserData: (userData) => {
         return ipcRenderer.invoke('save-user-data', userData);
     },

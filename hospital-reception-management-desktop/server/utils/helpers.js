@@ -54,8 +54,9 @@ const generatePatientId = async () => {
     // Increment the patient ID counter
     const newPatientId = idCounterDoc.last_patient_id + 1;
 
-    // Format the new patient ID
-    const formattedPatientId = `P-${newPatientId.toString().padStart(2, "0")}`;
+    // Format the new patient ID as P-###### (6-digit). Printed on the slip; used to pull the patient
+    // at any desk (General → Specialist).
+    const formattedPatientId = `P-${newPatientId.toString().padStart(6, "0")}`;
 
     // Update the document with the new patient ID
     idCounterDoc.last_patient_id = newPatientId;
@@ -126,14 +127,16 @@ const generateTransactionRef = async () => {
  */
 const generateTokenNumber = async (key, opdId, dateStr) => {
   const day = dateStr || new Date().toISOString().slice(0, 10);
-  const docId = `token-${key}-${opdId || "default"}-${day}`;
+  // "Monthly OPD Serial No." — resets each month, per OPD (matches the government OPD ticket).
+  const month = day.slice(0, 7); // YYYY-MM
+  const docId = `token-${key}-${opdId || "default"}-${month}`;
   try {
     let doc;
     try {
       doc = await dbTransactionsRef.get(docId);
     } catch (err) {
       if (err.status === 404) {
-        doc = { _id: docId, count: 0, type: "token_counter", opdId: opdId || "default", date: day };
+        doc = { _id: docId, count: 0, type: "token_counter", opdId: opdId || "default", month };
       } else {
         throw err;
       }

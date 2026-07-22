@@ -1,7 +1,7 @@
-import { UnifiedCollectionForm } from "@/features/feecollection/components/UnifiedCollectionForm";
+import { ReceptionRegistration } from "@/features/feecollection/components/ReceptionRegistration";
 
-// One unified collection desk (no tabs) — the collection type is chosen inside the form and limited
-// to the user's Collection Access. Printing happens in a modal; Done records the collection as received.
-const CollectionsPage = () => <UnifiedCollectionForm />;
+// Reception's main screen — patient registration for General OPD (details + fixed fee → Out-Door
+// Patient Ticket). The old multi-service fee-collection form is retired.
+const CollectionsPage = () => <ReceptionRegistration />;
 
 export default CollectionsPage;

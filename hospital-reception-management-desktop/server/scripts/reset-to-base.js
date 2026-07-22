@@ -19,13 +19,14 @@ const DB_BY_BASE = {
   admin: db.dbAdmin, staff: db.dbStaff, opds: db.dbOpds, visitcategories: db.dbVisitCategories,
   labtests: db.dbLabTests, locations: db.dbLocations, doctor: db.dbDoctors, patients: db.dbPatients,
   patients_id: db.dbPatientsId, settings: db.dbSettings, transactions: db.dbTransactions, transactions_ref: db.dbTransactionsRef,
+  procedures: db.dbProcedures, expenses: db.dbExpenses, expensecategories: db.dbExpenseCategories, appointments: db.dbAppointments,
 };
 
 // Every data DB gets wiped (design docs are preserved).
 const WIPE = [
   db.dbAdmin, db.dbStaff, db.dbDoctors, db.dbPatients, db.dbPatientsId, db.dbSettings,
   db.dbTransactions, db.dbTransactionsRef, db.dbOpds, db.dbVisitCategories, db.dbLabTests,
-  db.dbLocations, db.dbClosings, db.dbAppointments, db.dbExpenses, db.dbExpenseCategories,
+  db.dbProcedures, db.dbLocations, db.dbClosings, db.dbAppointments, db.dbExpenses, db.dbExpenseCategories,
 ];
 
 const wipe = async (pouch) => {

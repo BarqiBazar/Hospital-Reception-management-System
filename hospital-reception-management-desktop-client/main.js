@@ -161,6 +161,11 @@ function createCustomMenu() {
 // -------------------------------
 // Window
 // -------------------------------
+// When `npm run dev` starts the Vite dev server, it exports this URL so the window loads the live
+// (hot-reloading) UI instead of the built interface/dist. Empty in packaged/prod builds → prod behaves
+// exactly as before (loads interface/dist, webSecurity stays on).
+const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "";
+
 function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width, height } = primaryDisplay.workAreaSize;
@@ -173,6 +178,9 @@ function createWindow() {
       contextIsolation: true,
       preload: path.join(__dirname, "preload.js"),
       devTools: true,
+      // Dev only: allow the :5174 renderer to reach the LAN server cross-origin. Stays true (secure)
+      // in packaged builds.
+      webSecurity: !DEV_SERVER_URL,
     },
     autoHideMenuBar: false,
     frame: true,
@@ -187,7 +195,8 @@ function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.on("will-navigate", (e, targetUrl) => {
     const isFile = targetUrl.startsWith("file://");
-    if (!isFile) e.preventDefault();
+    const isDevServer = DEV_SERVER_URL && targetUrl.startsWith(DEV_SERVER_URL); // allow HMR reloads
+    if (!isFile && !isDevServer) e.preventDefault();
   });
 
   // Initially load the loading screen
@@ -199,6 +208,23 @@ function createWindow() {
 }
 
 async function switchToMainContent() {
+  // Dev: load the live Vite dev server (HMR). It may not be up yet, so retry briefly before falling
+  // back to the built dist.
+  if (DEV_SERVER_URL) {
+    for (let attempt = 1; attempt <= 30; attempt++) {
+      try {
+        await mainWindow.loadURL(DEV_SERVER_URL);
+        mainWindow.webContents.openDevTools({ mode: "detach" });
+        logInfo(`[Dev] Loaded Vite dev server at ${DEV_SERVER_URL}`);
+        return;
+      } catch (err) {
+        logInfo(`[Dev] Vite dev server not ready (attempt ${attempt}/30) — retrying in 1s...`);
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    logError(`[Dev] Could not reach Vite dev server at ${DEV_SERVER_URL}; falling back to interface/dist.`);
+  }
+
   const indexPath = path.join(__dirname, "interface", "dist", "index.html");
   if (!fs.existsSync(indexPath)) {
     const msg = `Index file not found at ${indexPath}`;
@@ -451,7 +477,7 @@ ipcMain.handle("print-html", async (_evt, payload) => {
     } catch (e) {
       return resolve({ success: false, reason: e.message });
     }
-    const doc = `<!doctype html><html><head><meta charset="utf-8"><style>@page{margin:12mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font-family:Arial,Helvetica,sans-serif}.page-break-after{page-break-after:always;break-after:page}</style></head><body>${html}</body></html>`;
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:12mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}html,body{height:100%}body{margin:0;font-family:Arial,Helvetica,sans-serif}.page-break-after{page-break-after:always;break-after:page}</style></head><body>${html}</body></html>`;
     win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(doc)).catch(() => finish({ success: false, reason: "load-failed" }));
     win.webContents.once("did-finish-load", () => {
       const opts = { silent: true, printBackground: true };

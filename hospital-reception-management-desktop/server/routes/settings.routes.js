@@ -9,7 +9,7 @@
  */
 
 const express = require("express");
-const { createSettings, getSettings, updateHospitalNiche, updatePrintSettings } = require("../controllers/settings.controller");
+const { createSettings, getSettings, updateHospitalNiche, updatePrintSettings, updateFeeConfig, updateClosingConfig } = require("../controllers/settings.controller");
 const router = express.Router();
 
 //
@@ -43,6 +43,12 @@ router.post("/settings/niche", updateHospitalNiche);
 
 /** @route POST /settings/print — update receipt / slip print text (Super Admin + MS) */
 router.post("/settings/print", updatePrintSettings);
+
+/** @route POST /settings/feeconfig — fixed OPD fee + specialty types + patient types (Super Admin only) */
+router.post("/settings/feeconfig", updateFeeConfig);
+
+/** @route POST /settings/closing — official day-end closing time (Super Admin + MS) */
+router.post("/settings/closing", updateClosingConfig);
 
 //
 // Export Router

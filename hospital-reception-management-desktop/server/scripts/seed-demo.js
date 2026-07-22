@@ -47,9 +47,14 @@ const upsert = async (dbName, doc) => {
     // ensure every target DB exists, then upsert
     const bases = [...new Set(records.map((r) => r.base))];
     for (const b of bases) await ensureDb(PREFIX + b);
-    for (const { base, doc } of records) await upsert(PREFIX + base, doc);
+    const counts = {};
+    for (const { base, doc } of records) {
+      await upsert(PREFIX + base, doc);
+      counts[base] = (counts[base] || 0) + 1;
+    }
 
-    console.log(`SEED OK (CouchDB) — 1 super admin, 3 staff (MS/reception/accountant), 4 OPDs, 4 categories, 5 tests, ${locCount} locations, 2 doctors, 2 patients, 4 transactions.`);
+    const summary = Object.entries(counts).map(([b, n]) => `${b}:${n}`).join(", ");
+    console.log(`SEED OK (CouchDB). Records written — ${summary} (${locCount} locations).`);
     process.exit(0);
   } catch (err) {
     console.error("SEED FAILED:", err.message);

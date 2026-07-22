@@ -1,179 +1,280 @@
 import { useState, useEffect, useContext } from "react";
-import { SelectButton } from "primereact/selectbutton";
+import { InputText } from "primereact/inputtext";
 import { InputNumber } from "primereact/inputnumber";
-import { InputTextarea } from "primereact/inputtextarea";
 import { Button } from "primereact/button";
-import { Tag } from "primereact/tag";
+import { InputSwitch } from "primereact/inputswitch";
+import { Calendar } from "primereact/calendar";
+import { SelectButton } from "primereact/selectbutton";
 import { Message } from "primereact/message";
 import { useAuth } from "@/hooks/useAuth";
 import { useSettings } from "@/hooks/useSettings";
-import { useVisitCategory } from "@/features/visitcategories/hooks/useVisitCategory";
 import { settingsApi } from "@/features/settings/api/settingApi";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
 const pkr = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
-const TYPE_OPTIONS = [
-  { label: "Government", value: "government" },
-  { label: "Private", value: "private" },
-];
+
+const SectionHeader = ({ icon, title, sub, count, onAdd }) => (
+  <div className="flex items-center gap-3 px-4 py-3" style={{ borderBottom: "1px solid #eef2f6" }}>
+    <span className="flex items-center justify-center h-9 w-9 rounded-lg shrink-0" style={{ background: "#eff6ff", color: "#2563eb" }}><i className={icon} /></span>
+    <div className="min-w-0 flex-1">
+      <div className="font-semibold leading-tight">{title}{count != null ? <span className="ml-2 text-xs font-semibold text-gray-400">({count})</span> : null}</div>
+      {sub ? <div className="text-xs text-gray-500 truncate">{sub}</div> : null}
+    </div>
+    {onAdd ? <Button label="Add" icon="pi pi-plus" size="small" outlined onClick={onAdd} /> : null}
+  </div>
+);
 
 /**
- * Hospital setup — niche (Government / Private) + core fees.
- *  - Hospital type & private-hospital extras: SUPER ADMIN only can edit; the MS sees them read-only.
- *  - OPD fees (General / Emergency …): editable by BOTH the MS and the Super Admin.
+ * Hospital Setup — the Super Admin's fixed fees & types (paper-slip model): fixed General OPD fee,
+ * Specialist OPD types + fees, Patient types (+ card flag). Emergency is always free.
  */
+// "HH:mm" <-> Date helpers for the time picker.
+const timeToDate = (hm) => { const [h, m] = (hm || "18:00").split(":").map(Number); const d = new Date(); d.setHours(h || 0, m || 0, 0, 0); return d; };
+const dateToTime = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+
 export const HospitalSetup = () => {
-  const { isAdmin, userPermissions } = useAuth();       // isAdmin = Super Admin account
+  const { isAdmin, staffRole } = useAuth();
   const { settings, setSettings } = useSettings();
-  const { getAllVisitCategories, updateVisitCategory } = useVisitCategory();
   const { showGlobalToast } = useContext(GlobalToastContext);
+  const canEditClosing = isAdmin || staffRole === "admin"; // Super Admin or MS
 
-  const isSuperAdmin = isAdmin;
-  const canEditFees = isAdmin || userPermissions?.visitcategories?.edit;
-
-  const [type, setType] = useState(settings?.hospitalType || "government");
-  const [consultationFee, setConsultationFee] = useState(settings?.consultationFee || 0);
-  const [registrationFee, setRegistrationFee] = useState(settings?.registrationFee || 0);
-  const [privateNote, setPrivateNote] = useState(settings?.privateNote || "");
-  const [savingNiche, setSavingNiche] = useState(false);
-
-  const [flatCats, setFlatCats] = useState([]);
-  const [fees, setFees] = useState({}); // categoryId -> fee
-  const [savingFees, setSavingFees] = useState(false);
+  const [opdFee, setOpdFee] = useState(0);
+  const [specialtyTypes, setSpecialtyTypes] = useState([]);
+  const [patientTypes, setPatientTypes] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [closingTime, setClosingTime] = useState("18:00");
+  const [savingClose, setSavingClose] = useState(false);
+  // Hospital niche (government | private) + private-hospital fees.
+  const [hospitalType, setHospitalType] = useState("government");
+  const [consultationFee, setConsultationFee] = useState(0);
+  const [registrationFee, setRegistrationFee] = useState(0);
+  const isPrivate = hospitalType === "private";
 
   useEffect(() => {
-    setType(settings?.hospitalType || "government");
-    setConsultationFee(settings?.consultationFee || 0);
-    setRegistrationFee(settings?.registrationFee || 0);
-    setPrivateNote(settings?.privateNote || "");
+    setOpdFee(Number(settings?.opdFee ?? settings?.hospitalFee ?? 0));
+    setSpecialtyTypes(Array.isArray(settings?.specialtyTypes) ? settings.specialtyTypes.map((s) => ({ ...s })) : []);
+    setPatientTypes(Array.isArray(settings?.patientTypes) ? settings.patientTypes.map((p) => ({ ...p })) : []);
+    setClosingTime(/^([01]\d|2[0-3]):([0-5]\d)$/.test(settings?.closingTime || "") ? settings.closingTime : "18:00");
+    setHospitalType(settings?.hospitalType === "private" ? "private" : "government");
+    setConsultationFee(Number(settings?.consultationFee ?? 0));
+    setRegistrationFee(Number(settings?.registrationFee ?? 0));
   }, [settings]);
 
-  const loadCats = async () => {
-    const r = await getAllVisitCategories(0, 200, "name", 1, "");
-    const flat = (r?.visitCategories || []).filter((c) => c.billingType === "flat" && c.status !== "inactive");
-    setFlatCats(flat);
-    const map = {};
-    flat.forEach((c) => { map[c._id] = c.fee ?? 0; });
-    setFees(map);
-  };
-  useEffect(() => { loadCats(); /* eslint-disable-next-line */ }, []);
-
-  const saveNiche = async () => {
-    setSavingNiche(true);
+  const saveClosingTime = async () => {
+    setSavingClose(true);
     try {
-      const res = await settingsApi.updateNiche({ hospitalType: type, consultationFee, registrationFee, privateNote });
+      const res = await settingsApi.updateClosing({ closingTime });
       setSettings?.((prev) => ({ ...(prev || {}), ...(res?.settings || {}) }));
-      showGlobalToast({ severity: "success", summary: "Saved", detail: "Hospital type updated.", life: 2500 });
+      showGlobalToast({ severity: "success", summary: "Saved", detail: `Day-end closing time set to ${closingTime}.`, life: 2500 });
     } catch (e) {
       showGlobalToast({ severity: "error", summary: "Error", detail: e?.response?.data?.message || "Could not save.", life: 3500 });
-    } finally {
-      setSavingNiche(false);
-    }
+    } finally { setSavingClose(false); }
   };
 
-  const saveFees = async () => {
-    setSavingFees(true);
+  // Reusable closing-time editor (shown to Super Admin + MS).
+  const closingCard = () => (
+    <div className="card p-0 overflow-hidden">
+      <SectionHeader icon="pi pi-clock" title="Day-End Closing Time" sub="When the accountant should close the day. Closing earlier needs a reason." />
+      <div className="flex flex-wrap items-end gap-3 p-4">
+        <div>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">Closing time (24h)</label>
+          <Calendar value={timeToDate(closingTime)} onChange={(e) => e.value && setClosingTime(dateToTime(e.value))}
+            timeOnly hourFormat="24" showIcon icon="pi pi-clock" className="w-40" disabled={!canEditClosing} />
+        </div>
+        {canEditClosing && <Button label="Save time" icon="pi pi-check" onClick={saveClosingTime} loading={savingClose} />}
+        <div className="text-xs text-gray-500 ml-auto">Current: <b>{closingTime}</b></div>
+      </div>
+    </div>
+  );
+
+  const save = async () => {
+    setSaving(true);
     try {
-      const changed = flatCats.filter((c) => (Number(fees[c._id]) || 0) !== (Number(c.fee) || 0));
-      for (const c of changed) {
-        await updateVisitCategory(c._id, { name: c.name, code: c.code, fee: Number(fees[c._id]) || 0, billingType: c.billingType, status: c.status });
-      }
-      showGlobalToast({ severity: "success", summary: "Fees updated", detail: changed.length ? `${changed.length} fee(s) saved.` : "No changes.", life: 2500 });
-      await loadCats();
+      // Niche + private fees, then the fee/type config. Both are Super-Admin only.
+      const nicheRes = await settingsApi.updateNiche({
+        hospitalType,
+        consultationFee: Number(consultationFee) || 0,
+        registrationFee: Number(registrationFee) || 0,
+      });
+      const res = await settingsApi.updateFeeConfig({
+        opdFee: Number(opdFee) || 0,
+        specialtyTypes: specialtyTypes.filter((s) => (s.name || "").trim()),
+        patientTypes: patientTypes.filter((p) => (p.name || "").trim()),
+      });
+      setSettings?.((prev) => ({ ...(prev || {}), ...(nicheRes?.settings || {}), ...(res?.settings || {}) }));
+      showGlobalToast({ severity: "success", summary: "Saved", detail: "Hospital setup updated.", life: 2500 });
     } catch (e) {
-      showGlobalToast({ severity: "error", summary: "Error", detail: e?.response?.data?.message || "Could not save fees.", life: 3500 });
-    } finally {
-      setSavingFees(false);
-    }
+      showGlobalToast({ severity: "error", summary: "Error", detail: e?.response?.data?.message || "Could not save.", life: 3500 });
+    } finally { setSaving(false); }
   };
 
-  const feesDirty = flatCats.some((c) => (Number(fees[c._id]) || 0) !== (Number(c.fee) || 0));
+  if (!isAdmin) {
+    return (
+      <div className="w-full max-w-3xl mx-auto space-y-3">
+        <div className="text-2xl font-bold flex items-center gap-2"><i className="pi pi-building" style={{ color: "#2563eb" }} /> Hospital Setup</div>
+        <Message severity="info" text="Fees and patient types are managed by the Super Admin." className="justify-start" />
+        <div className="card p-5 space-y-2 text-sm">
+          <div>General OPD fee: <b>{pkr(settings?.opdFee)}</b> · Emergency: <b>Free</b></div>
+          <div>Specialist types: <b>{(settings?.specialtyTypes || []).map((s) => `${s.name} (${pkr(s.fee)})`).join(", ") || "—"}</b></div>
+          <div>Patient types: <b>{(settings?.patientTypes || []).map((p) => p.name).join(", ") || "—"}</b></div>
+        </div>
+        {/* The MS can set the day-end closing time even though fees are Super-Admin only. */}
+        {closingCard()}
+      </div>
+    );
+  }
+
+  const setSpec = (i, patch) => setSpecialtyTypes((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const setPT = (i, patch) => setPatientTypes((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-4">
-      <div className="mb-1">
-        <div className="flex items-center gap-2">
-          <i className="pi pi-building" style={{ color: "#2563eb", fontSize: "1.3rem" }} />
-          <span className="text-2xl font-bold">Hospital Setup</span>
+    <div className="w-full max-w-6xl mx-auto">
+      {/* Header + Save */}
+      <div className="flex items-center justify-between gap-3 mb-4">
+        <div className="flex items-center gap-3">
+          <span className="flex items-center justify-center h-11 w-11 rounded-xl shrink-0" style={{ background: "#2563eb", color: "#fff" }}><i className="pi pi-building" style={{ fontSize: "1.3rem" }} /></span>
+          <div>
+            <div className="text-2xl font-bold leading-tight">Hospital Setup</div>
+            <div className="text-sm text-gray-500">{isPrivate ? "Private hospital — consultation & registration fees." : "Government hospital — fixed fees; Emergency is free."}</div>
+          </div>
         </div>
-        <div className="text-sm text-gray-500 mt-1">Hospital type &amp; core fees. {isSuperAdmin ? "You control the hospital type and fees." : "You can update fees; the hospital type is set by the Super Admin."}</div>
+        <Button label="Save Setup" icon="pi pi-check" onClick={save} loading={saving} />
       </div>
 
-      {/* Hospital type / niche */}
-      <div className="card p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <i className="pi pi-flag" style={{ color: "#2563eb" }} />
-          <span className="font-semibold">Hospital Type</span>
-          {!isSuperAdmin ? <span className="text-xs text-gray-400 ml-auto">Super Admin only</span> : null}
+      {/* Hospital type (niche) — drives which fees the reception desk collects */}
+      <div className="card p-4 mb-5 flex flex-wrap items-center gap-3">
+        <span className="flex items-center justify-center h-9 w-9 rounded-lg shrink-0" style={{ background: "#f0fdf4", color: "#16a34a" }}><i className="pi pi-briefcase" /></span>
+        <div className="mr-auto">
+          <div className="font-semibold leading-tight">Hospital Type</div>
+          <div className="text-xs text-gray-500">{isPrivate ? "Reception collects a consultation fee (+ registration fee for new patients)." : "Fixed General OPD fee; Emergency is free."}</div>
         </div>
-
-        {isSuperAdmin ? (
-          <div className="space-y-3">
-            <SelectButton value={type} options={TYPE_OPTIONS} onChange={(e) => e.value && setType(e.value)} allowEmpty={false} />
-            {type === "private" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <div className="flex flex-col gap-1">
-                  <label className="text-sm text-gray-500">Consultation Fee (private)</label>
-                  <InputNumber value={consultationFee} onValueChange={(e) => setConsultationFee(e.value ?? 0)} min={0} mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0} />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="text-sm text-gray-500">Registration Fee (private)</label>
-                  <InputNumber value={registrationFee} onValueChange={(e) => setRegistrationFee(e.value ?? 0)} min={0} mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0} />
-                </div>
-                <div className="flex flex-col gap-1 sm:col-span-2">
-                  <label className="text-sm text-gray-500">Private hospital note (optional)</label>
-                  <InputTextarea value={privateNote} onChange={(e) => setPrivateNote(e.target.value)} rows={2} autoResize placeholder="e.g. Fees inclusive of first follow-up within 3 days." />
-                </div>
-              </div>
-            )}
-            <Button label="Save Hospital Type" icon="pi pi-check" onClick={saveNiche} loading={savingNiche} />
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <Tag value={(settings?.hospitalType || "government") === "private" ? "Private Hospital" : "Government Hospital"}
-              severity={(settings?.hospitalType || "government") === "private" ? "warning" : "info"} icon="pi pi-flag" />
-            {(settings?.hospitalType === "private") && (
-              <div className="text-sm text-gray-600">
-                Consultation: <b>{pkr(settings?.consultationFee)}</b> · Registration: <b>{pkr(settings?.registrationFee)}</b>
-                {settings?.privateNote ? <div className="text-xs text-gray-400 mt-1">{settings.privateNote}</div> : null}
-              </div>
-            )}
-            <Message severity="info" text="The hospital type is set by the Super Admin." className="justify-start" />
-          </div>
-        )}
+        <SelectButton
+          value={hospitalType}
+          onChange={(e) => e.value && setHospitalType(e.value)}
+          options={[{ label: "Government / Public", value: "government" }, { label: "Private", value: "private" }]}
+          allowEmpty={false}
+        />
       </div>
 
-      {/* Fee configuration */}
-      <div className="card p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <i className="pi pi-money-bill" style={{ color: "#2563eb" }} />
-          <span className="font-semibold">OPD Fees</span>
-          <span className="text-xs text-gray-400 ml-auto">{canEditFees ? "Editable by MS & Super Admin" : "Read-only"}</span>
-        </div>
+      {/* Top strip — quick settings adapt to the hospital type */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
+        {isPrivate ? (
+          <>
+            {/* Consultation fee */}
+            <div className="card p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="flex items-center justify-center h-8 w-8 rounded-lg shrink-0" style={{ background: "#eff6ff", color: "#2563eb" }}><i className="pi pi-money-bill" /></span>
+                <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Consultation Fee</div>
+              </div>
+              <InputNumber value={consultationFee} onValueChange={(e) => setConsultationFee(e.value ?? 0)} min={0}
+                mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
+                className="w-full" inputClassName="w-full text-lg font-bold" />
+              <div className="text-xs text-gray-400 mt-1.5">Charged at every OPD visit.</div>
+            </div>
 
-        {flatCats.length === 0 ? (
-          <div className="text-gray-400 text-sm">No flat-fee categories found. Add them under Configuration → Visit Categories.</div>
+            {/* Registration fee */}
+            <div className="card p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="flex items-center justify-center h-8 w-8 rounded-lg shrink-0" style={{ background: "#fef3c7", color: "#b45309" }}><i className="pi pi-id-card" /></span>
+                <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Registration Fee</div>
+              </div>
+              <InputNumber value={registrationFee} onValueChange={(e) => setRegistrationFee(e.value ?? 0)} min={0}
+                mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
+                className="w-full" inputClassName="w-full text-lg font-bold" />
+              <div className="text-xs text-gray-400 mt-1.5">One-time, added for new patients only.</div>
+            </div>
+          </>
         ) : (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {flatCats.map((c) => (
-                <div key={c._id} className="flex flex-col gap-1">
-                  <label className="text-sm text-gray-500">{c.name}</label>
-                  <InputNumber
-                    value={fees[c._id] ?? 0}
-                    onValueChange={(e) => setFees((prev) => ({ ...prev, [c._id]: e.value ?? 0 }))}
-                    min={0} mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK"
-                    minFractionDigits={0} maxFractionDigits={0} disabled={!canEditFees}
-                  />
+            {/* General OPD fee */}
+            <div className="card p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="flex items-center justify-center h-8 w-8 rounded-lg shrink-0" style={{ background: "#eff6ff", color: "#2563eb" }}><i className="pi pi-money-bill" /></span>
+                <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">General OPD Fee</div>
+              </div>
+              <InputNumber value={opdFee} onValueChange={(e) => setOpdFee(e.value ?? 0)} min={0}
+                mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
+                className="w-full" inputClassName="w-full text-lg font-bold" />
+              <div className="text-xs text-gray-400 mt-1.5">Charged once at the reception desk.</div>
+            </div>
+
+            {/* Emergency (always free) */}
+            <div className="card p-4 flex flex-col">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="flex items-center justify-center h-8 w-8 rounded-lg shrink-0" style={{ background: "#fdf2f2", color: "#b4413c" }}><i className="pi pi-bolt" /></span>
+                <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Emergency</div>
+              </div>
+              <div className="text-3xl font-extrabold leading-none" style={{ color: "#b4413c" }}>FREE</div>
+              <div className="text-xs text-gray-400 mt-auto pt-2">All services &amp; tests are free.</div>
+            </div>
+          </>
+        )}
+
+        {/* Day-end closing time */}
+        <div className="card p-4 flex flex-col">
+          <div className="flex items-center gap-2 mb-2">
+            <span className="flex items-center justify-center h-8 w-8 rounded-lg shrink-0" style={{ background: "#eef2ff", color: "#4f46e5" }}><i className="pi pi-clock" /></span>
+            <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Day-End Closing</div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Calendar value={timeToDate(closingTime)} onChange={(e) => e.value && setClosingTime(dateToTime(e.value))}
+              timeOnly hourFormat="24" showIcon icon="pi pi-clock" className="flex-1" disabled={!canEditClosing} />
+            {canEditClosing && <Button icon="pi pi-check" onClick={saveClosingTime} loading={savingClose} tooltip="Save time" tooltipOptions={{ position: "left" }} />}
+          </div>
+          <div className="text-xs text-gray-400 mt-1.5">Closing before this needs a reason.</div>
+        </div>
+      </div>
+
+      {/* Two balanced lists — Specialist types · Patient types */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
+        {/* Specialist types */}
+        <div className="card p-0 overflow-hidden">
+          <SectionHeader icon="pi pi-user-plus" title="Specialist OPD Types &amp; Fees" count={specialtyTypes.length}
+            sub="Each specialty has its own fee, shown at the specialist desk"
+            onAdd={() => setSpecialtyTypes((p) => [...p, { name: "", fee: 0 }])} />
+          {specialtyTypes.length === 0 ? (
+            <div className="p-4 text-sm text-gray-400">No specialties yet — add one (e.g. "Medical Specialist" = Rs 300).</div>
+          ) : (
+            <div className="divide-y">
+              {specialtyTypes.map((s, i) => (
+                <div key={i} className="flex items-center gap-2 px-3 py-2.5">
+                  <span className="flex items-center justify-center h-6 w-6 rounded-full text-xs font-bold shrink-0" style={{ background: "#f1f5f9", color: "#64748b" }}>{i + 1}</span>
+                  <InputText value={s.name} onChange={(e) => setSpec(i, { name: e.target.value })} placeholder="Specialty name" className="flex-1 min-w-0" />
+                  <InputNumber value={s.fee} onValueChange={(e) => setSpec(i, { fee: e.value ?? 0 })} min={0}
+                    mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
+                    className="w-28 shrink-0" inputClassName="text-right font-semibold w-full" />
+                  <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
+                    onClick={() => setSpecialtyTypes((p) => p.filter((_, j) => j !== i))} />
                 </div>
               ))}
             </div>
-            {canEditFees && (
-              <Button label="Save Fees" icon="pi pi-check" className="mt-4" onClick={saveFees} loading={savingFees} disabled={!feesDirty} />
-            )}
-            <p className="text-xs text-gray-400 mt-2">These fees are used at the collection desk and on receipts. Lab fees are per-test (Configuration → Lab Tests); Health Card is non-cash.</p>
-          </>
-        )}
+          )}
+        </div>
+
+        {/* Patient types */}
+        <div className="card p-0 overflow-hidden">
+          <SectionHeader icon="pi pi-id-card" title="Patient Types" count={patientTypes.length}
+            sub="Card types show a card-number + holder box at registration"
+            onAdd={() => setPatientTypes((p) => [...p, { name: "", requiresCard: false }])} />
+          {patientTypes.length === 0 ? (
+            <div className="p-4 text-sm text-gray-400">No patient types yet — add Civil, Health Card, Service Card…</div>
+          ) : (
+            <div className="divide-y">
+              {patientTypes.map((p, i) => (
+                <div key={i} className="flex items-center gap-2 px-3 py-2.5">
+                  <span className="flex items-center justify-center h-6 w-6 rounded-full text-xs font-bold shrink-0" style={{ background: "#f1f5f9", color: "#64748b" }}>{i + 1}</span>
+                  <InputText value={p.name} onChange={(e) => setPT(i, { name: e.target.value })} placeholder="Type name" className="flex-1 min-w-0" />
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 whitespace-nowrap shrink-0">
+                    <InputSwitch checked={!!p.requiresCard} onChange={(e) => setPT(i, { requiresCard: e.value })} />
+                    Card #
+                  </label>
+                  <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
+                    onClick={() => setPatientTypes((prev) => prev.filter((_, j) => j !== i))} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

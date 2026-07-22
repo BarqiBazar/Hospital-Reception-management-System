@@ -28,6 +28,10 @@ const DB_BY_BASE = {
   settings: db.dbSettings,
   transactions: db.dbTransactions,
   transactions_ref: db.dbTransactionsRef,
+  procedures: db.dbProcedures,
+  expenses: db.dbExpenses,
+  expensecategories: db.dbExpenseCategories,
+  appointments: db.dbAppointments,
 };
 
 const upsertLocal = async (pouch, doc) => {
@@ -44,13 +48,16 @@ const upsertLocal = async (pouch, doc) => {
   try {
     const { records, locCount } = await buildSeed((pw) => bcrypt.hash(pw, 10), uuid, nowIso);
 
+    const counts = {};
     for (const { base, doc } of records) {
       const pouch = DB_BY_BASE[base];
       if (!pouch) throw new Error(`No local PouchDB mapped for base "${base}"`);
       await upsertLocal(pouch, doc);
+      counts[base] = (counts[base] || 0) + 1;
     }
 
-    console.log(`SEED OK (local PouchDB) — 1 super admin, 3 staff (MS/reception/accountant), 4 OPDs, 4 categories, 5 tests, ${locCount} locations, 2 doctors, 2 patients, 4 transactions.`);
+    const summary = Object.entries(counts).map(([b, n]) => `${b}:${n}`).join(", ");
+    console.log(`SEED OK (local PouchDB). Records written — ${summary}`);
     console.log("Login: admin@hospital.test / Admin@123 (Super Admin, Email). No Docker needed.");
     process.exit(0);
   } catch (err) {

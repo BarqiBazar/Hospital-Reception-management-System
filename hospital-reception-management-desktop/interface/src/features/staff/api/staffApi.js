@@ -5,14 +5,14 @@ import { apiClient } from '../../../utils/api/apiClient';
  */
 export const staffApi = {
     create: async (formData) => {
-        const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory } = formData;
-        const response = await apiClient.post('staff', { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory });
+        const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, opdType } = formData;
+        const response = await apiClient.post('staff', { name, cnic, contactNumber, username, password, salary, permissions, staffRole, opdType });
         return response.data;
     },
 
     update: async (staffId, formData) => {
-        const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory } = formData;
-        const response = await apiClient.put(`staff/${staffId}`, { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory });
+        const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, opdType } = formData;
+        const response = await apiClient.put(`staff/${staffId}`, { name, cnic, contactNumber, username, password, salary, permissions, staffRole, opdType });
         return response.data;
     },
 

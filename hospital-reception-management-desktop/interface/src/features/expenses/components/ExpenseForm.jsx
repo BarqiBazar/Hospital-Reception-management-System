@@ -1,151 +1,166 @@
-import { useState, useContext, useEffect } from "react";
+import { useState, useContext, useEffect, useRef } from "react";
 import { InputTextarea } from "primereact/inputtextarea";
 import { InputNumber } from "primereact/inputnumber";
 import { Button } from "primereact/button";
-import { Dropdown } from "primereact/dropdown"; // Import Dropdown
+import { Dropdown } from "primereact/dropdown";
 import { useExpense } from "../hooks/useExpense";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useExpenseCategory } from "../../expensecategories/hooks/useExpenseCategory";
 
 /**
- * CategoryForm component that handles both creation and editing
+ * Add / edit an expense. In edit mode it updates the existing record;
+ * otherwise it creates a new one.
  */
 export const ExpenseForm = ({
   initialData,
   onSuccess,
   onCancel,
-  mode = "create", // 'create' or 'edit'
+  mode = "create",
 }) => {
-  const [description, setDescription] = useState(
-    initialData?.description || ""
-  );
-  const [amount, setAmount] = useState(initialData?.amount || 0);
-  const [selectedCategory, setSelectedCategory] = useState(null); // State for selected category
-  const [categories, setCategories] = useState([]); // State for categories from API
+  const [description, setDescription] = useState(initialData?.description || "");
+  const [amount, setAmount] = useState(initialData?.amount || null);
+  const [selectedCategory, setSelectedCategory] = useState(null);
+  const [categories, setCategories] = useState([]);
   const { showGlobalToast } = useContext(GlobalToastContext);
-  const { createExpense, getAllExpenses, isLoading } = useExpense();
+  const { createExpense, updateExpense, isLoading } = useExpense();
   const { getAllCategories } = useExpenseCategory();
+  const descRef = useRef(null);
 
   useEffect(() => {
-    // Fetch categories when the component mounts
     const fetchCategories = async () => {
       const response = await getAllCategories();
       if (response && response.categories) {
         setCategories(response.categories);
-        // If in edit mode and initialData has a category, set it
-        if (mode === "edit" && initialData?.categoryName) {
-            const initialCategory = response.categories.find(
-                cat => cat.name === initialData.categoryName
-            );
-            setSelectedCategory(initialCategory || null);
+        // Pre-select the category on edit (stored as a plain string name).
+        const currentName =
+          initialData?.selectedCategory ||
+          initialData?.categoryName ||
+          initialData?.category?.name;
+        if (currentName) {
+          const match = response.categories.find((c) => c.name === currentName);
+          if (match) setSelectedCategory(match);
         }
       }
     };
     fetchCategories();
-  }, [mode, initialData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    descRef.current?.focus();
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-
+    const payload = {
+      description,
+      amount,
+      selectedCategory: selectedCategory ? selectedCategory.name : null,
+    };
     try {
-      // Pass the selected category name to createExpense
-      let response = await createExpense(
-        description,
-        amount,
-        selectedCategory ? selectedCategory.name : null
-      );
+      const response =
+        mode === "edit" && initialData?._id
+          ? await updateExpense(initialData._id, payload)
+          : await createExpense(payload.description, payload.amount, payload.selectedCategory);
       showGlobalToast({
         severity: "success",
         summary: "Success",
         detail: `${response?.message}`,
         life: 3000,
       });
-      setAmount(0);
-      setDescription("");
-      setSelectedCategory(null); // Reset selected category
+      if (mode !== "edit") {
+        setAmount(null);
+        setDescription("");
+        setSelectedCategory(null);
+        descRef.current?.focus();
+      }
       onSuccess?.();
     } catch (error) {
       showGlobalToast({
         severity: "error",
         summary: "Error",
-        detail: `${error?.response?.data?.message}`,
+        detail: `${error?.response?.data?.message || "Something went wrong"}`,
         life: 3000,
       });
     }
   };
 
+  const lbl = "block text-sm font-semibold text-gray-600 mb-1";
+
   return (
-    <div className="w-full">
-      <form onSubmit={handleSubmit}>
-        <div className="mb-3">
-          <label
-            htmlFor="description"
-            className="block text-900 font-medium mb-2"
-          >
-            Expense Description
-          </label>
-          <InputTextarea
-            id="description"
-            type="text"
-            placeholder="Enter expense description"
-            className="w-full mb-3"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            required
-            autoResize
-            rows={3}
-          />
-        </div>
-        <div className="mb-3">
-          <label htmlFor="amount" className="block text-900 font-medium mb-2">
-            Expense Amount
+    <form onSubmit={handleSubmit} className="w-full space-y-4">
+      <div>
+        <label htmlFor="description" className={lbl}>
+          Description
+        </label>
+        <InputTextarea
+          id="description"
+          ref={descRef}
+          placeholder="What was this expense for?"
+          className="w-full"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          required
+          autoResize
+          rows={2}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label htmlFor="amount" className={lbl}>
+            Amount (Rs)
           </label>
           <InputNumber
             id="amount"
-            placeholder="Enter amount"
-            className="w-full mb-3"
+            placeholder="0"
+            className="w-full"
+            inputClassName="w-full"
             value={amount}
-            onChange={(e) => setAmount(e.value)}
+            onValueChange={(e) => setAmount(e.value)}
             required
             min={0}
+            mode="currency"
+            currency="PKR"
+            locale="en-PK"
           />
         </div>
-        <div className="mb-3">
-          <label htmlFor="category" className="block text-900 font-medium mb-2">
-            Expense Category
+        <div>
+          <label htmlFor="category" className={lbl}>
+            Category
           </label>
           <Dropdown
             id="category"
             value={selectedCategory}
             options={categories}
             onChange={(e) => setSelectedCategory(e.value)}
-            optionLabel="name" // Display category name in the dropdown
-            placeholder="Select a Category"
-            className="w-full mb-3"
+            optionLabel="name"
+            placeholder="Select a category"
+            filter
+            className="w-full"
           />
         </div>
-        <div className="flex gap-2 justify-end">
-          {onCancel && (
-            <Button
-              type="button"
-              label="Cancel"
-              severity="secondary"
-              outlined
-              icon="pi pi-times"
-              onClick={onCancel}
-              size="small"
-            />
-          )}
+      </div>
+
+      <div className="flex gap-2 justify-end pt-1">
+        {onCancel && (
           <Button
-            type="submit"
-            label={mode === "edit" ? "Save Changes" : "Add Expense"}
-            icon={mode === "edit" ? "pi pi-check" : "pi pi-plus"}
-            loading={isLoading}
-            disabled={isLoading}
-            size="small"
+            type="button"
+            label="Cancel"
+            severity="secondary"
+            outlined
+            icon="pi pi-times"
+            onClick={onCancel}
           />
-        </div>
-      </form>
-    </div>
+        )}
+        <Button
+          type="submit"
+          label={mode === "edit" ? "Save Changes" : "Add Expense"}
+          icon={mode === "edit" ? "pi pi-check" : "pi pi-plus"}
+          loading={isLoading}
+          disabled={isLoading}
+        />
+      </div>
+    </form>
   );
 };

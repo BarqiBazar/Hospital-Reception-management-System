@@ -10,8 +10,22 @@
 
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { execSync } = require('child_process');
-const macaddress = require('macaddress');
+
+// Derive the primary MAC from Node's built-in `os` (no external package — the previous `macaddress`
+// dependency failed to load inside the packaged app and crashed startup). Returns "" if none found.
+const getPrimaryMac = () => {
+  try {
+    const ifaces = os.networkInterfaces();
+    for (const list of Object.values(ifaces)) {
+      for (const ni of list || []) {
+        if (ni && !ni.internal && ni.mac && ni.mac !== '00:00:00:00:00:00') return ni.mac;
+      }
+    }
+  } catch (_) { /* ignore */ }
+  return '';
+};
 
 let electronApp;
 try {
@@ -103,16 +117,9 @@ app.get('/', (req, res) => {
   res.json({ message: 'Hello world' });
 });
 
-// get mac for client
+// get mac for client (built-in os; never throws / crashes the app)
 app.get('/get-mac', (req, res) => {
-  macaddress.one((err, mac) => {
-    if (err) {
-      console.error("Error fetching MAC address:", err);
-      return res.status(500).json({ message: "Unable to retrieve MAC address" });
-    }
-
-    res.status(200).json({ macAddress: mac });
-  });
+  res.status(200).json({ macAddress: getPrimaryMac() });
 });
 
 const routes = [

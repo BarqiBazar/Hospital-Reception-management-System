@@ -52,6 +52,9 @@ const getAllExpenses = async (req, res) => {
     const filter = String(rawFilter).trim();
     const hasFilter = filter.length > 0;
     const filterLower = filter.toLowerCase();
+    // Optional date-range window (inclusive) for the accountant's period reports.
+    const startDate = req.query.startDate ? new Date(req.query.startDate) : null;
+    const endDate = req.query.endDate ? new Date(req.query.endDate) : null;
     // Fetch all expenses for this key
     const response = await dbExpenses.query("expenses/byAdminOrStaff", {
       key: key,
@@ -59,6 +62,17 @@ const getAllExpenses = async (req, res) => {
     });
 
     let expenses = (response.rows || []).map((row) => row.doc || {});
+
+    // Restrict to the date window when provided.
+    if (startDate || endDate) {
+      expenses = expenses.filter((exp) => {
+        const when = new Date(exp.createdAt);
+        if (Number.isNaN(when.getTime())) return false;
+        if (startDate && when < startDate) return false;
+        if (endDate && when > endDate) return false;
+        return true;
+      });
+    }
 
     // If filter provided, restrict to category matches only
     if (hasFilter) {
@@ -107,6 +121,78 @@ const getAllExpenses = async (req, res) => {
 };
 
 
+
+const updateExpense = async (req, res) => {
+  try {
+    let key = req.user._id;
+    if (req.user.role !== "admin") {
+      key = req.user.adminId;
+    }
+
+    const expenseId = req.params.id;
+    const result = await dbExpenses.query("expenses/byUserIdAndId", {
+      key: [key, expenseId],
+      include_docs: true,
+    });
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ message: "Expense not found" });
+    }
+
+    const expense = result.rows[0].doc;
+    const updated = {
+      ...expense,
+      description:
+        req.body.description !== undefined
+          ? req.body.description
+          : expense.description,
+      amount: req.body.amount !== undefined ? req.body.amount : expense.amount,
+      selectedCategory:
+        req.body.selectedCategory !== undefined
+          ? req.body.selectedCategory
+          : expense.selectedCategory,
+      _rev: expense._rev,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await dbExpenses.put(updated);
+    res.status(200).json({ message: "Expense updated successfully" });
+  } catch (err) {
+    console.error("Error updating expense:", err);
+    logError("EXPENSE CONTROLLER - UPDATE EXPENSE: ", err);
+    res
+      .status(400)
+      .json({ message: "An error occurred while updating the expense." });
+  }
+};
+
+const deleteExpense = async (req, res) => {
+  try {
+    let key = req.user._id;
+    if (req.user.role !== "admin") {
+      key = req.user.adminId;
+    }
+
+    const expenseId = req.params.id;
+    const result = await dbExpenses.query("expenses/byUserIdAndId", {
+      key: [key, expenseId],
+      include_docs: true,
+    });
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ message: "Expense not found" });
+    }
+
+    await dbExpenses.remove(result.rows[0].doc);
+    res.status(200).json({ message: "Expense deleted successfully" });
+  } catch (err) {
+    console.error("Error deleting expense:", err);
+    logError("EXPENSE CONTROLLER - DELETE EXPENSE: ", err);
+    res
+      .status(400)
+      .json({ message: "An error occurred while deleting the expense." });
+  }
+};
 
 const getAggregatedExpenses = async (req, res) => {
   const period = req.query.period || "daily";
@@ -179,5 +265,7 @@ const getAggregatedExpenses = async (req, res) => {
 module.exports = {
   createExpense,
   getAllExpenses,
+  updateExpense,
+  deleteExpense,
   getAggregatedExpenses
 };

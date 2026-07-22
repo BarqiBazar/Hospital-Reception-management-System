@@ -1,5 +1,11 @@
 # Phases — HRMS build plan
 
+> ⚠️ **Superseded in part (2026-07-21).** The client requested a major simplification toward the
+> paper-slip workflow. The **active plan is now [`Simplification-Roadmap.md`](Simplification-Roadmap.md)**
+> (Phases 1–6 there). Phases 0–2 below still hold; the government-hospital build in Phases 3–12 is being
+> simplified — treat the roadmap as the source of truth where they conflict. This file is kept as the
+> historical build log.
+
 > The project is built in small, verifiable steps. Each phase should leave the app running.
 > Status: ✅ done · 🔄 in progress · ⬜ not started.
 >

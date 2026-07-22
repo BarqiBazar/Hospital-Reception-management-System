@@ -5,6 +5,7 @@ import { Dropdown } from "primereact/dropdown";
 import { Button } from "primereact/button";
 import { InputMask } from "primereact/inputmask";
 import { usePatient } from "../hooks/usePatient";
+import { useSettings } from "@/hooks/useSettings";
 import { LocationCascade } from "@/features/locations/components/LocationCascade";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
@@ -32,10 +33,18 @@ export const PatientForm = ({
     gender: initialData?.gender || "",
     age: initialData?.age ?? null,
     location: initialData?.location || null,
+    patientType: initialData?.patientType || "",
+    cardNumber: initialData?.cardNumber || "",
   });
 
   const { showGlobalToast } = useContext(GlobalToastContext);
   const { isLoading, createPatient, updatePatient } = usePatient();
+  const { settings } = useSettings();
+
+  // Patient categories are configured by the Super Admin (Hospital Setup); card types capture a card number.
+  const patientTypeOptions = (settings?.patientTypes || []).map((t) => ({ label: t.name, value: t.name }));
+  const selectedType = (settings?.patientTypes || []).find((t) => t.name === formData.patientType);
+  const needsCard = !!selectedType?.requiresCard;
 
   const set = (patch) => setFormData((prev) => ({ ...prev, ...patch }));
 
@@ -68,6 +77,8 @@ export const PatientForm = ({
           gender: "",
           age: null,
           location: null,
+          patientType: "",
+          cardNumber: "",
         });
       }
 
@@ -152,6 +163,28 @@ export const PatientForm = ({
               className="w-full"
             />
           </div>
+          <div className="flex flex-col gap-2">
+            <label htmlFor="patientType" className="font-semibold">Patient Type</label>
+            <Dropdown
+              id="patientType"
+              value={formData.patientType}
+              options={patientTypeOptions}
+              onChange={(e) => set({ patientType: e.value, cardNumber: "" })}
+              placeholder="Select patient type"
+            />
+          </div>
+          {needsCard && (
+            <div className="flex flex-col gap-2">
+              <label htmlFor="cardNumber" className="font-semibold">{formData.patientType} Number</label>
+              <InputText
+                id="cardNumber"
+                value={formData.cardNumber}
+                onChange={(e) => set({ cardNumber: e.target.value })}
+                placeholder="Card number"
+                className="w-full"
+              />
+            </div>
+          )}
         </div>
 
         <div className="flex flex-col gap-2">

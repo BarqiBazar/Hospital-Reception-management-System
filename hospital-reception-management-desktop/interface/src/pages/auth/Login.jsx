@@ -9,25 +9,10 @@ import { AuthShell } from "@/components/auth/AuthShell";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { routePermissions } from "@/conf/routePermissions";
 
-// Four roles → two auth endpoints:
-//   Super Admin           -> /admin/login (email)      — top level: users, permissions, system, identity
-//   Medical Superintendent
-//   Accountant            -> /staff/login (username)   — differentiated server-side by staffRole
-//   Receptionist
-const ROLE_OPTIONS = [
-  { label: "Super Admin", value: "superadmin", icon: "pi pi-shield", auth: "admin" },
-  { label: "Medical Supt.", value: "ms", icon: "pi pi-briefcase", auth: "staff" },
-  { label: "Accountant", value: "accountant", icon: "pi pi-calculator", auth: "staff" },
-  { label: "Receptionist", value: "receptionist", icon: "pi pi-user", auth: "staff" },
-];
-
-// Client (reception-desk) builds set VITE_CLIENT_MODE=1. The Super Admin and the Medical Superintendent
-// are single users who sign in on the server PC (Super Admin's login targets localhost:8100), so client
-// machines expose only the multi-seat desk roles: Accountant and Receptionist.
-const CLIENT_MODE = import.meta.env?.VITE_CLIENT_MODE === "1";
-const CLIENT_HIDDEN_ROLES = ["superadmin", "ms"];
-const VISIBLE_ROLES = CLIENT_MODE ? ROLE_OPTIONS.filter((o) => !CLIENT_HIDDEN_ROLES.includes(o.value)) : ROLE_OPTIONS;
-
+// One login form — the role comes from the credentials, not a selector:
+//   • an email  → Super Admin        → /admin/login (localhost)
+//   • a username → staff             → /staff/login (the server, over the LAN)
+// Staff are differentiated server-side by staffRole (Medical Supt. / Accountant / Receptionist).
 const ADMIN_BASE = "http://localhost:8100";
 
 const normalizeServer = (raw) => {
@@ -46,22 +31,17 @@ const getDefaultRoute = (permissions) => {
   return null;
 };
 
-export default function Login({ defaultRole = "receptionist" }) {
+export default function Login() {
   const { showGlobalToast } = useContext(GlobalToastContext);
   const navigate = useNavigate();
 
-  const [role, setRole] = useState(CLIENT_MODE && CLIENT_HIDDEN_ROLES.includes(defaultRole) ? "receptionist" : defaultRole);
-  const [email, setEmail] = useState("");
-  const [username, setUsername] = useState("");
+  const [identifier, setIdentifier] = useState(""); // username OR email
   const [password, setPassword] = useState("");
   const [server, setServer] = useState("");
   const [detecting, setDetecting] = useState(false);
   const [serverStatus, setServerStatus] = useState("idle");
   const [customServer, setCustomServer] = useState(false);
   const [loading, setLoading] = useState(false);
-
-  const isSuper = role === "superadmin";
-  const isStaff = !isSuper;
 
   const detect = async () => {
     setDetecting(true);
@@ -83,9 +63,9 @@ export default function Login({ defaultRole = "receptionist" }) {
     }
   };
 
-  // Staff: prefer the saved server, else auto-detect on the LAN.
+  // Prefer the saved server, else auto-detect on the LAN. (A Super Admin on the server PC just detects
+  // "this machine" and can ignore the field — their email login always targets localhost.)
   useEffect(() => {
-    if (!isStaff) return;
     (async () => {
       try {
         const saved = await window.electronAPI?.getServerUrl?.();
@@ -98,7 +78,7 @@ export default function Login({ defaultRole = "receptionist" }) {
       detect();
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isStaff]);
+  }, []);
 
   const serverStatusUI = {
     detecting: { text: "Scanning the network for the server…", icon: "pi pi-spin pi-spinner", color: "#6b7280" },
@@ -109,12 +89,33 @@ export default function Login({ defaultRole = "receptionist" }) {
     idle: null,
   }[serverStatus];
 
+  // Which station is this? Determined by the BUILD (preload appMode), not the URL — so the Server and a
+  // Reception Desk are told apart even when both run on the same machine during testing.
+  //   • Server  — hosts the backend + database; ALL roles may sign in here (Super Admin, MS, Accountant, Receptionist).
+  //   • Client  — a reception desk; only Receptionist / Accountant may sign in (kept private, enforced at login).
+  const appMode = (window.electronAPI?.appMode || "").toLowerCase();
+  const stationIsServer = appMode ? appMode === "server" : (serverStatus === "self" || !server || /localhost|127\.0\.0\.1/i.test(server));
+  const station = stationIsServer
+    ? { title: "Server Station", sub: "This computer hosts the system & database", icon: "pi-server", fg: "#1e40af", bg: "#eff6ff", border: "#dbe7fb", dot: "#2563eb" }
+    : { title: "Reception Desk", sub: `Client · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-desktop", fg: "#15803d", bg: "#f0fdf4", border: "#bbf7d0", dot: "#16a34a" };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const id = identifier.trim();
+    if (!id || !password) {
+      showGlobalToast({ severity: "warn", summary: "Missing details", detail: "Enter your username/email and password." });
+      return;
+    }
+    // A reception-desk client is for staff only — the Super Admin (email) signs in on the Server.
+    if (!stationIsServer && id.includes("@")) {
+      showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Super Admin sign-in is only available on the Server station." });
+      return;
+    }
     setLoading(true);
     try {
-      if (isSuper) {
-        const res = await axios.post(`${ADMIN_BASE}/admin/login`, { email, password });
+      // Email → Super Admin (always on the server PC / localhost).
+      if (id.includes("@")) {
+        const res = await axios.post(`${ADMIN_BASE}/admin/login`, { email: id, password });
         const d = res?.data || {};
         await window.electronAPI?.saveServerUrl?.(ADMIN_BASE);
         await window.electronAPI?.saveUserData?.({
@@ -122,7 +123,7 @@ export default function Login({ defaultRole = "receptionist" }) {
           isSuperAdmin: d.isSuperAdmin === true,
           id: d._id || d.id || "",
           name: d.name || "",
-          email: d.email || email || "",
+          email: d.email || id || "",
           token: d.token || "",
         });
         showGlobalToast({ severity: "success", summary: "Welcome", detail: d.message || "Login successful" });
@@ -130,24 +131,30 @@ export default function Login({ defaultRole = "receptionist" }) {
         return;
       }
 
-      // Medical Superintendent / Accountant / Receptionist
-      const url = normalizeServer(server);
-      if (!url) {
-        showGlobalToast({ severity: "warn", summary: "Server required", detail: "Enter or detect the server address." });
-        setCustomServer(true);
+      // Username → staff (Medical Superintendent / Accountant / Receptionist), over the LAN server.
+      const url = normalizeServer(server) || ADMIN_BASE;
+      await window.electronAPI?.saveServerUrl?.(url);
+      const res = await axios.post(`${url}/staff/login`, { username: id, password });
+      const d = res?.data || {};
+      // On a reception desk (client), only Receptionist / Accountant may sign in. The Medical
+      // Superintendent (staffRole "admin") is restricted to the Server station.
+      const roleOfStaff = d.staffRole || "receptionist";
+      if (!stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
+        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only Receptionist and Accountant sign in on a reception desk." });
         return;
       }
-      await window.electronAPI?.saveServerUrl?.(url);
-      const res = await axios.post(`${url}/staff/login`, { username, password });
-      const d = res?.data || {};
       const userData = {
         id: d.id || d._id || "",
         token: d.token || "",
         name: d.name || "",
-        username: d.username || username || "",
+        username: d.username || id || "",
         permissions: d.permissions || {},
-        staffRole: d.staffRole || role,
+        staffRole: d.staffRole || "receptionist",
+        // OPD desk type for receptionists: general | emergency | specialist.
+        opdType: d.opdType || "",
         department: d.department || null,
+        allowedOpds: Array.isArray(d.allowedOpds) ? d.allowedOpds : [],
+        defaultCategory: d.defaultCategory || null,
       };
       await window.electronAPI?.saveUserData?.(userData);
       showGlobalToast({ severity: "success", summary: "Welcome", detail: d.message || "Login successful" });
@@ -161,139 +168,69 @@ export default function Login({ defaultRole = "receptionist" }) {
         error?.response?.data?.message ||
         (error?.code === "ERR_NETWORK"
           ? "Could not reach the server. Check the address and network."
-          : status === 401 ? "Invalid credentials." : error?.message || "Login failed.");
+          : status === 401 ? "Invalid username/email or password." : error?.message || "Login failed.");
       showGlobalToast({ severity: "error", summary: "Login failed", detail });
     } finally {
       setLoading(false);
     }
   };
 
-  const subtitle = {
-    superadmin: "Top-level system administration",
-    ms: "Medical Superintendent",
-    accountant: "Accounts desk",
-    receptionist: "Front desk",
-  }[role];
-
-  const autoServer = isStaff && !customServer;
-
   return (
-    <AuthShell title="Sign In" subtitle={subtitle}>
-      {/* Role selector — 2×2 grid, no wrapping */}
-      <div className="mb-5">
-        <div className="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">Select your role</div>
-        <div className="grid grid-cols-2 gap-2.5">
-          {VISIBLE_ROLES.map((opt) => {
-            const active = role === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setRole(opt.value)}
-                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-sm font-semibold transition-all"
-                style={{
-                  background: active ? "linear-gradient(135deg, #2563eb, #1e40af)" : "#fff",
-                  color: active ? "#fff" : "#475569",
-                  borderColor: active ? "transparent" : "#e2e8f0",
-                  boxShadow: active ? "0 8px 18px rgba(37,99,235,0.28)" : "none",
-                }}
-              >
-                <span
-                  className="flex items-center justify-center h-7 w-7 rounded-lg shrink-0"
-                  style={{ background: active ? "rgba(255,255,255,0.2)" : "#eff6ff", color: active ? "#fff" : "#2563eb" }}
-                >
-                  <i className={opt.icon} />
-                </span>
-                <span className="truncate">{opt.label}</span>
-              </button>
-            );
-          })}
+    <AuthShell>
+      {/* Station badge — the one identifier we keep: Server vs Reception Desk. */}
+      <div className="mb-4 rounded-lg px-3 py-2 flex items-center gap-2.5" style={{ background: station.bg, border: `1px solid ${station.border}` }}>
+        <span className="flex items-center justify-center h-8 w-8 rounded-lg shrink-0" style={{ background: station.dot, color: "#fff" }}>
+          <i className={`pi ${station.icon}`} />
+        </span>
+        <div className="leading-tight min-w-0">
+          <div className="text-sm font-bold" style={{ color: station.fg }}>{station.title}</div>
+          <div className="text-[11px] text-gray-500 truncate">{station.sub}</div>
         </div>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-        {isStaff && (
+        {/* Server address — only a reception desk needs it (the server itself is local). */}
+        {!stationIsServer && (
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <label htmlFor="server" className="text-900 font-medium text-sm">Server</label>
-              <button
-                type="button"
-                className="text-xs font-medium"
-                style={{ color: "#2563eb" }}
-                onClick={() => setCustomServer((v) => !v)}
-              >
-                {customServer ? "Use auto-detect" : "Enter manually"}
-              </button>
-            </div>
             <div className="flex gap-2">
               <InputText
                 id="server"
                 value={server}
                 onChange={(e) => setServer(e.target.value)}
-                placeholder="http://192.168.1.10:8100"
+                placeholder="Server address"
                 className="w-full"
-                readOnly={autoServer}
-                style={autoServer ? { background: "#f8fafc" } : undefined}
               />
               <Button
                 type="button"
                 icon={detecting ? "pi pi-spin pi-spinner" : "pi pi-wifi"}
-                tooltip="Auto-detect server on the LAN"
+                tooltip="Find server automatically"
                 tooltipOptions={{ position: "bottom" }}
                 onClick={detect}
                 disabled={detecting}
                 outlined
               />
             </div>
-            {serverStatusUI ? (
-              <small className="flex items-center gap-1 mt-1" style={{ color: serverStatusUI.color }}>
-                <i className={serverStatusUI.icon} />
-                {serverStatusUI.text}
-              </small>
-            ) : null}
           </div>
         )}
 
-        {/* p-fluid guarantees the credential fields render at identical full width */}
         <div className="p-fluid flex flex-col gap-4">
-          {isSuper ? (
-            <div>
-              <label htmlFor="email" className="block text-900 font-medium text-sm mb-1">Email</label>
-              <InputText
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email address"
-                autoFocus
-                required
-              />
-            </div>
-          ) : (
-            <div>
-              <label htmlFor="username" className="block text-900 font-medium text-sm mb-1">Username</label>
-              <InputText
-                id="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Enter username"
-                required
-              />
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="password" className="block text-900 font-medium text-sm mb-1">Password</label>
-            <Password
-              inputId="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              feedback={false}
-              toggleMask
-              placeholder="Enter password"
-              required
-            />
-          </div>
+          <InputText
+            id="identifier"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+            placeholder="Username"
+            autoFocus
+            required
+          />
+          <Password
+            inputId="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            feedback={false}
+            toggleMask
+            placeholder="Password"
+            required
+          />
         </div>
 
         <Button
@@ -306,27 +243,20 @@ export default function Login({ defaultRole = "receptionist" }) {
         />
       </form>
 
-      <div className="mt-6 pt-4 border-t border-gray-100 text-center">
-        <p className="text-xs text-gray-400 mb-0 flex items-center justify-center gap-1.5">
-          <i className="pi pi-lock" style={{ fontSize: "0.7rem" }} />
-          Secure access · Government Hospital OPD &amp; Revenue System
-        </p>
-        <div className="mt-2 text-center leading-tight">
-          <div className="text-xs font-semibold" style={{ color: "#475569" }}>DoonKhav Pvt Ltd</div>
-          <div style={{ fontSize: "10px", color: "#94a3b8" }}>Registered in Islamabad · Branch: Kotli</div>
-          <button
-            type="button"
-            onClick={() => window.electronAPI?.openExternal?.("https://msameer.vercel.app")}
-            className="mt-1 inline-flex items-center gap-1 transition-colors"
-            style={{ fontSize: "10px", color: "#94a3b8" }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = "#2563eb")}
-            onMouseLeave={(e) => (e.currentTarget.style.color = "#94a3b8")}
-            title="Open msameer.vercel.app"
-          >
-            <i className="pi pi-code" style={{ fontSize: "0.62rem" }} />
-            Developed by Muhammad Sameer · msameer.vercel.app
-          </button>
-        </div>
+      <div className="mt-6 text-center leading-tight">
+        <span className="text-xs font-semibold" style={{ color: "#475569" }}>DoonKhav Pvt Ltd</span>
+        <button
+          type="button"
+          onClick={() => window.electronAPI?.openExternal?.("https://msameer.vercel.app")}
+          className="ml-2 inline-flex items-center justify-center transition-colors align-middle"
+          style={{ fontSize: "12px", fontWeight: 700, fontFamily: "monospace", color: "#94a3b8", letterSpacing: "0.05em" }}
+          onMouseEnter={(e) => (e.currentTarget.style.color = "#2563eb")}
+          onMouseLeave={(e) => (e.currentTarget.style.color = "#94a3b8")}
+          title="Open msameer.vercel.app"
+          aria-label="Developer website"
+        >
+          &lt;/&gt;
+        </button>
       </div>
     </AuthShell>
   );

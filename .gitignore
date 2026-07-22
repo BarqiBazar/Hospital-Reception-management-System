@@ -75,3 +75,6 @@ desktop.ini
 # Misc scratch
 extra.txt
 *.tmp
+
+# Release binaries (installers are too large for git / GitHub 100MB limit)
+Software Release Windows/

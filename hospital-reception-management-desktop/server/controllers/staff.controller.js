@@ -4,9 +4,9 @@ const jwt = require("jsonwebtoken");
 const { dbStaff } = require("../db/config");
 const { logError, logInfo } = require("../utils/logger");
 
-// Staff management is allowed for the Super Admin (role "admin") and the Medical Superintendent
-// (staffRole "admin"). Scope every staff record to the owning hospital admin.
-const canManageStaff = (req) => req.user.role === "admin" || req.user.staffRole === "admin";
+// User management is the Super Admin's job only (paper-slip model, 2026-07). The Medical Superintendent
+// no longer creates/edits/deletes accounts. Scope every staff record to the owning hospital admin.
+const canManageStaff = (req) => req.user.role === "admin";
 const scopeKey = (req) => (req.user.role === "admin" ? req.user._id : req.user.adminId);
 
 /**
@@ -16,7 +16,7 @@ const scopeKey = (req) => (req.user.role === "admin" ? req.user._id : req.user.a
  * @returns 
  */
 const createStaffMember = async (req, res) => {
-  const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory } = req.body;
+  const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory, allowedOpds, opdType } = req.body;
 
   try {
     // Super Admin + Medical Superintendent may manage staff.
@@ -65,7 +65,12 @@ const createStaffMember = async (req, res) => {
       permissions,
       // Government-hospital role model (Phase 9): receptionist | accountant, + department (OPD) scope.
       staffRole: staffRole || "receptionist",
+      // A receptionist works ONE desk TYPE: general | emergency | specialist (paper-slip model).
+      opdType: opdType || "",
+      // Legacy OPD scope (kept for older data / collection enforcement until the flow is reworked):
+      // department = home OPD; allowedOpds = the desks they may collect under (see utils/opdScope.js).
       department: department || null,
+      allowedOpds: Array.isArray(allowedOpds) ? allowedOpds : [],
       // Default visit category snapshot { id, name, code, billingType } — auto-selected at fee collection.
       defaultCategory: defaultCategory || null,
       salary: salary ?? 0,
@@ -169,7 +174,9 @@ const staffLogin = async (req, res) => {
       username: staffMember?.username || '',
       permissions: staffMember?.permissions,
       staffRole: staffMember?.staffRole || "receptionist",
+      opdType: staffMember?.opdType || "",
       department: staffMember?.department || null,
+      allowedOpds: Array.isArray(staffMember?.allowedOpds) ? staffMember.allowedOpds : [],
       defaultCategory: staffMember?.defaultCategory || null,
       token,
       expires: cookieExpiration
@@ -257,7 +264,7 @@ const editStaff = async (req, res) => {
     const staffMember = result.rows[0].doc;
 
     // Extract data from the request body
-    const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory } = req.body;
+    const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory, allowedOpds, opdType } = req.body;
 
     // Validate username, cnic, or contact number if being updated
     const conflictCheckKeys = [];
@@ -307,7 +314,9 @@ const editStaff = async (req, res) => {
       salary: salary || staffMember.salary,
       permissions: permissions || staffMember.permissions,
       staffRole: staffRole || staffMember.staffRole || "receptionist",
+      opdType: opdType !== undefined ? (opdType || "") : (staffMember.opdType || ""),
       department: department !== undefined ? department : (staffMember.department || null),
+      allowedOpds: allowedOpds !== undefined ? (Array.isArray(allowedOpds) ? allowedOpds : []) : (staffMember.allowedOpds || []),
       defaultCategory: defaultCategory !== undefined ? defaultCategory : (staffMember.defaultCategory || null),
       _rev: staffMember._rev,
       updatedAt: new Date().toISOString(),

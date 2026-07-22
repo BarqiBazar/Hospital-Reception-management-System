@@ -59,6 +59,8 @@ import CreatePatientPage from "./pages/patients/create.jsx";
 import QueueIndex from "./pages/queue/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
+import { ReceptionAnalytics } from "./features/workspace/components/ReceptionAnalytics.jsx";
+import { EmergencyDailyReport } from "./features/reports/components/EmergencyDailyReport.jsx";
 
 const router = createHashRouter([
   {
@@ -353,6 +355,24 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/transactions">
                 <Transactions />
+              </AuthLayout>
+            ),
+            errorElement: <ErrorPage />,
+          },
+          {
+            path: "/my-day",
+            element: (
+              <AuthLayout path="/my-day">
+                <ReceptionAnalytics />
+              </AuthLayout>
+            ),
+            errorElement: <ErrorPage />,
+          },
+          {
+            path: "/emergency-report",
+            element: (
+              <AuthLayout path="/emergency-report">
+                <EmergencyDailyReport />
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,

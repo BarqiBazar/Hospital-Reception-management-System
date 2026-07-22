@@ -17,9 +17,39 @@ export const feeCollectionApi = {
     );
     return response.data;
   },
+  // All visits for one patient (full history — every desk, any receptionist).
+  getByPatient: async (patientId) => {
+    const response = await apiClient.get(`transactions?patientId=${encodeURIComponent(patientId)}&rows=500&sortField=createdAt&sortOrder=-1`);
+    return response.data;
+  },
+  // Patients registered under the same phone number (for the "same phone?" dialog at registration).
+  findByPhone: async (phone) => {
+    const response = await apiClient.get(`patients?page=0&rows=25&sortField=patient_id&sortOrder=-1&filter=${encodeURIComponent(phone)}`);
+    return response.data;
+  },
   // Mark the collection as received / handed over (after the receipt is printed and Done is clicked).
   markReceived: async (id) => {
     const response = await apiClient.post(`transactions/${id}/received`, {});
+    return response.data;
+  },
+  // All transactions for one calendar day (for daily reports).
+  getByDate: async (date) => {
+    const response = await apiClient.get(`transactions?date=${encodeURIComponent(date)}&rows=1000&sortField=createdAt&sortOrder=-1`);
+    return response.data;
+  },
+  // All transactions in an inclusive YYYY-MM-DD range (ranged / monthly reports).
+  getByRange: async (startDate, endDate) => {
+    const response = await apiClient.get(`transactions?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}&rows=5000&sortField=createdAt&sortOrder=-1`);
+    return response.data;
+  },
+  // Record an Emergency patient's outcome (sent_home | admitted | referred | expired | "").
+  setOutcome: async (id, outcome) => {
+    const response = await apiClient.post(`transactions/${id}/outcome`, { outcome });
+    return response.data;
+  },
+  // Set / correct an Emergency patient's triage level (P1..P5 | "").
+  setLevel: async (id, level) => {
+    const response = await apiClient.post(`transactions/${id}/level`, { level });
     return response.data;
   },
 };
