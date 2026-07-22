@@ -3,11 +3,12 @@ const http = require("http");
 const https = require("https");
 const { URL } = require("url");
 const pouchDB = require("pouchdb");
+const bcrypt = require("bcryptjs");
 const {
   dbStaff, dbAdmin, dbAppointments, dbPatients, dbPatientsId, dbSettings,
   dbTransactions, dbTransactionsRef, dbExpenses, dbExpenseCategories, dbDoctors,
   dbOpds, dbVisitCategories, dbLabTests, dbLocations, dbClosings,
-  HMS_ENV,
+  HMS_ENV, COUCH_DB_URI, SYNC_ENABLED,
 } = require("../db/config");
 const { logError } = require("../utils/logger");
 const systemState = require("../utils/systemState");
@@ -79,6 +80,79 @@ const getSystemInfo = async (req, res) => {
   } catch (err) {
     logError("SYSTEM CONTROLLER - INFO: ", err.message);
     res.status(500).json({ message: "Error reading system info", error: err.message });
+  }
+};
+
+// Go-Live readiness — live checks of the production-prep items an admin must clear before deployment.
+// Read-only. Each check: { key, label, status: "ok"|"warn"|"fail", detail, fix }.
+const getReadiness = async (req, res) => {
+  try {
+    if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
+    const checks = [];
+    const add = (key, label, status, detail, fix) => checks.push({ key, label, status, detail, fix: fix || "" });
+
+    // 1) Super Admin default password
+    try {
+      const r = await dbAdmin.query("admin/byEmail", { key: "admin@hospital.test", include_docs: true });
+      const admin = r.rows[0]?.doc;
+      if (admin?.password) {
+        const isDef = await bcrypt.compare("Admin@123", admin.password);
+        add("superpw", "Super Admin password changed", isDef ? "fail" : "ok",
+          isDef ? "Still using the default Admin@123." : "Changed from the default.", "Account menu → Change password");
+      } else {
+        add("superpw", "Super Admin password", "ok", "Custom Super Admin (default account not present).");
+      }
+    } catch (e) { add("superpw", "Super Admin password", "warn", "Could not verify."); }
+
+    // 2) Danger-zone passkey
+    add("passkey", "Danger-zone passkey changed", adminConfig.isDefault() ? "fail" : "ok",
+      adminConfig.isDefault() ? "Still the default khurrum@1234." : "Changed from the default.",
+      "System → Server & Sync → Change passkey");
+
+    // 3) Staff default passwords
+    try {
+      const staff = (await dbStaff.allDocs({ include_docs: true })).rows.map((x) => x.doc).filter((d) => d && !String(d._id).startsWith("_design/"));
+      const DEFAULTS = ["Ms@12345", "Reception@123", "Accounts@123"];
+      let count = 0;
+      for (const s of staff) {
+        if (!s.password) continue;
+        for (const pw of DEFAULTS) { if (await bcrypt.compare(pw, s.password)) { count++; break; } }
+      }
+      add("staffpw", "Staff passwords changed", count > 0 ? "warn" : "ok",
+        count > 0 ? `${count} account(s) still use a default password.` : "No staff on a default password.",
+        "User Management → reset each account's password");
+    } catch (e) { add("staffpw", "Staff passwords", "warn", "Could not verify."); }
+
+    // 4) Environment
+    add("env", "Running in Production", HMS_ENV === "production" ? "ok" : "warn",
+      `Currently running as ${HMS_ENV}.`, "System → Server & Sync → select Production");
+
+    // 5) Off-machine sync (CouchDB) configured + reachable
+    if (!SYNC_ENABLED) {
+      add("sync", "Off-machine backup (CouchDB sync)", "warn", "Not configured — data lives only on this machine.", "Configure a CouchDB target for this environment");
+    } else {
+      const ping = await pingUrl(COUCH_DB_URI);
+      add("sync", "Off-machine backup (CouchDB sync)", ping.ok ? "ok" : "fail",
+        ping.ok ? "Sync target is reachable." : `Sync target is unreachable (${ping.error || ping.status || "no response"}).`,
+        "Open the port / TLS on the sync server");
+    }
+
+    // 6) Hospital identity
+    try {
+      const settings = (await dbSettings.allDocs({ include_docs: true })).rows.map((x) => x.doc).find((d) => d && !String(d._id).startsWith("_design/"));
+      const hasName = !!(settings?.clinicName || "").trim();
+      const hasLogo = !!(settings?.logo || "").trim();
+      add("identity", "Hospital identity set", hasName && hasLogo ? "ok" : "warn",
+        `${hasName ? "Name set" : "Name missing"}, ${hasLogo ? "logo set" : "logo missing"}.`,
+        "Hospital Setup → identity & branding");
+    } catch (e) { add("identity", "Hospital identity set", "warn", "Could not verify."); }
+
+    const fails = checks.filter((c) => c.status === "fail").length;
+    const warns = checks.filter((c) => c.status === "warn").length;
+    res.status(200).json({ env: HMS_ENV, ready: fails === 0 && warns === 0, fails, warns, checks });
+  } catch (err) {
+    logError("SYSTEM CONTROLLER - READINESS: ", err.message);
+    res.status(500).json({ message: "Error building readiness report", error: err.message });
   }
 };
 
@@ -448,7 +522,7 @@ const listBackupFiles = async (req, res) => {
 };
 
 module.exports = {
-  getSystemInfo, getBackup, restoreBackup,
+  getSystemInfo, getReadiness, getBackup, restoreBackup,
   getBackupConfig, updateBackupConfig, runBackupNow, listBackupFiles,
   getDevices, blockDeviceHandler, unblockDeviceHandler,
   getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus,

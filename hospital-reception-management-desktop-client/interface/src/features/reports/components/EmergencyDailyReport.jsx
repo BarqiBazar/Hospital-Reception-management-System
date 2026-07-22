@@ -11,6 +11,7 @@ import { useSettings } from "@/hooks/useSettings";
 import { printElement } from "@/utils/printReceipt";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReportShell, FilterField } from "../shared/ReportShell";
+import { ReportSheet } from "../shared/ReportSheet";
 
 const LEVELS = ["P1", "P2", "P3", "P4", "P5"];
 const LEVEL_OPTS = LEVELS.map((l) => ({ label: l, value: l }));
@@ -163,27 +164,27 @@ export const EmergencyDailyReport = () => {
     </>
   );
 
-  // ----- The printable official form (used for both the on-screen preview and printing) -----
-  const officialSheet = (
-    <div style={{ fontFamily: "'Segoe UI',Arial,sans-serif", color: "#000", width: "720px" }}>
-      <div style={{ textAlign: "center", marginBottom: 8 }}>
-        <div style={{ fontSize: 15, fontWeight: 800 }}>DAILY PROGRESS REPORT REGARDING FREE EMERGENCY MEDICAL SERVICES</div>
-        <div style={{ fontSize: 11, fontWeight: 600 }}>AIMS, CMHs, DHQ HOSPITALS IN AJK</div>
-      </div>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 6 }}>
-        <div><b>Name of Hospital:</b> {settings?.clinicName || "DHQ Hospital, Bagh"}</div>
-        <div><b>{mode === "range" ? "Period" : "Date"}:</b> {dateStr}</div>
-      </div>
+  // ----- The printable official form, now in the shared logo'd report frame -----
+  const officialSheet = (compact) => (
+    <ReportSheet
+      title="FREE EMERGENCY MEDICAL SERVICES"
+      subtitle="Daily Progress Report · AIMS, CMHs, DHQ Hospitals in AJK"
+      badge="EMERGENCY OPD" settings={settings} compact={compact}
+      signatures={["Signature", "Name", "Designation"]}
+      meta={[
+        { label: mode === "range" ? "Period" : "Date", value: dateStr },
+        { label: "Generated", value: new Date().toLocaleString("en-PK", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) },
+      ]}>
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead>
           <tr>
-            <th style={th}>S#</th>
+            <th style={{ ...th, textAlign: "center", width: 30 }}>S#</th>
             <th style={{ ...th, textAlign: "left" }}>Level of Emergency</th>
-            <th style={th}>Number of Patients</th>
-            <th style={th}>Sent home</th>
-            <th style={th}>Admitted</th>
-            <th style={th}>Referred</th>
-            <th style={th}>Expired</th>
+            <th style={{ ...th, textAlign: "center" }}>Patients</th>
+            <th style={{ ...th, textAlign: "center" }}>Sent home</th>
+            <th style={{ ...th, textAlign: "center" }}>Admitted</th>
+            <th style={{ ...th, textAlign: "center" }}>Referred</th>
+            <th style={{ ...th, textAlign: "center" }}>Expired</th>
           </tr>
         </thead>
         <tbody>
@@ -198,8 +199,19 @@ export const EmergencyDailyReport = () => {
               <td style={td}>{r.expired || ""}</td>
             </tr>
           ))}
+          {noLevel.count > 0 && (
+            <tr>
+              <td style={td}>{agg.length + 1}</td>
+              <td style={{ ...td, textAlign: "left", fontWeight: 700 }}>No level</td>
+              <td style={td}>{noLevel.count || ""}</td>
+              <td style={td}>{noLevel.sent_home || ""}</td>
+              <td style={td}>{noLevel.admitted || ""}</td>
+              <td style={td}>{noLevel.referred || ""}</td>
+              <td style={td}>{noLevel.expired || ""}</td>
+            </tr>
+          )}
           <tr>
-            <td style={{ ...td, fontWeight: 800 }} colSpan={2}>Total</td>
+            <td style={{ ...td, fontWeight: 800, textAlign: "left" }} colSpan={2}>Total</td>
             <td style={{ ...td, fontWeight: 800 }}>{totals.count || ""}</td>
             <td style={{ ...td, fontWeight: 800 }}>{totals.sent_home || ""}</td>
             <td style={{ ...td, fontWeight: 800 }}>{totals.admitted || ""}</td>
@@ -208,21 +220,16 @@ export const EmergencyDailyReport = () => {
           </tr>
         </tbody>
       </table>
-      <div style={{ fontSize: 11, marginTop: 8 }}><b>Remarks:</b> Emergency patients — tests free.{filtersActive ? " (Filtered view.)" : ""}</div>
-      <div style={{ display: "flex", justifyContent: "space-between", marginTop: 26, fontSize: 12 }}>
-        <div>Signature: ____________________</div>
-        <div>Name: ____________________</div>
-        <div>Designation: ____________________</div>
-      </div>
-    </div>
+      <div style={{ fontSize: 11, marginTop: 8 }}><b>Remarks:</b> Emergency patients — all services &amp; tests are free.{filtersActive ? " (Filtered view.)" : ""}</div>
+    </ReportSheet>
   );
 
-  // The report panel (right side, hidden by default) — a scrollable preview of the official form.
+  // The report panel (right side, hidden by default) — a scrollable A4 preview of the official form.
   const reportPanel = (
     <div className="rounded-xl border overflow-hidden" style={{ borderColor: "#e5e7eb", background: "#eef2f6" }}>
       <div className="overflow-auto" style={{ maxHeight: "calc(100vh - 10.5rem)" }}>
-        <div className="bg-white shadow-md m-3" style={{ padding: "18px 20px", borderRadius: 6, width: "max-content", maxWidth: "none" }}>
-          {officialSheet}
+        <div className="mx-auto my-4 bg-white shadow-md" style={{ width: "210mm", maxWidth: "100%", padding: "14mm 12mm", boxSizing: "border-box", borderRadius: 6 }}>
+          {officialSheet(true)}
         </div>
       </div>
     </div>
@@ -317,8 +324,8 @@ export const EmergencyDailyReport = () => {
       </div>
 
       {/* Always-mounted hidden copy for printing (works whether or not the preview is shown) */}
-      <div style={{ position: "absolute", left: "-99999px", top: 0 }} aria-hidden="true">
-        <div ref={sheetRef}>{officialSheet}</div>
+      <div style={{ position: "absolute", left: "-99999px", top: 0, width: "190mm" }} aria-hidden="true">
+        <div ref={sheetRef}>{officialSheet(false)}</div>
       </div>
     </ReportShell>
   );

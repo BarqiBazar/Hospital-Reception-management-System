@@ -22,7 +22,7 @@ const ACCOUNTANT_ACTIONS = [
   { label: "Daily Closing", sub: "Reconcile the day's cash", icon: "pi pi-calculator", tone: "#2563eb", path: "/reconciliation" },
   { label: "Revenue Dashboard", sub: "Revenue split", icon: "pi pi-chart-bar", tone: "#16a34a", path: "/dashboard" },
   { label: "Transactions", sub: "All fee records", icon: "pi pi-money-bill", tone: "#0891b2", path: "/transactions" },
-  { label: "Sale Summary", sub: "Printable day report", icon: "pi pi-file", tone: "#7c3aed", path: "/report/salesummary" },
+  { label: "Financial Report", sub: "Daily / monthly / yearly", icon: "pi pi-file-export", tone: "#7c3aed", path: "/report/financial" },
 ];
 
 const ROLE_LABELS = {
@@ -69,9 +69,7 @@ export default function Home() {
         <OverviewWorkspace quickActions={ACCOUNTANT_ACTIONS} dimension="byReceptionist" breakdownTitle="Today's cash by receptionist" />
       )}
       {view === "admin" && <MSWorkspace quickActions={msActions} />}
-      {view === "superadmin" && (
-        <OverviewWorkspace quickActions={SUPERADMIN_ACTIONS} dimension="byOpd" breakdownTitle="Today's revenue by OPD" />
-      )}
+      {view === "superadmin" && <MSWorkspace quickActions={SUPERADMIN_ACTIONS} extended />}
     </div>
   );
 }

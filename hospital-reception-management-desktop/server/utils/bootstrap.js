@@ -84,4 +84,35 @@ async function seedBaseAccountsIfEmpty() {
   return { seeded: true, counts };
 }
 
-module.exports = { seedBaseAccountsIfEmpty, seedBase };
+/**
+ * Ensure one OPD desk exists per desk type (general / emergency / specialist / laboratory). Older
+ * installs were seeded without a Laboratory desk, which made lab collections fall back to the General
+ * OPD record. Idempotent — only adds the desk types that are missing.
+ * @returns {Promise<{added: number}>}
+ */
+async function ensureOpdDesks() {
+  const db = require("../db/config");
+  const rows = (await db.dbOpds.allDocs({ include_docs: true })).rows
+    .map((r) => r.doc).filter((d) => d && !String(d._id).startsWith("_design/"));
+  const kinds = new Set(rows.map((o) => o.kind));
+
+  const adminRows = (await db.dbAdmin.allDocs({ include_docs: true, limit: 10 })).rows.map((r) => r.doc).filter(Boolean);
+  const adminId = (adminRows.find((d) => d.isSuperAdmin) || adminRows.find((d) => d.role === "admin") || {})._id || "superadmin";
+  const nowIso = new Date().toISOString();
+
+  const DEFAULT = [
+    { _id: "opd-general", name: "General OPD", kind: "general" },
+    { _id: "opd-emergency", name: "Emergency OPD", kind: "emergency" },
+    { _id: "opd-specialist", name: "Specialist OPD", kind: "other" },
+    { _id: "opd-laboratory", name: "Laboratory", kind: "laboratory" },
+  ];
+  let added = 0;
+  for (const o of DEFAULT) {
+    if (kinds.has(o.kind)) continue; // that desk type already exists
+    await upsert(db.dbOpds, { ...o, status: "active", createdBy: adminId, createdAt: nowIso });
+    added += 1;
+  }
+  return { added };
+}
+
+module.exports = { seedBaseAccountsIfEmpty, seedBase, ensureOpdDesks };

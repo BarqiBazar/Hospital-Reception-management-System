@@ -184,6 +184,9 @@ async function startServer() {
       console.log(r.seeded
         ? `[Bootstrap] Fresh install — seeded base accounts: ${JSON.stringify(r.counts)}`
         : '[Bootstrap] Accounts already present — no seeding needed.');
+      // Ensure every desk type has an OPD record (adds a missing Laboratory desk on older installs).
+      const opdRes = await bootstrap.ensureOpdDesks();
+      if (opdRes.added) console.log(`[Bootstrap] Added ${opdRes.added} missing OPD desk(s).`);
     } catch (e) {
       console.error('[Bootstrap] Base-account seed failed (non-fatal):', e.message);
     }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useContext } from "react";
+import { useState, useEffect, useContext, useRef } from "react";
 import { Calendar } from "primereact/calendar";
 import { InputNumber } from "primereact/inputnumber";
 import { InputTextarea } from "primereact/inputtextarea";
@@ -11,9 +11,10 @@ import { ProgressBar } from "primereact/progressbar";
 import { useFeeReport } from "../hooks/useFeeReport";
 import { useClosing } from "../hooks/useClosing";
 import { ReportShell, FilterField } from "../shared/ReportShell";
+import { ReportSheet, sheetStyles } from "../shared/ReportSheet";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
-import { printHTML } from "@/utils/printReceipt";
+import { printElement } from "@/utils/printReceipt";
 
 const pkr = (n) =>
   new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR", maximumFractionDigits: 0 }).format(
@@ -70,6 +71,7 @@ export const Reconciliation = () => {
   const [saved, setSaved] = useState(null);
   const [earlyOpen, setEarlyOpen] = useState(false);
   const [earlyReason, setEarlyReason] = useState("");
+  const closingRef = useRef(null); // printable closing document (logo'd)
 
   const load = async () => {
     const iso = toISODate(date || new Date());
@@ -215,62 +217,67 @@ export const Reconciliation = () => {
     downloadCsv(`daily-closing-${iso}.csv`, [header, ...body, ["TOTAL", t.visits, t.cash, totalCounted, totalVariance, "", "", "", ""]]);
   };
 
-  const printClosing = () => {
-    const money = (n) => pkr(n);
-    const line = (r) => {
-      const v = varianceOf(r); const m = meta[r.key] || {};
-      const reason = HAS_VAR(v) ? (reasonByCode(m.reasonCode)?.label || "—") : "Balanced";
-      const status = HAS_VAR(v) ? (m.settled ? "Resolved" : "Pending") : "";
-      const vColor = !HAS_VAR(v) ? "#16a34a" : v < 0 ? "#dc2626" : "#b45309";
-      return `<tr>
-        <td style="padding:6px 8px;border:1px solid #ddd">${r.name}</td>
-        <td style="padding:6px 8px;border:1px solid #ddd;text-align:center">${r.count}</td>
-        <td style="padding:6px 8px;border:1px solid #ddd;text-align:right">${money(r.cash)}</td>
-        <td style="padding:6px 8px;border:1px solid #ddd;text-align:right">${money(Number(counted[r.key]) || 0)}</td>
-        <td style="padding:6px 8px;border:1px solid #ddd;text-align:right;color:${vColor};font-weight:600">${money(v)}</td>
-        <td style="padding:6px 8px;border:1px solid #ddd">${reason}${m.reasonNote ? ` — ${m.reasonNote}` : ""}</td>
-        <td style="padding:6px 8px;border:1px solid #ddd;text-align:center">${status}</td>
-      </tr>`;
-    };
-    const html = `
-      <div style="font-family:Inter,Arial,sans-serif;color:#111;max-width:760px;margin:0 auto">
-        <div style="text-align:center;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:14px">
-          <div style="font-size:20px;font-weight:800">Daily Cash Closing</div>
-          <div style="font-size:13px;color:#555">DHQ Hospital — ${new Date(iso).toDateString()}</div>
-          ${isClosed ? `<div style="font-size:12px;color:#555">Closed by ${saved.closedBy?.name || "—"} at ${fmtWhen(saved.closedAt)}${saved.earlyClose ? ` · Early (official ${saved.closingTime || closingTime}) — ${saved.earlyReason || ""}` : ""}</div>` : ""}
-        </div>
-        <table style="width:100%;border-collapse:collapse;font-size:12.5px">
-          <thead><tr style="background:#f3f4f6">
-            <th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Receptionist</th>
-            <th style="padding:6px 8px;border:1px solid #ddd">Visits</th>
-            <th style="padding:6px 8px;border:1px solid #ddd;text-align:right">System</th>
-            <th style="padding:6px 8px;border:1px solid #ddd;text-align:right">Counted</th>
-            <th style="padding:6px 8px;border:1px solid #ddd;text-align:right">Variance</th>
-            <th style="padding:6px 8px;border:1px solid #ddd;text-align:left">Reason</th>
-            <th style="padding:6px 8px;border:1px solid #ddd">Status</th>
-          </tr></thead>
-          <tbody>${rows.map(line).join("")}</tbody>
-          <tfoot><tr style="font-weight:700;background:#f9fafb">
-            <td style="padding:6px 8px;border:1px solid #ddd">TOTAL</td>
-            <td style="padding:6px 8px;border:1px solid #ddd;text-align:center">${t.visits}</td>
-            <td style="padding:6px 8px;border:1px solid #ddd;text-align:right">${money(t.cash)}</td>
-            <td style="padding:6px 8px;border:1px solid #ddd;text-align:right">${money(totalCounted)}</td>
-            <td style="padding:6px 8px;border:1px solid #ddd;text-align:right">${money(totalVariance)}</td>
-            <td style="padding:6px 8px;border:1px solid #ddd" colspan="2"></td>
-          </tr></tfoot>
+  const printClosing = () => printElement(closingRef.current, `Daily Closing ${iso}`);
+
+  // The printable closing document — same logo'd government-form frame as the other reports.
+  const closingDoc = (compact) => {
+    const st = sheetStyles(compact);
+    const sheetMeta = [
+      { label: "Date", value: new Date(iso).toDateString() },
+      { label: "Status", value: isClosed ? "Closed" : "Open" },
+      ...(isClosed ? [{ label: "Closed by", value: `${saved.closedBy?.name || "—"} · ${fmtWhen(saved.closedAt)}${saved.earlyClose ? ` · early (official ${saved.closingTime || closingTime}) — ${saved.earlyReason || ""}` : ""}` }] : []),
+      { label: "Official closing", value: closingTime },
+    ];
+    return (
+      <ReportSheet title="DAILY CASH CLOSING" badge="RECONCILIATION" settings={settings} compact={compact}
+        meta={sheetMeta} signatures={["Receptionist", "Accountant", "Medical Superintendent"]}>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr>
+              <th style={st.th}>Receptionist</th>
+              <th style={{ ...st.th, textAlign: "center" }}>Visits</th>
+              <th style={{ ...st.th, textAlign: "right" }}>System</th>
+              <th style={{ ...st.th, textAlign: "right" }}>Counted</th>
+              <th style={{ ...st.th, textAlign: "right" }}>Variance</th>
+              <th style={st.th}>Reason</th>
+              <th style={{ ...st.th, textAlign: "center" }}>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const v = varianceOf(r); const m = meta[r.key] || {};
+              const reason = HAS_VAR(v) ? (reasonByCode(m.reasonCode)?.label || "—") : "Balanced";
+              const status = HAS_VAR(v) ? (m.settled ? "Resolved" : "Pending") : "";
+              const vColor = !HAS_VAR(v) ? "#16a34a" : v < 0 ? "#dc2626" : "#b45309";
+              return (
+                <tr key={r.key}>
+                  <td style={st.td}>{r.name}</td>
+                  <td style={{ ...st.td, textAlign: "center" }}>{r.count}</td>
+                  <td style={st.numTd}>{pkr(r.cash)}</td>
+                  <td style={st.numTd}>{pkr(Number(counted[r.key]) || 0)}</td>
+                  <td style={{ ...st.numTd, color: vColor, fontWeight: 600 }}>{pkr(v)}</td>
+                  <td style={st.td}>{reason}{m.reasonNote ? ` — ${m.reasonNote}` : ""}</td>
+                  <td style={{ ...st.td, textAlign: "center" }}>{status}</td>
+                </tr>
+              );
+            })}
+            <tr>
+              <td style={{ ...st.td, fontWeight: 800 }}>TOTAL</td>
+              <td style={{ ...st.td, textAlign: "center", fontWeight: 800 }}>{t.visits}</td>
+              <td style={{ ...st.numTd, fontWeight: 800 }}>{pkr(t.cash)}</td>
+              <td style={{ ...st.numTd, fontWeight: 800 }}>{pkr(totalCounted)}</td>
+              <td style={{ ...st.numTd, fontWeight: 800 }}>{pkr(totalVariance)}</td>
+              <td style={st.td} colSpan={2}></td>
+            </tr>
+          </tbody>
         </table>
-        <div style="margin-top:12px;font-size:12.5px;line-height:1.7">
-          <div>Digital / Bank: <b>${money(t.digital)}</b> · Health Card (non-cash): <b>${money(t.program)}</b></div>
-          <div>Total short: <b style="color:#dc2626">${money(shortTotal)}</b> · Total excess: <b style="color:#b45309">${money(excessTotal)}</b> · Unresolved: <b>${money(unresolvedTotal)}</b></div>
-          ${notes ? `<div style="margin-top:6px">Notes: ${notes}</div>` : ""}
+        <div style={{ fontSize: st.base, marginTop: 8, lineHeight: 1.7 }}>
+          <div>Digital / Bank: <b>{pkr(t.digital)}</b> · Health Card (non-cash): <b>{pkr(t.program)}</b></div>
+          <div>Total short: <b style={{ color: "#dc2626" }}>{pkr(shortTotal)}</b> · Total excess: <b style={{ color: "#b45309" }}>{pkr(excessTotal)}</b> · Unresolved: <b>{pkr(unresolvedTotal)}</b></div>
+          {notes ? <div style={{ marginTop: 4 }}>Notes: {notes}</div> : null}
         </div>
-        <div style="display:flex;justify-content:space-between;margin-top:48px;font-size:12.5px">
-          <div style="text-align:center">_____________________<br/>Receptionist</div>
-          <div style="text-align:center">_____________________<br/>Accountant</div>
-          <div style="text-align:center">_____________________<br/>Medical Superintendent</div>
-        </div>
-      </div>`;
-    printHTML(html, `Daily Closing ${iso}`);
+      </ReportSheet>
+    );
   };
 
   // ---- Desk card (plain render fn — NOT a nested component, so inputs keep focus) ----
@@ -414,15 +421,26 @@ export const Reconciliation = () => {
     </div>
   );
 
+  // The report panel = the logo'd printable closing document (A4 preview).
+  const closingPreview = (
+    <div className="rounded-xl border overflow-hidden" style={{ borderColor: "#e5e7eb", background: "#eef2f6" }}>
+      <div className="overflow-auto" style={{ maxHeight: "calc(100vh - 10.5rem)" }}>
+        <div className="mx-auto my-4 bg-white shadow-md" style={{ width: "210mm", maxWidth: "100%", padding: "14mm 12mm", boxSizing: "border-box", borderRadius: 6 }}>
+          {closingDoc(true)}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <ReportShell icon="pi pi-calculator" title="Daily Closing"
       subtitle="Count cash per desk, then close the day" filters={filters}
-      report={daySummary} reportLabel="summary" defaultShowReport={false}
+      report={closingPreview} reportLabel="report" defaultShowReport={false}
       actions={<>
         <Button size="small" text label="Print" icon="pi pi-print" onClick={printClosing} disabled={!rows.length} />
         <Button size="small" text label="CSV" icon="pi pi-download" onClick={exportCsv} disabled={!rows.length} />
       </>}>
-      {/* WORK: desks (one by one) */}
+      {/* WORK: desks (one by one) + day summary with the Close action */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -431,13 +449,19 @@ export const Reconciliation = () => {
           </div>
           <span className="text-xs text-gray-400">{confirmedCount}/{rows.length} confirmed</span>
         </div>
-        <div className="space-y-3 overflow-y-auto pr-1" style={{ maxHeight: "calc(100vh - 16rem)" }}>
+        <div className="space-y-3 overflow-y-auto pr-1" style={{ maxHeight: "calc(100vh - 22rem)" }}>
           {rows.length === 0 ? (
             <div className="card p-8 text-center text-gray-400">No collections for this day.</div>
           ) : (
             rows.map((r) => renderDesk(r))
           )}
         </div>
+        {daySummary}
+      </div>
+
+      {/* Always-mounted hidden copy for printing */}
+      <div style={{ position: "absolute", left: "-99999px", top: 0, width: "190mm" }} aria-hidden="true">
+        <div ref={closingRef}>{closingDoc(false)}</div>
       </div>
 
       {/* Early-close reason dialog */}

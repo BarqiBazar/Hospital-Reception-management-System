@@ -8,6 +8,7 @@ export const systemApi = {
     const response = await apiClient.get('system/info');
     return response.data;
   },
+  getReadiness: async () => (await apiClient.get('system/readiness')).data,
   backup: async () => {
     const response = await apiClient.get('system/backup');
     return response.data;

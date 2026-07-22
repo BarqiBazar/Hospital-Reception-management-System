@@ -174,7 +174,6 @@ export default function Navbar() {
       if (hasPermission("financialreports", "view")) items.push(nav("Financial Report", "pi pi-file-export", "/report/financial"));
       if (hasPermission("financialreports", "view")) items.push(nav("Emergency Report", "pi pi-bolt", "/emergency-report"));
       if (hasPermission("transactions", "view")) items.push(nav("Transactions", "pi pi-money-bill", "/transactions"));
-      if (hasPermission("salesummary", "create")) items.push(nav("Sale Summary", "pi pi-file", "/report/salesummary"));
       if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
       items.push(nav("Printer", "pi pi-print", "/printer"));
       return items;
@@ -200,7 +199,6 @@ export default function Navbar() {
       hasPermission("financialreports", "view") && nav("Financial Report", "pi pi-file-export", "/report/financial"),
       hasPermission("financialreports", "view") && nav("Emergency Daily Report", "pi pi-bolt", "/emergency-report"),
       hasPermission("reconciliation", "create") && nav("Daily Closing", "pi pi-calculator", "/reconciliation"),
-      hasPermission("salesummary", "create") && nav("Sale Summary", "pi pi-file-word", "/report/salesummary"),
     ].filter(Boolean);
     if (reports.length) items.push({ label: "Reports", icon: "pi pi-chart-bar", items: reports });
 

@@ -9,6 +9,7 @@ import { SettingsForm } from "@/features/settings/components/SettingsForm";
 import { CloudSync } from "./CloudSync";
 import { SyncStatus } from "./SyncStatus";
 import { EnvSelector } from "./EnvSelector";
+import { ReadinessPanel } from "./ReadinessPanel";
 import { DevicesPanel } from "./DevicesPanel";
 import { PrinterSelector } from "./PrinterSelector";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
@@ -16,6 +17,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 const toISODate = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
 const SECTIONS = [
+  { key: "golive", label: "Go-Live Checklist", icon: "pi pi-verified", hint: "Production readiness" },
   { key: "identity", label: "Hospital Identity", icon: "pi pi-building", hint: "Name, contacts, logo" },
   { key: "data", label: "Data & Backup", icon: "pi pi-database", hint: "Download / restore" },
   { key: "server", label: "Server & Sync", icon: "pi pi-server", hint: "LAN URL + CouchDB sync" },
@@ -132,6 +134,7 @@ export const SystemAdmin = () => {
             </div>
           </div>
 
+          {active === "golive" && <ReadinessPanel />}
           {active === "identity" && <SettingsForm />}
 
           {active === "data" && (

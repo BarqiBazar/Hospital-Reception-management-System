@@ -11,7 +11,7 @@ const express = require("express");
 const router = express.Router();
 
 const {
-  getSystemInfo, getBackup, restoreBackup,
+  getSystemInfo, getReadiness, getBackup, restoreBackup,
   getBackupConfig, updateBackupConfig, runBackupNow, listBackupFiles,
   getDevices, blockDeviceHandler, unblockDeviceHandler,
   getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus,
@@ -19,6 +19,7 @@ const {
 } = require("../controllers/system.controller");
 
 router.get("/system/info", getSystemInfo);
+router.get("/system/readiness", getReadiness);
 router.get("/system/backup", getBackup);
 router.post("/system/restore", restoreBackup);
 

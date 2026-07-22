@@ -64,10 +64,16 @@ const getFeeReport = async (req, res) => {
 
     const byCategory = {};
     const byOpd = {};
+    const byDesk = {};
     const byReceptionist = {};
     const byDoctor = {};
     const byMethod = {};
     let revenue = 0, cash = 0, digital = 0, program = 0;
+
+    // Desk type comes from the category CODE, which is always set correctly (general/emergency/
+    // specialist/laboratory) — unlike the opd record, which can fall back to General when a desk's
+    // OPD row is missing. This gives an accurate per-desk breakdown that shows every desk type.
+    const DESK_LABELS = { general: "General OPD", emergency: "Emergency OPD", specialist: "Specialist OPD", laboratory: "Laboratory OPD" };
 
     for (const t of txns) {
       const amount = Number(t.grandTotal ?? t.fee?.total) || 0;
@@ -78,7 +84,9 @@ const getFeeReport = async (req, res) => {
       else digital += amount;
       if (method !== "health_card") revenue += amount; // collected money
 
+      const deskCode = t.category?.code || "other";
       bump(byCategory, t.category?.code || t.category?.name || "other", t.category?.name || "Other", amount, method);
+      bump(byDesk, deskCode, DESK_LABELS[deskCode] || t.category?.name || "Other", amount, method);
       bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method);
       bump(
         byReceptionist,
@@ -103,6 +111,7 @@ const getFeeReport = async (req, res) => {
         visits: txns.length,
       },
       byCategory: sortDesc(byCategory),
+      byDesk: sortDesc(byDesk),
       byOpd: sortDesc(byOpd),
       byReceptionist: sortDesc(byReceptionist),
       byDoctor: sortDesc(byDoctor),

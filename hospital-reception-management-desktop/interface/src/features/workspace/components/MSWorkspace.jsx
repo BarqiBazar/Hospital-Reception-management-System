@@ -7,8 +7,13 @@ import { Chart } from "primereact/chart";
 import { Tag } from "primereact/tag";
 import { Button } from "primereact/button";
 import { useStaffOverview } from "@/features/reports/hooks/useStaffOverview";
+import { useFeeReport } from "@/features/reports/hooks/useFeeReport";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { BrandedLoader } from "@/components";
-import { pkr, toISODate, tint, Tile, SectionHeader, barDataH, barOptsH } from "./dashboardKit";
+import {
+  pkr, compact, toISODate, tint, Tile, SectionHeader, barDataH, barOptsH,
+  lineData, lineOpts, doughnutData, doughnutOpts, LegendRow,
+} from "./dashboardKit";
 
 const fmtTime = (iso) => { if (!iso) return "—"; try { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch { return "—"; } };
 const initials = (name) => (name || "?").split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
@@ -24,19 +29,52 @@ const ROLE_TAG = {
  * the staff presence & workload table on the left, an at-a-glance sidebar (quick actions + presence
  * donut) on the right, and OPD graphs below. Presence is derived from logins + collections.
  */
-export const MSWorkspace = ({ quickActions = [] }) => {
+export const MSWorkspace = ({ quickActions = [], extended = false }) => {
   const navigate = useNavigate();
   const { getStaffOverview } = useStaffOverview();
+  const { getFeeReport } = useFeeReport();
   const [date, setDate] = useState(new Date());
   const [data, setData] = useState(null);
+  const [day, setDay] = useState(null);     // selected day's fee totals (payment mix)
+  const [trend, setTrend] = useState(null); // 7-day revenue/visits ending on the selected day
 
-  const load = async (d = date) => { setData(null); setData(await getStaffOverview(toISODate(d || new Date()))); };
+  const load = async (d = date) => {
+    setData(null); setDay(null); setTrend(null);
+    const base = d || new Date();
+    const iso = toISODate(base);
+    const days = Array.from({ length: 7 }, (_, i) => { const x = new Date(base); x.setDate(base.getDate() - (6 - i)); return x; });
+    const [overview, dayRep, ...daily] = await Promise.all([
+      getStaffOverview(iso),
+      getFeeReport(iso, iso).catch(() => null),
+      ...days.map((x) => getFeeReport(toISODate(x), toISODate(x)).catch(() => null)),
+    ]);
+    setData(overview);
+    setDay(dayRep || null);
+    setTrend({
+      labels: days.map((x) => x.toLocaleDateString("en-PK", { weekday: "short", day: "2-digit" })),
+      revenue: daily.map((r) => r?.totals?.revenue || 0),
+      visits: daily.map((r) => r?.totals?.visits || 0),
+    });
+  };
   useEffect(() => { load(new Date()); /* eslint-disable-next-line */ }, []);
+  useLiveRefresh(["transactions", "expenses"], () => load());
 
   const snap = data?.snapshot || {};
   const staff = data?.staff || [];
-  const byOpd = data?.byOpd || [];
+  const money = day?.totals || { revenue: snap.revenue || 0, cash: snap.cash || 0, digital: 0, program: 0, visits: snap.visits || 0 };
+  // Desk breakdown from the fee report's category-code grouping (accurate for every desk type,
+  // including Laboratory — the staff-overview byOpd could mis-attribute lab to General).
+  const byDesk = day?.byDesk || [];
+  const avg = money.visits ? money.revenue / money.visits : 0;
   const presencePct = snap.staffTotal ? Math.round((snap.presentCount / snap.staffTotal) * 100) : 0;
+
+  // Super-Admin extras: staff collections + role distribution.
+  const staffCollections = [...staff]
+    .filter((s) => (s.total || 0) > 0 || (s.visits || 0) > 0)
+    .sort((a, b) => (b.total || 0) - (a.total || 0))
+    .map((s) => ({ name: s.name, total: s.total || 0, count: s.visits || 0 }));
+  const roleCounts = staff.reduce((m, s) => { m[s.role] = (m[s.role] || 0) + 1; return m; }, {});
+  const ROLE_COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#a855f7"];
 
   const presenceChart = useMemo(() => ({
     labels: ["Present", "Absent"],
@@ -84,13 +122,15 @@ export const MSWorkspace = ({ quickActions = [] }) => {
       ) : (
         <>
           {/* KPI tiles — full width */}
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-            <Tile label="Staff Present" value={`${snap.presentCount}/${snap.staffTotal}`} tone="#16a34a" icon="pi pi-users" hint={`${presencePct}% on duty`} />
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-4 gap-3">
+            <Tile label="Staff Present" value={`${snap.presentCount}/${snap.staffTotal}`} tone="#16a34a" icon="pi pi-users" hint={`${presencePct}% on duty · ${snap.absentCount} absent`} />
+            <Tile label="Visits" value={money.visits} tone="#a855f7" icon="pi pi-ticket" hint={`${snap.activeOpds} active OPDs`} />
+            <Tile label="Revenue (collected)" value={pkr(money.revenue)} tone="#2563eb" icon="pi pi-wallet" hint={`Avg ${pkr(avg)}/visit`} />
+            <Tile label="Cash" value={pkr(money.cash)} tone="#0891b2" icon="pi pi-money-bill" />
+            <Tile label="Digital / Bank" value={pkr(money.digital)} tone="#06b6d4" icon="pi pi-credit-card" />
+            <Tile label="Health Card" value={pkr(money.program)} tone="#f59e0b" icon="pi pi-id-card" hint="program-paid" />
             <Tile label="Absent" value={snap.absentCount} tone="#ef4444" icon="pi pi-user-minus" />
-            <Tile label="Visits" value={snap.visits} tone="#a855f7" icon="pi pi-ticket" />
-            <Tile label="Revenue" value={pkr(snap.revenue)} tone="#2563eb" icon="pi pi-wallet" />
-            <Tile label="Cash" value={pkr(snap.cash)} tone="#0891b2" icon="pi pi-money-bill" />
-            <Tile label="Active OPDs" value={snap.activeOpds} tone="#f59e0b" icon="pi pi-building" />
+            <Tile label="Active OPDs" value={snap.activeOpds} tone="#0ea5e9" icon="pi pi-building" />
           </div>
 
           {/* Row 1 — staff table (2/3) + attendance & quick actions (1/3), equal height */}
@@ -148,27 +188,92 @@ export const MSWorkspace = ({ quickActions = [] }) => {
             </div>
           </div>
 
-          {/* Row 2 — Revenue by OPD chart (2/3) + OPD breakdown table (1/3), same 2:1 split, equal height */}
+          {/* Row 2 — Revenue by OPD desk (2/3) + desk breakdown table (1/3) */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
             <div className="card p-4 xl:col-span-2 flex flex-col">
-              <SectionHeader icon="pi pi-chart-bar" title="Revenue by OPD" hint={byOpd.length ? `${byOpd.length} OPDs` : ""} />
+              <SectionHeader icon="pi pi-chart-bar" title="Revenue by OPD Desk" hint={byDesk.length ? `${byDesk.length} desks · ${pkr(byDesk.reduce((s, d) => s + (d.total || 0), 0))}` : ""} />
               <div className="flex-1 flex items-center" style={{ minHeight: 240 }}>
-                {byOpd.length
-                  ? <div style={{ height: Math.max(220, byOpd.length * 46), width: "100%" }}><Chart type="bar" data={barDataH(byOpd)} options={barOptsH} style={{ height: "100%" }} /></div>
+                {byDesk.length
+                  ? <div style={{ height: Math.max(220, byDesk.length * 46), width: "100%" }}><Chart type="bar" data={barDataH(byDesk)} options={barOptsH} style={{ height: "100%" }} /></div>
                   : <div className="w-full text-center text-gray-400 text-sm">No OPD activity for this day.</div>}
               </div>
             </div>
             <div className="card p-4 xl:col-span-1 flex flex-col">
-              <SectionHeader icon="pi pi-list" title="OPD Breakdown" hint={snap.visits ? `${snap.visits} visits` : ""} />
+              <SectionHeader icon="pi pi-list" title="Desk Breakdown" hint={money.visits ? `${money.visits} visits` : ""} />
               <div className="flex-1">
-                <DataTable value={byOpd} size="small" stripedRows emptyMessage="No OPD activity for this day">
-                  <Column field="name" header="OPD" />
-                  <Column field="visits" header="Visits" style={{ width: "5rem" }} />
+                <DataTable value={byDesk} size="small" stripedRows emptyMessage="No OPD activity for this day">
+                  <Column field="name" header="OPD Desk" />
+                  <Column field="count" header="Visits" style={{ width: "5rem" }} />
                   <Column header="Total" body={(r) => <span className="font-semibold">{pkr(r.total)}</span>} />
                 </DataTable>
               </div>
             </div>
           </div>
+
+          {/* Row 3 — 7-day revenue trend (2/3) + payment mix (1/3) */}
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
+            <div className="card p-4 xl:col-span-2 flex flex-col">
+              <SectionHeader icon="pi pi-chart-line" title="Revenue — last 7 days"
+                hint={trend ? `${compact(trend.revenue.reduce((a, b) => a + b, 0))} total` : ""} />
+              <div className="flex-1" style={{ minHeight: 220 }}>
+                {trend && <Chart type="line" data={lineData(trend.labels, trend.revenue)} options={lineOpts} style={{ height: "100%" }} />}
+              </div>
+              {trend && (
+                <div className="flex justify-between text-[11px] text-gray-400 mt-2">
+                  <span>Peak {pkr(Math.max(...trend.revenue))}</span>
+                  <span>{trend.visits.reduce((a, b) => a + b, 0)} visits over 7 days</span>
+                </div>
+              )}
+            </div>
+            <div className="card p-4 xl:col-span-1 flex flex-col">
+              <SectionHeader icon="pi pi-chart-pie" title="Payment mix" hint={data.isToday ? "today" : data.date} />
+              <div className="relative mx-auto" style={{ height: 170, width: 170 }}>
+                <Chart type="doughnut" data={doughnutData(["Cash", "Digital", "Health Card"], [money.cash, money.digital, money.program], ["#2563eb", "#06b6d4", "#f59e0b"])} options={doughnutOpts(true)} style={{ height: "100%" }} />
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                  <div className="text-lg font-extrabold">{pkr(money.revenue)}</div>
+                  <div className="text-[11px] text-gray-400">collected</div>
+                </div>
+              </div>
+              <div className="space-y-1.5 mt-3">
+                <LegendRow color="#2563eb" label="Cash" value={money.cash} total={money.revenue + money.program} />
+                <LegendRow color="#06b6d4" label="Digital / Bank" value={money.digital} total={money.revenue + money.program} />
+                <LegendRow color="#f59e0b" label="Health Card" value={money.program} total={money.revenue + money.program} />
+              </div>
+            </div>
+          </div>
+
+          {/* Row 4 (Super Admin only) — user activity: collections by staff + role mix */}
+          {extended && (
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
+              <div className="card p-4 xl:col-span-2 flex flex-col">
+                <SectionHeader icon="pi pi-users" title="Staff Activity — collections by user"
+                  hint={`${staff.length} accounts · ${snap.presentCount}/${snap.staffTotal} active`} />
+                <div className="flex-1 flex items-center" style={{ minHeight: 220 }}>
+                  {staffCollections.length
+                    ? <div style={{ height: Math.max(200, staffCollections.length * 42), width: "100%" }}><Chart type="bar" data={barDataH(staffCollections)} options={barOptsH} style={{ height: "100%" }} /></div>
+                    : <div className="w-full text-center text-gray-400 text-sm">No staff collections recorded for this day.</div>}
+                </div>
+              </div>
+              <div className="card p-4 xl:col-span-1 flex flex-col">
+                <SectionHeader icon="pi pi-id-card" title="Team & Roles" hint={`${staff.length} accounts`} />
+                <div className="relative mx-auto" style={{ height: 170, width: 170 }}>
+                  <Chart type="doughnut" data={doughnutData(Object.keys(roleCounts).map((r) => ROLE_TAG[r]?.label || r), Object.values(roleCounts), ROLE_COLORS)} options={doughnutOpts(false)} style={{ height: "100%" }} />
+                  <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <div className="text-2xl font-extrabold">{staff.length}</div>
+                    <div className="text-[11px] text-gray-400">accounts</div>
+                  </div>
+                </div>
+                <div className="space-y-1.5 mt-3">
+                  {Object.entries(roleCounts).map(([r, c], i) => (
+                    <LegendRow key={r} color={ROLE_COLORS[i % ROLE_COLORS.length]} label={ROLE_TAG[r]?.label || r} value={c} total={staff.length} money={false} />
+                  ))}
+                </div>
+                <button onClick={() => navigate("/staff")} className="mt-3 text-xs font-semibold text-blue-600 hover:underline text-left">
+                  Manage users &amp; permissions →
+                </button>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

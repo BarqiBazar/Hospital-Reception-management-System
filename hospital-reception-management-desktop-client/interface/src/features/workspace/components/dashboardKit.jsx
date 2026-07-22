@@ -58,13 +58,80 @@ export const QuickActions = ({ actions = [] }) => {
   );
 };
 
-/** Consistent horizontal-bar chart config for revenue-style breakdowns. */
-export const barDataH = (rows) => ({
-  labels: rows.map((r) => r.name),
-  datasets: [{ data: rows.map((r) => r.total), borderRadius: 6, maxBarThickness: 30, backgroundColor: rows.map((_, i) => PALETTE[i % PALETTE.length]) }],
-});
+/** Consistent horizontal-bar chart for revenue breakdowns. Labels include the VISIT count so a free
+ * desk (e.g. Emergency = Rs 0) is still clearly shown as having registrations, and the tooltip lists
+ * both revenue and visits. Rows may carry `count` or `visits`. */
+export const barDataH = (rows) => {
+  const counts = rows.map((r) => (r.count ?? r.visits ?? null));
+  return {
+    labels: rows.map((r, i) => (counts[i] != null ? `${r.name}  (${counts[i]})` : r.name)),
+    datasets: [{
+      data: rows.map((r) => r.total), _counts: counts,
+      borderRadius: 6, maxBarThickness: 30, minBarLength: 3,
+      backgroundColor: rows.map((_, i) => PALETTE[i % PALETTE.length]),
+    }],
+  };
+};
 export const barOptsH = {
   indexAxis: "y", maintainAspectRatio: false,
-  plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => pkr(c.raw) } } },
+  plugins: {
+    legend: { display: false },
+    tooltip: { callbacks: { label: (c) => { const n = c.dataset._counts?.[c.dataIndex]; return `${pkr(c.raw)}${n != null ? ` · ${n} visit${n === 1 ? "" : "s"}` : ""}`; } } },
+  },
   scales: { x: { beginAtZero: true, ticks: { callback: (v) => compact(v) }, grid: { color: "#eef2f7" } }, y: { grid: { display: false } } },
+};
+
+/** Trend line (e.g. revenue over the last N days) with a soft fill. */
+export const lineData = (labels, values, color = "#2563eb") => ({
+  labels,
+  datasets: [{
+    data: values, tension: 0.35, borderColor: color, borderWidth: 2.5,
+    pointBackgroundColor: "#fff", pointBorderColor: color, pointBorderWidth: 2, pointRadius: 4, pointHoverRadius: 5,
+    fill: true, backgroundColor: `${color}1f`,
+  }],
+});
+export const lineOpts = {
+  maintainAspectRatio: false,
+  plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => pkr(c.raw) } } },
+  scales: {
+    x: { grid: { display: false }, ticks: { font: { size: 11 } } },
+    y: { beginAtZero: true, ticks: { callback: (v) => compact(v), font: { size: 11 } }, grid: { color: "#eef2f7" } },
+  },
+};
+
+/** Doughnut for a split (payment mix, presence, …). */
+export const doughnutData = (labels, values, colors) => ({
+  labels, datasets: [{ data: values, backgroundColor: colors, borderWidth: 0, hoverOffset: 4 }],
+});
+export const doughnutOpts = (money = true) => ({
+  cutout: "68%", maintainAspectRatio: false,
+  plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.label}: ${money ? pkr(c.raw) : c.raw}` } } },
+});
+
+/** A small delta chip: ▲/▼ percentage vs a previous value. */
+export const Delta = ({ current, previous, suffix = "vs yesterday" }) => {
+  const prev = Number(previous) || 0;
+  const cur = Number(current) || 0;
+  if (!prev && !cur) return null;
+  const pct = prev ? Math.round(((cur - prev) / prev) * 100) : (cur ? 100 : 0);
+  const up = pct >= 0;
+  return (
+    <span className="inline-flex items-center gap-1 text-[11px] font-semibold" style={{ color: up ? "#16a34a" : "#ef4444" }}>
+      <i className={`pi ${up ? "pi-arrow-up-right" : "pi-arrow-down-right"}`} style={{ fontSize: "0.6rem" }} />
+      {Math.abs(pct)}% <span className="text-gray-400 font-normal">{suffix}</span>
+    </span>
+  );
+};
+
+/** Legend row for a doughnut split: colour dot + label + value + %. */
+export const LegendRow = ({ color, label, value, total, money = true }) => {
+  const pct = total ? Math.round((value / total) * 100) : 0;
+  return (
+    <div className="flex items-center gap-2 text-sm">
+      <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: color }} />
+      <span className="text-gray-600 flex-1 truncate">{label}</span>
+      <span className="font-semibold tabular-nums">{money ? pkr(value) : value}</span>
+      <span className="text-gray-400 text-xs w-9 text-right">{pct}%</span>
+    </div>
+  );
 };
