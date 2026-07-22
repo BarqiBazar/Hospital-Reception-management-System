@@ -1,34 +1,65 @@
 # Hospital Reception Management System (HRMS)
 
-A desktop Hospital Reception Management System for private hospitals, forked from the
-Logicexer Clinic Management System. It focuses on reception-desk operations:
+A Windows desktop system for a **government district hospital** (reference: DHQ Hospital, Bagh AJK),
+forked from the Logicexer Clinic Management System. It runs on a LAN: one **server/admin** machine hosts
+the backend + database; multiple **reception-desk clients** connect to it.
 
-- Patient Registration
-- Appointment Management (with doctor referral)
-- Fee Collection (record-only: cash / bank transfer / digital wallet — no in-app payment processing)
-- Receipt Printing
-- Doctor Scheduling & Fees (managed by admin)
-- Financial / Expense Tracking
-- Multi-Reception Management (one admin/server, multiple receptionist desks)
-- Role-Based Permissions (two roles: Admin + Receptionist)
-- Centralized Reporting
+> The pharmacy / inventory / POS subsystem from the clinic app is removed and must never be re-added.
 
-> The pharmacy / inventory / POS subsystem from the clinic app has been removed in this variant.
+## What it does
+- **Patient registration** with a District → Tehsil → Union Council → Village location hierarchy, CNIC, DOB→age.
+- **Categorized OPD desks** — General · Emergency · Specialist · Laboratory. A receptionist works one desk
+  (or several via multi-desk access).
+- **Category-driven fee collection** (record-only — no payment gateway): flat fee (General), free (Emergency),
+  per-specialty fee (Specialist), sum of test prices (Laboratory), program-paid (Health Card). Methods:
+  `cash | bank_transfer | digital_wallet | health_card`.
+- **Printable A4 government slips** — Out-Door Patient Ticket, Lab Test Slip, Emergency History Sheet — with logos.
+- **OPD queue / token board**, **accountant daily cash closing** (one desk at a time + variance reasons).
+- **Reports** (filter-left / report-right, printable in the official slip theme): **Financial Report**
+  (Daily/Monthly/Yearly/Custom), **Emergency Report** (patient search + outcome/level filters), **Daily Closing**.
+- **Dashboards** — role homes for MS / Super Admin / Accountant with 7-day revenue trend, payment-mix donut,
+  by-desk & by-user breakdowns, and staff presence.
+- **Live cross-desk updates** — a change on one desk appears on the others in real time (Server-Sent Events).
 
 ## Roles
-- **Admin (single, server machine):** doctor scheduling & fees, hospital fees, expenses,
-  receptionist accounts & permissions, receptionist activity tracking, reporting.
-- **Receptionist (multiple desks):** patient registration, appointments, fee collection, receipts.
+- **Super Admin** (IT / DoonKhav) — users & permissions, system config, hospital identity, go-live checklist.
+- **Medical Superintendent (MS)** — hospital command-centre (staff presence, revenue, OPD activity).
+- **Accountant** — daily closing, financial reports, transactions, expenses.
+- **Receptionist** (multiple, one per OPD desk) — registration + fee collection at their desk.
 
-## Project Setup
-- Run `npm install` in the root directory.
-- In the **interface** folder run `npm install`.
-- In the **server** folder run `npm install`.
-- Create a **.env** file in `server/` and assign values.
-  - IMPORTANT: use a **different PORT and a different CouchDB URI / database set** than the
-    Clinic app, otherwise the two apps will collide and share data.
-- Start the server, then in the repo root run `npm run build-interface` and `npm run start`.
+## Environments & data
+- **Local / Test / Production** are chosen in-app (**System → Server & Sync**) or via `HMS_ENV` in `server/.env`.
+  Each keeps a **separate local data folder** so data never mixes. Switching env restarts the app.
+- Data is **local-first** (PouchDB); when a CouchDB target is set for the environment it **syncs live**
+  (System → Server & Sync shows active/target/progress). A **first-boot bootstrap** seeds base accounts + setup
+  (accounts, OPD desks, fees, lab tests) on any fresh install.
+- Backup: on-demand **Download Backup** (JSON) + Restore; CouchDB sync is the off-machine copy.
 
-## Origin
-Forked from Clinic Management System v2.4.2. See `DEVELOPER_GUIDE.md` for the shared
-architecture (Electron + React + Express + PouchDB/CouchDB).
+### Sync status (2026-07-22)
+- **Test** CouchDB (VPS `156.67.221.183:5986`) is active and syncing.
+- **Production** CouchDB (`…:5987`) works locally but is **blocked by the hosting provider's firewall**
+  (BarqiBazar opened 5986 but not 5987) — deferred; production runs local-only until 5987 is opened (+ TLS
+  recommended before real patient data). See `development-utils/Project-Status.md`.
+
+## Default accounts (change before production — System → Go-Live Checklist)
+| Role | Login | Password |
+|---|---|---|
+| Super Admin | `admin@hospital.test` (email) | `Admin@123` |
+| Medical Superintendent | `ms` | `Ms@12345` |
+| Reception (per desk) | `reception_general` / `_emergency` / `_specialist` / `_laboratory` | `Reception@123` |
+| Accountant | `accountant` | `Accounts@123` |
+
+Danger-zone passkey (env switch / copy / reset / login-unlock): `khurrum@1234`.
+
+## Stack
+Electron 32 · React 18 + Vite · PrimeReact 10 (`lara-light-blue`) · TailwindCSS · Express ·
+PouchDB (local) ⇄ CouchDB (sync) · JWT auth · react-router `HashRouter`.
+
+## Run / setup
+1. `npm install` in the repo root, `interface/`, and `server/` (client: root + `interface/`).
+2. Configure `server/.env` — `PORT=8100` (clinic uses 8000), `HMS_ENV`, `COUCH_DB_URI_TEST` / `COUCH_DB_URI_PROD`.
+   Use a **different port + `hrms_`-prefixed CouchDB** than the clinic app, or the two will collide.
+3. `npm run build-interface`, then `npm run start` from the repo root. On the client, `npm run sync-interface`
+   first (it copies the server app's `interface/src`), then build + start.
+
+Full docs: `development-utils/` (PRD, Architecture, Rules, Phases, Project-Status, LAN-Server-Client-Setup).

@@ -37,6 +37,9 @@ export const routePermissions = {
     "/queue": "transactions.view",
     "/expenses": "expenses.view",
     "/expense/create": "expenses.create",
-    "/salesummary/create": "salesummary.create",
+    "/expensecategories": "expensecategories.view",
+    "/expensecategory/create": "expensecategories.create",
+    "/report/financial": "financialreports.view",
+    "/report/salesummary": "salesummary.view",
     "/settings": "settings.view",
 };

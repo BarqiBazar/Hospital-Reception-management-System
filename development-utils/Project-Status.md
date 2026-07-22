@@ -27,11 +27,12 @@ e:\SoftwareHouseProjects\Clinic POS\
 ## Setup (to run)
 1. `npm install` in three places for the desktop: root, `interface/`, `server/`. Client: root + `interface/`.
 2. Create/adjust `server/.env` (desktop).
-3. **Environment isolation (Phase 2 — done):** HRMS now runs isolated from the clinic —
+3. **Environment isolation (Phase 2 — done):** HRMS runs isolated from the clinic —
    `PORT=8100` (clinic uses 8000); local PouchDB path is `hospital-reception-management-system`;
-   remote CouchDB databases are namespaced with the `hrms_` prefix (`DB_PREFIX` in `server/db/config.js`
-   and `server/couch.js`); logs + Electron store paths renamed off `clinic-management-system`.
-   The `COUCH_DB_URI` still points at the shared testing CouchDB, but the prefix keeps the data separate.
+   remote CouchDB databases are namespaced with the `hrms_` prefix (`DB_PREFIX` in `server/db/config.js`);
+   logs + Electron store paths renamed off `clinic-management-system`.
+   Sync target is per-environment (`HMS_ENV` + `COUCH_DB_URI_TEST` / `COUCH_DB_URI_PROD` in `server/.env`,
+   or the in-app selector); the `hrms_` prefix keeps HRMS data separate on a shared CouchDB.
 4. Start the server, then `npm run build-interface` and `npm run start` from the desktop root.
    Verified: server boots standalone on `http://localhost:8100` (401 on protected routes = auth live).
 
@@ -58,6 +59,49 @@ e:\SoftwareHouseProjects\Clinic POS\
 > **Re-planned (2026-07-17):** phases 3+ were restructured from the original private-clinic plan to the
 > government district-hospital model (4 roles, OPD categories, lab, health card, location hierarchy).
 > See `Phases.md` and `PRD.md`.
+
+## Since Phase 14 — hardening & polish (2026-07-22)
+All built, deployed and app-assembly verified. (Root `README.md` mirrors this current state.)
+- **Environments (Local / Test / Production)** chosen in-app (System → Server & Sync) or `HMS_ENV`; each
+  uses a **separate local data folder** (`databases/<env>/`); legacy flat data auto-migrated to `test/`.
+  In-app selector shows target health, can **copy Production → Test**, and **reset local DB** — all behind
+  a **danger-zone passkey** (`khurrum@1234`, changeable). Switching env relaunches the app.
+- **First-boot bootstrap** seeds base accounts + setup on any fresh install (Super Admin, MS, accountant,
+  4 reception desks incl. **Laboratory**), 11 specialist types + fees, 16 lab tests + prices, OPD desks
+  (idempotent `ensureOpdDesks` adds a missing Laboratory desk on older installs).
+- **Live CouchDB sync tracker** + merged **Server & Sync** tab; **automatic local backup removed**
+  (on-demand Download + Restore only).
+- **Reports** redesigned on a shared **ReportShell** (filters left / report right, report hidden-by-default
+  toggle) + shared **ReportSheet** (logos + government-form frame): **Financial Report**
+  (Daily/Monthly/Yearly/Custom), **Emergency Report** (patient search + outcome/level filters), **Daily
+  Closing**. Legacy pharmacy-shaped **Sale Summary retired** from nav.
+- **Dashboards** enhanced (MS / Super Admin share the detailed workspace; Super Admin adds user-activity
+  graphs; Accountant home has trend + payment-mix + by-desk/by-user breakdowns). Free desks (Emergency = 0)
+  show visit counts. Breakdowns use a report-side **`byDesk`** grouping (by category code) — accurate for
+  every desk incl. Laboratory.
+- **Live cross-desk refresh** via **SSE** (`GET /events` + `broadcast(topic)` + `useLiveRefresh`).
+- **Login lockout hardened:** server host never locked; 8 attempts; then admin-passkey unlock or wait timer.
+- **Go-Live checklist** (`System → Go-Live`, `GET /system/readiness`) — live checks of default passwords,
+  passkey, environment, sync reachability, hospital identity + manual reminders.
+- **Windows installers** built (unsigned NSIS).
+
+## Production readiness
+Use **System → Go-Live Checklist** for the live status. Before go-live:
+- **Rotate all default credentials** (accounts + `khurrum@1234` passkey).
+- **Switch the production server to `production`** and start from a **clean install** (don't carry test data).
+- Operational: real staff accounts, static server IP + firewall port 8100, printers, hospital identity/fees,
+  a backup routine, and back up the server app-data (`jwt.secret`, `env.json`, `admin.json` — not synced).
+
+### Production CouchDB sync — deferred (works for now, manage later)
+- **Test** couch (VPS `156.67.221.183:5986`) is active and syncing.
+- **Production** couch (`hms-couchdb-prod` on `…:5987`) is **healthy and reachable locally** (container up,
+  ufw/iptables ALLOW 5987) but **blocked externally by BarqiBazar's network firewall** — verified every VPS
+  port is open externally *except* 5987 (they opened 5986 but not 5987). **Fix = BarqiBazar opens inbound
+  5987** (only they can); the VPS needs no change. Ports 80/443/81 are taken by another project's Nginx
+  Proxy Manager — do not touch. **Decision: leave production on local-only for now**; when 5987 is opened,
+  switch the prod server to `production` and it syncs immediately. **Security to-do before real patient data:**
+  put CouchDB behind **TLS** (NPM subdomain + Let's Encrypt) — current sync is plain HTTP.
+- JWT: not a gap — `security.ensureJwtSecret()` auto-generates a unique strong secret per install.
 
 ### Phase 1 notes (surgical strip)
 The inventory **UI surface is fully removed** (features, pages, navbar groups, POS button, routes,
