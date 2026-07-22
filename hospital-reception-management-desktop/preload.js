@@ -25,4 +25,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
     printHTML: (payload) => ipcRenderer.invoke("print-html", payload),
     discoverServer: () => ipcRenderer.invoke("discover-server"),
     openExternal: (url) => ipcRenderer.invoke("open-external", url),
+    relaunchApp: () => ipcRenderer.invoke("relaunch-app"),
 });

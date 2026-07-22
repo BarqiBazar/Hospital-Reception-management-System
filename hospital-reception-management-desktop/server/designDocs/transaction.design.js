@@ -89,6 +89,15 @@ const transactionDesignDoc = {
       }.toString(),
       reduce: "_count",
     },
+    // Patient visit history, DB-side. Keyed by [adminId, patient_ref, createdAt] so one patient's
+    // whole history is a small key range instead of scanning every transaction.
+    byPatient: {
+      map: function (doc) {
+        if (!doc._deleted && doc.adminId && doc.patient_ref) {
+          emit([doc.adminId, doc.patient_ref, doc.createdAt], doc);
+        }
+      }.toString(),
+    },
   },
 };
 

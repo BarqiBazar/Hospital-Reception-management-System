@@ -32,26 +32,54 @@ Hospital Management System/
 Super Admin (owner/IT) · Medical Superintendent · Accountant · Receptionist. The client app shows only
 Accountant + Receptionist; Super Admin & MS sign in on the server PC. **Login has no role selector** —
 the role is derived from the credential (an **email** signs in the Super Admin, a **username** signs in staff).
+The login screen (and navbar) identify the machine: **Server Station** (blue) vs **Reception Desk / client** (amber).
+
+## Core features & OPD desks
+Four OPD desks, each with its own official slip (full A4, govt emblems, header/content/footer):
+
+| Desk | Flow | Slip | Fee |
+|------|------|------|-----|
+| **General OPD** | Register a new patient (minimum fields, auto `P-######` ID, CNIC, patient type/card) | Out-Door Patient Ticket | Fixed OPD fee (Super Admin) |
+| **Specialist OPD** | **Search & select** an existing patient (already registered at General) → pick a specialty (fee auto) → doctor name | Out-Door Patient Ticket | Per-specialty fee (Super Admin) |
+| **Laboratory OPD** | **Search & select** an existing patient → tick one or more **tests** (searchable box) → total auto-computes | **Laboratory Test Slip** (tests + prices + total) | Sum of selected test prices (Super Admin) |
+| **Emergency OPD** | Free registration, triage **P1–P5**, arrival (auto), mode of arrival, brought-by, **MLC** (police station/ref), Unknown-patient toggle | Patient History Sheet | Free |
+
+Other core capabilities:
+- **Super Admin config (Hospital Setup):** hospital type **Government / Private** (drives consultation + registration fees), fixed General fee, **Specialist types + fees**, **Laboratory tests + prices**, patient types, and the **day-end closing time**.
+- **Multi-OPD access:** a user may be assigned a **single desk** or **multiple desks** (an *All OPDs* shortcut). With more than one, a desk switcher appears at registration. The **MS** can register/collect when granted the permission.
+- **Accountant:** one-by-one **Daily Closing** (confirm each desk, explain every cash shortfall with a reason + resolution, close the day — early close needs a reason), Expenses & Categories CRUD with period totals, Revenue Dashboard, and the **Emergency Daily Progress Report** (Day or **Date-range**).
+- **Patients:** searched by ID / name / phone; full visit history; **CNIC** captured and printed on every slip. One-click **token reprint** from Transactions.
 
 ## Default accounts (seed / demo)
-Each receptionist works **one OPD desk**, set on their account by the Super Admin (User Management).
-A receptionist lands straight on their desk's registration screen.
+Each receptionist works one or more OPD desks, set on their account by the Super Admin (User Management → OPD Desk Access → **Single desk / Multiple desks**). A receptionist lands straight on their desk's registration screen.
 
 | Login | Password | Role · desk |
 |-------|----------|-------------|
+| `usmanarif` | `usmanarif` | **Primary login for this deployment** |
 | `admin@hospital.test` | `Admin@123` | Super Admin (email login) |
 | `ms` | `Ms@12345` | Medical Superintendent |
 | `accountant` | `Accounts@123` | Accountant |
 | `reception` | `Reception@123` | Receptionist · **General OPD** |
 | `reception_emergency` | `Reception@123` | Receptionist · **Emergency OPD** (free, Patient History Sheet) |
 | `reception_specialist` | `Reception@123` | Receptionist · **Specialist OPD** (specialty + doctor name) |
+| `reception_laboratory` | `Reception@123` | Receptionist · **Laboratory OPD** (search patient, pick tests, auto total) |
 
-> Add/remove receptionists any time in **User Management → Add Staff → Receptionist → OPD Desk**. To (re)create
-> the per-desk receptionists on an existing database without wiping data, run
-> `node scripts/add-desk-receptionists.js` in `hospital-reception-management-desktop/server` (app stopped).
+> ⚠️ These are setup/demo credentials — **change them after first login** and don't reuse them in production.
+> Add/remove staff any time in **User Management → Add Staff**. To (re)create the per-desk receptionists on an
+> existing database without wiping data, run `node scripts/add-desk-receptionists.js` in
+> `hospital-reception-management-desktop/server` (app stopped). To seed laboratory tests, run
+> `node scripts/seed-lab-tests.js` (or add them in Hospital Setup).
 
 ## Tech stack
 Electron 32 · React 18 + Vite · PrimeReact 10 · TailwindCSS · Express · PouchDB (local) ⇄ CouchDB (optional sync) · JWT auth.
+
+## Data & optional sync
+All data lives in **local PouchDB** on the Server PC (`%APPDATA%\hospital-reception-management-system\server\databases`)
+— the app runs fully **offline** by default. To replicate to **CouchDB** (LAN/cloud, multi-site backup), set
+`COUCH_DB_URI` in `server/.env`; HRMS namespaces its databases with the **`hrms_`** prefix so they never collide with
+other apps on the same CouchDB. Reports and searches are **index-backed** (date-range + per-patient views), so the
+system stays fast into hundreds of thousands of transactions. _(Sync credentials live only in `server/.env`, which is
+git-ignored — never commit them.)_
 
 ---
 

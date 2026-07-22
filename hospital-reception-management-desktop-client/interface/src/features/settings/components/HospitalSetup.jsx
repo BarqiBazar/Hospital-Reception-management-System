@@ -5,6 +5,8 @@ import { Button } from "primereact/button";
 import { InputSwitch } from "primereact/inputswitch";
 import { Calendar } from "primereact/calendar";
 import { SelectButton } from "primereact/selectbutton";
+import { IconField } from "primereact/iconfield";
+import { InputIcon } from "primereact/inputicon";
 import { Message } from "primereact/message";
 import { useAuth } from "@/hooks/useAuth";
 import { useSettings } from "@/hooks/useSettings";
@@ -40,6 +42,7 @@ export const HospitalSetup = () => {
 
   const [opdFee, setOpdFee] = useState(0);
   const [specialtyTypes, setSpecialtyTypes] = useState([]);
+  const [labTests, setLabTests] = useState([]);
   const [patientTypes, setPatientTypes] = useState([]);
   const [saving, setSaving] = useState(false);
   const [closingTime, setClosingTime] = useState("18:00");
@@ -48,11 +51,13 @@ export const HospitalSetup = () => {
   const [hospitalType, setHospitalType] = useState("government");
   const [consultationFee, setConsultationFee] = useState(0);
   const [registrationFee, setRegistrationFee] = useState(0);
+  const [labSearch, setLabSearch] = useState("");
   const isPrivate = hospitalType === "private";
 
   useEffect(() => {
     setOpdFee(Number(settings?.opdFee ?? settings?.hospitalFee ?? 0));
     setSpecialtyTypes(Array.isArray(settings?.specialtyTypes) ? settings.specialtyTypes.map((s) => ({ ...s })) : []);
+    setLabTests(Array.isArray(settings?.labTests) ? settings.labTests.map((t) => ({ ...t })) : []);
     setPatientTypes(Array.isArray(settings?.patientTypes) ? settings.patientTypes.map((p) => ({ ...p })) : []);
     setClosingTime(/^([01]\d|2[0-3]):([0-5]\d)$/.test(settings?.closingTime || "") ? settings.closingTime : "18:00");
     setHospitalType(settings?.hospitalType === "private" ? "private" : "government");
@@ -99,6 +104,7 @@ export const HospitalSetup = () => {
       const res = await settingsApi.updateFeeConfig({
         opdFee: Number(opdFee) || 0,
         specialtyTypes: specialtyTypes.filter((s) => (s.name || "").trim()),
+        labTests: labTests.filter((t) => (t.name || "").trim()),
         patientTypes: patientTypes.filter((p) => (p.name || "").trim()),
       });
       setSettings?.((prev) => ({ ...(prev || {}), ...(nicheRes?.settings || {}), ...(res?.settings || {}) }));
@@ -125,10 +131,18 @@ export const HospitalSetup = () => {
   }
 
   const setSpec = (i, patch) => setSpecialtyTypes((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const setLab = (i, patch) => setLabTests((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const setPT = (i, patch) => setPatientTypes((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
+  // Per-list summaries.
+  const specTotal = specialtyTypes.reduce((s, x) => s + (Number(x.fee) || 0), 0);
+  const labTotal = labTests.reduce((s, x) => s + (Number(x.price) || 0), 0);
+  const cardTypeCount = patientTypes.filter((p) => p.requiresCard).length;
+  // Keep original indices while filtering the (potentially long) lab list.
+  const labRows = labTests.map((t, i) => ({ t, i })).filter(({ t }) => !labSearch.trim() || (t.name || "").toLowerCase().includes(labSearch.trim().toLowerCase()));
+
   return (
-    <div className="w-full max-w-6xl mx-auto">
+    <div className="w-full px-1">
       {/* Header + Save */}
       <div className="flex items-center justify-between gap-3 mb-4">
         <div className="flex items-center gap-3">
@@ -225,55 +239,107 @@ export const HospitalSetup = () => {
         </div>
       </div>
 
-      {/* Two balanced lists — Specialist types · Patient types */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-start">
+      {/* Balanced lists — Specialist types · Laboratory tests · Patient types */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
         {/* Specialist types */}
-        <div className="card p-0 overflow-hidden">
+        <div className="card p-0 overflow-hidden flex flex-col" style={{ maxHeight: "34rem" }}>
           <SectionHeader icon="pi pi-user-plus" title="Specialist OPD Types &amp; Fees" count={specialtyTypes.length}
             sub="Each specialty has its own fee, shown at the specialist desk"
             onAdd={() => setSpecialtyTypes((p) => [...p, { name: "", fee: 0 }])} />
-          {specialtyTypes.length === 0 ? (
-            <div className="p-4 text-sm text-gray-400">No specialties yet — add one (e.g. "Medical Specialist" = Rs 300).</div>
-          ) : (
-            <div className="divide-y">
-              {specialtyTypes.map((s, i) => (
-                <div key={i} className="flex items-center gap-2 px-3 py-2.5">
-                  <span className="flex items-center justify-center h-6 w-6 rounded-full text-xs font-bold shrink-0" style={{ background: "#f1f5f9", color: "#64748b" }}>{i + 1}</span>
-                  <InputText value={s.name} onChange={(e) => setSpec(i, { name: e.target.value })} placeholder="Specialty name" className="flex-1 min-w-0" />
-                  <InputNumber value={s.fee} onValueChange={(e) => setSpec(i, { fee: e.value ?? 0 })} min={0}
-                    mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
-                    className="w-28 shrink-0" inputClassName="text-right font-semibold w-full" />
-                  <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
-                    onClick={() => setSpecialtyTypes((p) => p.filter((_, j) => j !== i))} />
-                </div>
-              ))}
+          <div className="overflow-y-auto flex-1">
+            {specialtyTypes.length === 0 ? (
+              <div className="p-4 text-sm text-gray-400">No specialties yet — add one (e.g. "Medical Specialist" = Rs 300).</div>
+            ) : (
+              <div className="divide-y">
+                {specialtyTypes.map((s, i) => (
+                  <div key={i} className="flex items-center gap-2 px-3 py-2.5">
+                    <span className="flex items-center justify-center h-6 w-6 rounded-full text-xs font-bold shrink-0" style={{ background: "#f1f5f9", color: "#64748b" }}>{i + 1}</span>
+                    <InputText value={s.name} onChange={(e) => setSpec(i, { name: e.target.value })} placeholder="Specialty name" className="flex-1 min-w-0" />
+                    <InputNumber value={s.fee} onValueChange={(e) => setSpec(i, { fee: e.value ?? 0 })} min={0}
+                      mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
+                      className="w-28 shrink-0" inputClassName="text-right font-semibold w-full" />
+                    <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
+                      onClick={() => setSpecialtyTypes((p) => p.filter((_, j) => j !== i))} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center justify-between px-4 py-2.5 text-xs font-semibold" style={{ borderTop: "1px solid #eef2f6", background: "#f8fafc" }}>
+            <span className="text-gray-500">{specialtyTypes.length} specialties</span>
+            <span className="text-gray-700">Fees total {pkr(specTotal)}</span>
+          </div>
+        </div>
+
+        {/* Laboratory tests + prices (Laboratory OPD desk) */}
+        <div className="card p-0 overflow-hidden flex flex-col" style={{ maxHeight: "34rem" }}>
+          <SectionHeader icon="pi pi-flask" title="Laboratory Tests &amp; Prices" count={labTests.length}
+            sub="Each test has its own price, picked at the Laboratory desk"
+            onAdd={() => setLabTests((p) => [...p, { name: "", price: 0 }])} />
+          {labTests.length > 6 && (
+            <div className="px-3 py-2" style={{ borderBottom: "1px solid #eef2f6" }}>
+              <IconField iconPosition="left" className="w-full block">
+                <InputIcon className="pi pi-search" />
+                <InputText value={labSearch} onChange={(e) => setLabSearch(e.target.value)} placeholder="Search tests…" className="w-full" />
+              </IconField>
             </div>
           )}
+          <div className="overflow-y-auto flex-1">
+            {labTests.length === 0 ? (
+              <div className="p-4 text-sm text-gray-400">No tests yet — add one (e.g. "CBC" = Rs 400, "Blood Sugar" = Rs 150).</div>
+            ) : labRows.length === 0 ? (
+              <div className="p-4 text-sm text-gray-400">No tests match “{labSearch}”.</div>
+            ) : (
+              <div className="divide-y">
+                {labRows.map(({ t: tst, i }) => (
+                  <div key={i} className="flex items-center gap-2 px-3 py-2.5">
+                    <span className="flex items-center justify-center h-6 w-6 rounded-full text-xs font-bold shrink-0" style={{ background: "#f1f5f9", color: "#64748b" }}>{i + 1}</span>
+                    <InputText value={tst.name} onChange={(e) => setLab(i, { name: e.target.value })} placeholder="Test name" className="flex-1 min-w-0" />
+                    <InputNumber value={tst.price} onValueChange={(e) => setLab(i, { price: e.value ?? 0 })} min={0}
+                      mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
+                      className="w-28 shrink-0" inputClassName="text-right font-semibold w-full" />
+                    <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
+                      onClick={() => setLabTests((p) => p.filter((_, j) => j !== i))} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center justify-between px-4 py-2.5 text-xs font-semibold" style={{ borderTop: "1px solid #eef2f6", background: "#f8fafc" }}>
+            <span className="text-gray-500">{labSearch.trim() ? `${labRows.length} of ${labTests.length}` : `${labTests.length} tests`}</span>
+            <span className="text-gray-700">Prices total {pkr(labTotal)}</span>
+          </div>
         </div>
 
         {/* Patient types */}
-        <div className="card p-0 overflow-hidden">
+        <div className="card p-0 overflow-hidden flex flex-col" style={{ maxHeight: "34rem" }}>
           <SectionHeader icon="pi pi-id-card" title="Patient Types" count={patientTypes.length}
             sub="Card types show a card-number + holder box at registration"
             onAdd={() => setPatientTypes((p) => [...p, { name: "", requiresCard: false }])} />
-          {patientTypes.length === 0 ? (
-            <div className="p-4 text-sm text-gray-400">No patient types yet — add Civil, Health Card, Service Card…</div>
-          ) : (
-            <div className="divide-y">
-              {patientTypes.map((p, i) => (
-                <div key={i} className="flex items-center gap-2 px-3 py-2.5">
-                  <span className="flex items-center justify-center h-6 w-6 rounded-full text-xs font-bold shrink-0" style={{ background: "#f1f5f9", color: "#64748b" }}>{i + 1}</span>
-                  <InputText value={p.name} onChange={(e) => setPT(i, { name: e.target.value })} placeholder="Type name" className="flex-1 min-w-0" />
-                  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 whitespace-nowrap shrink-0">
-                    <InputSwitch checked={!!p.requiresCard} onChange={(e) => setPT(i, { requiresCard: e.value })} />
-                    Card #
-                  </label>
-                  <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
-                    onClick={() => setPatientTypes((prev) => prev.filter((_, j) => j !== i))} />
-                </div>
-              ))}
-            </div>
-          )}
+          <div className="overflow-y-auto flex-1">
+            {patientTypes.length === 0 ? (
+              <div className="p-4 text-sm text-gray-400">No patient types yet — add Civil, Health Card, Service Card…</div>
+            ) : (
+              <div className="divide-y">
+                {patientTypes.map((p, i) => (
+                  <div key={i} className="flex items-center gap-2 px-3 py-2.5">
+                    <span className="flex items-center justify-center h-6 w-6 rounded-full text-xs font-bold shrink-0" style={{ background: "#f1f5f9", color: "#64748b" }}>{i + 1}</span>
+                    <InputText value={p.name} onChange={(e) => setPT(i, { name: e.target.value })} placeholder="Type name" className="flex-1 min-w-0" />
+                    <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 whitespace-nowrap shrink-0">
+                      <InputSwitch checked={!!p.requiresCard} onChange={(e) => setPT(i, { requiresCard: e.value })} />
+                      Card #
+                    </label>
+                    <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
+                      onClick={() => setPatientTypes((prev) => prev.filter((_, j) => j !== i))} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center justify-between px-4 py-2.5 text-xs font-semibold" style={{ borderTop: "1px solid #eef2f6", background: "#f8fafc" }}>
+            <span className="text-gray-500">{patientTypes.length} types</span>
+            <span className="text-gray-700">{cardTypeCount} need a card #</span>
+          </div>
         </div>
       </div>
     </div>

@@ -6,6 +6,7 @@ import { InputNumber } from "primereact/inputnumber";
 import { Password } from "primereact/password";
 import { Checkbox } from "primereact/checkbox";
 import { Dropdown } from "primereact/dropdown";
+import { SelectButton } from "primereact/selectbutton";
 
 import { useStaff } from "../hooks/useStaff";
 import { useAuth } from "@/hooks/useAuth";
@@ -16,6 +17,7 @@ const OPD_TYPE_OPTIONS = [
   { label: "General OPD", value: "general" },
   { label: "Emergency OPD", value: "emergency" },
   { label: "Specialist OPD", value: "specialist" },
+  { label: "Laboratory OPD", value: "laboratory" },
 ];
 const STAFF_ROLE_OPTIONS = [
   { label: "Medical Superintendent", value: "admin" },
@@ -72,9 +74,13 @@ export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = nul
     password: "",
     salary: initialData?.salary || null,
     staffRole: initialData?.staffRole || "receptionist",
-    opdType: initialData?.opdType || "general",
+    // One or more OPD desks the user may register/collect under (multi-OPD).
+    allowedOpds: (initialData?.allowedOpds?.length ? initialData.allowedOpds : (initialData?.opdType ? [initialData.opdType] : ["general"])),
+    opdType: initialData?.opdType || (initialData?.allowedOpds?.[0]) || "general",
     permissions: buildFromPreset(initialData?.staffRole || "receptionist", initialData),
   });
+  // Desk control mode: "single" reception (one desk) or "multi" reception (several / all desks).
+  const [deskMode, setDeskMode] = useState((initialData?.allowedOpds?.length || 1) > 1 ? "multi" : "single");
 
   // On a NEW form, seed permissions from the default role's preset (automated).
   useEffect(() => {
@@ -101,7 +107,7 @@ export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = nul
     try {
       const res = mode === "edit" && initialData?._id ? await updateStaff(initialData._id, formData) : await createStaff(formData);
       showGlobalToast({ severity: "success", summary: "Success", detail: `${res?.message}`, life: 3000 });
-      if (mode !== "edit") setFormData({ name: "", cnic: "", contactNumber: "", username: "", password: "", salary: null, staffRole: "receptionist", opdType: "general", permissions: buildFromPreset("receptionist", null) });
+      if (mode !== "edit") { setFormData({ name: "", cnic: "", contactNumber: "", username: "", password: "", salary: null, staffRole: "receptionist", allowedOpds: ["general"], opdType: "general", permissions: buildFromPreset("receptionist", null) }); setDeskMode("single"); }
       onSuccess?.();
     } catch (error) {
       showGlobalToast({ severity: "error", summary: "Error", detail: `${error?.response?.data?.message}`, life: 3000 });
@@ -123,8 +129,51 @@ export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = nul
           <div><label className={lbl}>Username</label><InputText value={formData.username} onChange={(e) => set({ username: e.target.value })} placeholder="Login username" required className="w-full" /></div>
           <div><label className={lbl}>Password</label><Password value={formData.password} onChange={(e) => set({ password: e.target.value })} toggleMask feedback={false} minLength={6} placeholder={mode === "edit" ? "Leave blank to keep" : "Set a password"} className="w-full" inputClassName="w-full" /></div>
           <div><label className={lbl}>Role</label><Dropdown value={formData.staffRole} options={roleOptions} onChange={(e) => setRole(e.value)} className="w-full" /></div>
-          {formData.staffRole === "receptionist" && (
-            <div><label className={lbl}>OPD Desk</label><Dropdown value={formData.opdType} options={OPD_TYPE_OPTIONS} onChange={(e) => set({ opdType: e.value })} placeholder="Which desk" className="w-full" /></div>
+          {/* OPD desk access: single-desk (one reception) or multi-desk (several / all). The user can
+              register patients at the desks selected here (receptionists + any role granted Registration). */}
+          {(formData.staffRole === "receptionist" || formData.permissions?.feecollection?.create) && (
+            <div className="sm:col-span-2 lg:col-span-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label className={lbl + " mb-0"}>OPD Desk Access <span className="text-gray-400 font-normal">— which desk(s) this user can register at</span></label>
+                <SelectButton
+                  value={deskMode}
+                  options={[{ label: "Single desk", value: "single" }, { label: "Multiple desks", value: "multi" }]}
+                  allowEmpty={false}
+                  onChange={(e) => {
+                    if (!e.value) return;
+                    setDeskMode(e.value);
+                    if (e.value === "single") { const one = formData.allowedOpds?.[0] || "general"; set({ allowedOpds: [one], opdType: one }); }
+                  }}
+                  pt={{ button: { className: "text-xs px-3 py-1" } }}
+                />
+              </div>
+
+              {deskMode === "single" ? (
+                /* Single reception — exactly one desk */
+                <SelectButton value={formData.allowedOpds?.[0] || null} options={OPD_TYPE_OPTIONS}
+                  onChange={(e) => e.value && set({ allowedOpds: [e.value], opdType: e.value })}
+                  pt={{ root: { className: "flex flex-wrap gap-1.5" }, button: { className: "px-4" } }} />
+              ) : (
+                /* Multi reception — several specific desks, or All */
+                <>
+                  <div className="flex items-center gap-1 mb-1.5">
+                    <Button type="button" label="All OPDs" icon="pi pi-check-circle" size="small" text
+                      onClick={() => set({ allowedOpds: OPD_TYPE_OPTIONS.map((o) => o.value), opdType: "general" })} />
+                    <Button type="button" label="Clear" icon="pi pi-times" size="small" text severity="secondary"
+                      onClick={() => set({ allowedOpds: [], opdType: "" })} />
+                  </div>
+                  <SelectButton value={formData.allowedOpds} options={OPD_TYPE_OPTIONS} multiple
+                    onChange={(e) => set({ allowedOpds: e.value || [], opdType: (e.value && e.value[0]) || "" })}
+                    pt={{ root: { className: "flex flex-wrap gap-1.5" }, button: { className: "px-4" } }} />
+                </>
+              )}
+
+              <div className="text-xs text-gray-400 mt-1">
+                {formData.allowedOpds?.length
+                  ? `${deskMode === "single" ? "Single desk" : `${formData.allowedOpds.length} desks`}: ${formData.allowedOpds.join(", ")}`
+                  : "No desk assigned — defaults to General."}
+              </div>
+            </div>
           )}
         </div>
       </div>

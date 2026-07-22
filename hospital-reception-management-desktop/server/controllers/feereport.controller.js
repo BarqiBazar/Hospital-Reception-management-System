@@ -32,14 +32,21 @@ const getFeeReport = async (req, res) => {
     const receptionistFilter = req.query.receptionist || "";
     const opdFilter = req.query.opd || "";
 
-    const resp = await dbTransactions.query("transactions/byAdminOrStaff", {
-      key: adminId,
-      include_docs: true,
+    // Pull ONLY the date window from the [adminId, createdAt] index — not every transaction ever. A one
+    // day pad on each side (as a plain YYYY-MM-DD key range) absorbs any local/UTC boundary difference;
+    // the exact millisecond window is then applied in memory over that small slice.
+    const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const loKey = dayKey(startMs - 86400000);
+    const hiKey = dayKey(endMs + 86400000);
+    const resp = await dbTransactions.query("transactions/listByDate", {
+      startkey: [adminId, loKey],
+      endkey: [adminId, hiKey + "￿"],
+      reduce: false,
     });
 
     // Only fee transactions (have a category), not soft-deleted, within the window.
     let txns = resp.rows
-      .map((r) => r.doc)
+      .map((r) => r.value)
       .filter((t) => t && t.category && t.status !== "delete" && t.status !== "void")
       .filter((t) => {
         const ts = new Date(t.createdAt || 0).getTime();

@@ -171,6 +171,7 @@ export default function Navbar() {
       if (hasPermission("dashboard", "view")) items.push(nav("Home", "pi pi-home", "/"));
       if (hasPermission("reconciliation", "create")) items.push(nav("Daily Closing", "pi pi-calculator", "/reconciliation"));
       if (hasPermission("financialreports", "view")) items.push(nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"));
+      if (hasPermission("financialreports", "view")) items.push(nav("Financial Report", "pi pi-file-export", "/report/financial"));
       if (hasPermission("financialreports", "view")) items.push(nav("Emergency Report", "pi pi-bolt", "/emergency-report"));
       if (hasPermission("transactions", "view")) items.push(nav("Transactions", "pi pi-money-bill", "/transactions"));
       if (hasPermission("salesummary", "create")) items.push(nav("Sale Summary", "pi pi-file", "/report/salesummary"));
@@ -186,6 +187,9 @@ export default function Navbar() {
     // Reception starts on the registration form (its Home). Everyone else gets the dashboard Home.
     if (isReception) items.push(nav("Registration", "pi pi-id-card", "/"));
     else if (hasPermission("dashboard", "view")) items.push(nav("Home", "pi pi-home", "/"));
+    // Anyone else granted "Registration & Fees" (e.g. an MS who also registers/collects) gets a
+    // Registration tab too — routed to the multi-desk registration workspace.
+    if (!isReception && hasPermission("feecollection", "create")) items.push(nav("Registration", "pi pi-id-card", "/registration"));
     if (hasPermission("patients", "view")) items.push(nav("Patients", "pi pi-users", "/patients"));
     // A receptionist sees only THEIR OWN collections + a personal analytics tab.
     if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
@@ -193,6 +197,7 @@ export default function Navbar() {
 
     const reports = [
       hasPermission("financialreports", "view") && nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"),
+      hasPermission("financialreports", "view") && nav("Financial Report", "pi pi-file-export", "/report/financial"),
       hasPermission("financialreports", "view") && nav("Emergency Daily Report", "pi pi-bolt", "/emergency-report"),
       hasPermission("reconciliation", "create") && nav("Daily Closing", "pi pi-calculator", "/reconciliation"),
       hasPermission("salesummary", "create") && nav("Sale Summary", "pi pi-file-word", "/report/salesummary"),
@@ -211,17 +216,30 @@ export default function Navbar() {
     return items;
   };
 
+  // Station identity from the build (preload appMode): SERVER = blue, RECEPTION CLIENT = amber.
+  // Makes it obvious at a glance which app this window is.
+  const appMode = ((typeof window !== "undefined" && window.electronAPI?.appMode) || "").toLowerCase();
+  const isClientApp = appMode === "client";
+  const station = isClientApp
+    ? { short: "Reception", icon: "pi-desktop", bar: "#f59e0b", tint: "#fffbeb", border: "#f59e0b" }
+    : { short: "Server", icon: "pi-server", bar: "#2563eb", tint: "#eff6ff", border: "#2563eb" };
+
   const start = (
     <div className="flex items-center gap-2.5 pl-1 pr-3">
-      <div
-        className="flex items-center justify-center h-10 w-10 rounded-xl bg-white shrink-0"
-        style={{ boxShadow: "0 2px 8px rgba(30,58,138,0.15)", border: "1px solid #e8eef7" }}
-      >
-        <img
-          src={settings?.logo || DEFAULT_LOGO}
-          alt="Logo"
-          style={{ width: 28, height: 28, objectFit: "contain" }}
-        />
+      {/* Subtle station identifier: a colored ring + tiny corner dot on the logo (server = blue, client = amber). */}
+      <div className="relative shrink-0" title={isClientApp ? "Reception Desk (Client)" : "Server Station"}>
+        <div
+          className="flex items-center justify-center h-10 w-10 rounded-xl bg-white"
+          style={{ boxShadow: "0 2px 8px rgba(30,58,138,0.15)", border: `2px solid ${station.bar}` }}
+        >
+          <img
+            src={settings?.logo || DEFAULT_LOGO}
+            alt="Logo"
+            style={{ width: 28, height: 28, objectFit: "contain" }}
+          />
+        </div>
+        <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full"
+          style={{ background: station.bar, border: "2px solid #fff" }} />
       </div>
       <div className="hidden sm:flex flex-col leading-tight">
         <span className="font-extrabold text-sm" style={{ color: "#1e3a8a" }}>
@@ -288,6 +306,17 @@ export default function Navbar() {
   const end = (
     <div className="flex gap-2 items-center pr-1">
       <Menu model={accountMenuModel} popup ref={accountMenuRef} id="account-menu" />
+      {/* Quick reload — one click, always to hand next to the account chip. */}
+      <button
+        type="button"
+        aria-label="Reload page"
+        title="Reload page"
+        onClick={handleRefresh}
+        className="flex items-center justify-center h-9 w-9 rounded-full border transition-all hover:shadow-sm active:scale-95"
+        style={{ borderColor: "#e5edfb", background: "#fff", color: "#2563eb" }}
+      >
+        <i className="pi pi-refresh" />
+      </button>
       <button
         type="button"
         aria-label="Account menu"
@@ -312,7 +341,6 @@ export default function Navbar() {
 
   return (
     <div className="bg-white">
-      {/* <Menubar model={menuItems()} start={start} end={end} className="bg-white" /> */}
       <Menubar
         model={menuItems()}
         start={start}

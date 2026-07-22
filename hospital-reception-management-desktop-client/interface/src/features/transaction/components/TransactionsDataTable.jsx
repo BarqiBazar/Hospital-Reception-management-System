@@ -13,19 +13,21 @@ import { Dropdown } from "primereact/dropdown";
 import { Tag } from "primereact/tag";
 
 import { useAuth } from "@/hooks/useAuth";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useTransaction } from "../hooks/useTransaction";
 import { ViewTransactionsDialog } from "./ViewTransactionDialog";
 import { ReceiptModal } from "@/features/feecollection/components/ReceiptModal";
 import { OutDoorTicket } from "@/features/feecollection/components/OutDoorTicket";
 import { PatientHistorySheet } from "@/features/feecollection/components/PatientHistorySheet";
+import { LabTicket } from "@/features/feecollection/components/LabTicket";
 import { printElement } from "@/utils/printReceipt";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useStaff } from "../../staff/hooks/useStaff";
 import { TransactionsReportBar } from "./TransactionsReportBar";
 
-const DESK_LABEL = { general: "General OPD", emergency: "Emergency", specialist: "Specialist OPD" };
-const DESK_TONE = { general: "info", emergency: "danger", specialist: "warning" };
+const DESK_LABEL = { general: "General OPD", emergency: "Emergency", specialist: "Specialist OPD", laboratory: "Laboratory OPD" };
+const DESK_TONE = { general: "info", emergency: "danger", specialist: "warning", laboratory: "success" };
 
 export const TransactionsDataTable = () => {
   const { showGlobalToast } = useContext(GlobalToastContext);
@@ -44,8 +46,9 @@ export const TransactionsDataTable = () => {
   // One-click token reprint: render the slip off-screen, then send it to the printer.
   useEffect(() => {
     if (!directPrint) return;
-    const isEmergency = directPrint?.category?.code === "emergency";
-    const label = isEmergency ? "Patient History Sheet" : "Out-Door Patient Ticket";
+    const code = directPrint?.category?.code;
+    const isEmergency = code === "emergency";
+    const label = isEmergency ? "Patient History Sheet" : code === "laboratory" ? "Laboratory Test Slip" : "Out-Door Patient Ticket";
     const id = setTimeout(() => {
       try { printElement(printRef.current, label); }
       catch { showGlobalToast({ severity: "error", summary: "Print failed", detail: "Could not print the token." }); }
@@ -119,6 +122,9 @@ export const TransactionsDataTable = () => {
     loadTransactions(first / rows, rows, sortField, sortOrder, filter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, sortField, sortOrder, filter, statusFilter, reportParams, handoverFilter]);
+
+  // Live refresh: reload the current page whenever any desk records/voids a fee.
+  useLiveRefresh("transactions", () => loadTransactions(first / rows, rows, sortField, sortOrder, filter));
 
   const loadTransactions = async (page, rowsPerPage, sField, sOrder, filter = "") => {
     try {
@@ -466,7 +472,9 @@ export const TransactionsDataTable = () => {
           {directPrint && (
             directPrint.category?.code === "emergency"
               ? <PatientHistorySheet transaction={directPrint} />
-              : <OutDoorTicket transaction={directPrint} />
+              : directPrint.category?.code === "laboratory"
+                ? <LabTicket transaction={directPrint} />
+                : <OutDoorTicket transaction={directPrint} />
           )}
         </div>
       </div>

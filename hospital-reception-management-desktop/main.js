@@ -591,6 +591,20 @@ ipcMain.handle("get-log-path", () => {
   }
 });
 
+// Relaunch the whole app (used after switching environment Local/Test/Production, which re-wires the
+// database paths + CouchDB sync at boot). Quits this instance and starts a fresh one.
+ipcMain.handle("relaunch-app", async () => {
+  try {
+    logInfo("[App] Relaunch requested (environment change).");
+    app.relaunch();
+    app.exit(0);
+    return true;
+  } catch (e) {
+    logError(`Error relaunching app: ${e.message}`);
+    return false;
+  }
+});
+
 // Open an external URL (e.g. the developer's website) in the user's default browser — never in-app.
 ipcMain.handle("open-external", async (_evt, url) => {
   try {

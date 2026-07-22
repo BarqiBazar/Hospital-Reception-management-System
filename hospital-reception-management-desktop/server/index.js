@@ -58,7 +58,6 @@ const { authenticateToken } = requireFromBase('./middlewares/auth');
 const { setupDesignDocs } = requireFromBase('./utils/setupDesignDocs');
 const systemState = requireFromBase('./utils/systemState');
 const security = requireFromBase('./utils/security');
-const backup = requireFromBase('./utils/backup');
 const app = express();
 
 // Ensure a strong JWT secret exists before any token is signed/verified.
@@ -105,10 +104,27 @@ app.use((req, res, next) => {
   next();
 });
 
-// Brute-force protection on the login endpoints (per-IP failed-attempt lockout).
+// Brute-force protection on the login endpoints (per-IP failed-attempt lockout). The server host is
+// exempt; a locked-out desk can be released immediately with the admin passkey (below).
 const loginLimiter = security.createLoginLimiter();
 app.use('/admin/login', loginLimiter);
 app.use('/staff/login', loginLimiter);
+
+// Passkey unlock (public, no auth — a locked-out user can't authenticate). Lifts the login lockout for
+// the caller's device when the correct admin passkey is supplied; otherwise the wait timer stands.
+const adminConfig = requireFromBase('./utils/adminConfig');
+app.post('/login/unlock', (req, res) => {
+  const ok = adminConfig.verify(req.body && req.body.passkey);
+  if (!ok) return res.status(403).json({ message: 'Invalid passkey.' });
+  loginLimiter.unlock(req._deviceIp);
+  return res.status(200).json({ ok: true, message: 'Unlocked. You can sign in now.' });
+});
+
+// Live-refresh stream (SSE). Public + carries only topic names (no row data), so desks stay in sync
+// without polling. Placed before auth because EventSource cannot send auth headers and there is
+// nothing sensitive on the wire.
+const eventBus = requireFromBase('./utils/eventBus');
+app.get('/events', eventBus.handler);
 
 app.use(authenticateToken);
 
@@ -160,13 +176,26 @@ async function startServer() {
     await setupDesignDocs();
     console.log('Design docs setup complete');
 
+    // First-boot bootstrap: on a fresh install (no admin yet) seed the base accounts + setup so the
+    // system is usable immediately on any machine. Idempotent — skips once accounts exist.
+    try {
+      const bootstrap = requireFromBase('./utils/bootstrap');
+      const r = await bootstrap.seedBaseAccountsIfEmpty();
+      console.log(r.seeded
+        ? `[Bootstrap] Fresh install — seeded base accounts: ${JSON.stringify(r.counts)}`
+        : '[Bootstrap] Accounts already present — no seeding needed.');
+    } catch (e) {
+      console.error('[Bootstrap] Base-account seed failed (non-fatal):', e.message);
+    }
+
     server = http.createServer(app);
     return new Promise((resolve, reject) => {
       server.listen(PORT, () => {
         console.log(`Server is running on http://localhost:${PORT}`);
-        // Post-start hardening/ops: warn about default credentials, begin scheduled backups.
+        // Post-start hardening/ops: warn about default credentials.
         try { security.runStartupAudit(); } catch (e) { console.error('Startup audit failed:', e.message); }
-        try { backup.startBackupScheduler(); } catch (e) { console.error('Backup scheduler failed to start:', e.message); }
+        // Automatic scheduled local backups are DISABLED — the admin downloads a backup on demand
+        // (System → Data & Backup → Download Backup) and CouchDB sync provides the live off-machine copy.
         resolve();
       });
       server.on('error', (error) => {

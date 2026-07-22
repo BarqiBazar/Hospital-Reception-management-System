@@ -7,6 +7,7 @@ const { isOpdAllowed } = require("../utils/opdScope");
 const { logError } = require("../utils/logger");
 const { dbPatients, dbProducts, dbTransactions, dbStock, dbExpenses, dbRefund } = require("../db/config");
 const { createStockHistoryEntry } = require("./stockHistory.controller");
+const eventBus = require("../utils/eventBus");
 
 // Fee-only OPD transaction (government-hospital model, Phase 6). Replaces the pharmacy sale:
 // no items/stock/products/inventory side-effects. Records a fee against a patient/visit with a
@@ -73,7 +74,7 @@ const createTransaction = async (req, res) => {
     // ---- Resolve patient snapshot (walk-in supported). Snapshot the fields the Out-Door Patient
     // Ticket prints, so the slip is complete even if the patient record later changes.
     let patientSnapshot = {
-      patient_name: "Walk-in", patient_phone: "", patient_ref: "",
+      patient_name: "Walk-in", patient_phone: "", patient_ref: "", patient_cnic: "",
       patient_father: "", patient_age: null, patient_gender: "",
       patient_type: "", patient_card: "", patient_card_holder: "", patient_card_relation: "", patient_district: "",
     };
@@ -90,6 +91,7 @@ const createTransaction = async (req, res) => {
         patient_name: p?.name || "Unknown",
         patient_phone: p?.phone || "",
         patient_ref: p?.patient_id || "",
+        patient_cnic: p?.cnic || "",
         patient_father: p?.fatherHusbandName || "",
         patient_age: p?.age ?? null,
         patient_gender: p?.gender || "",
@@ -156,6 +158,9 @@ const createTransaction = async (req, res) => {
     };
 
     await dbTransactions.put(transaction);
+    // Live-refresh: a new fee affects the queue, transactions list, dashboard, reports & closing.
+    eventBus.broadcast("transactions");
+    eventBus.broadcast("queue");
 
     return res.status(201).json({
       message: "Fee recorded successfully",
@@ -216,14 +221,30 @@ const getAllTransactions = async (req, res) => {
       });
     }
 
-    // FILTERED PATH: pull LIGHT rows for this admin (not full docs), filter/sort/slice in memory.
-    const allResp = await dbTransactions.query(V, { startkey: rangeStart, endkey: rangeEnd, reduce: false });
-    let list = allResp.rows.map((r) => r.value);
+    // FILTERED PATH: pick the NARROWEST DB-side range first (by patient or by date), so we never load
+    // the whole ledger into memory just to throw most of it away. Only the remaining light filters
+    // (ownOnly / handover / text search) run in memory, over the already-small result set.
+    let rangeResp;
+    if (patientId) {
+      // One patient's whole history — a tiny key range on the byPatient index.
+      rangeResp = await dbTransactions.query("transactions/byPatient", {
+        startkey: [adminId, patientId], endkey: [adminId, patientId, {}], reduce: false,
+      });
+    } else if (date) {
+      // A single day — [adminId, "YYYY-MM-DD"] … prefix-matches that day's createdAt values.
+      rangeResp = await dbTransactions.query(V, {
+        startkey: [adminId, date], endkey: [adminId, date + "￿"], reduce: false,
+      });
+    } else if (startDate || endDate) {
+      rangeResp = await dbTransactions.query(V, {
+        startkey: [adminId, startDate || ""], endkey: [adminId, (endDate || "9999-12-31") + "￿"], reduce: false,
+      });
+    } else {
+      rangeResp = await dbTransactions.query(V, { startkey: rangeStart, endkey: rangeEnd, reduce: false });
+    }
+    let list = rangeResp.rows.map((r) => r.value);
 
-    if (patientId) list = list.filter((t) => t.patient_ref === patientId || t.patient_id === patientId);
-    if (date) list = list.filter((t) => (t.createdAt || "").slice(0, 10) === date);
-    if (startDate) list = list.filter((t) => (t.createdAt || "").slice(0, 10) >= startDate);
-    if (endDate) list = list.filter((t) => (t.createdAt || "").slice(0, 10) <= endDate);
+    // patient / date already applied at the DB level above.
     if (ownOnly) list = list.filter((t) => (t.createdBy || t.createdByUser?._id) === ownOnly);
 
     if (handover === "received") list = list.filter((t) => !!t.handedOver);
@@ -276,6 +297,8 @@ const voidTransaction = async (req, res) => {
     tx.voidedAt = new Date().toISOString();
     tx.updatedAt = tx.voidedAt;
     await dbTransactions.put(tx);
+    eventBus.broadcast("transactions");
+    eventBus.broadcast("queue");
 
     return res.status(200).json({ message: "Fee voided", id: tx._id });
   } catch (err) {
@@ -335,6 +358,8 @@ const updateQueueStatus = async (req, res) => {
     tx.queueStatus = status;
     tx.updatedAt = new Date().toISOString();
     await dbTransactions.put(tx);
+    eventBus.broadcast("queue");
+    eventBus.broadcast("transactions");
     return res.status(200).json({ message: "Queue updated", id: tx._id, queueStatus: status });
   } catch (err) {
     if (err.status === 404) return res.status(404).json({ message: "Transaction not found" });

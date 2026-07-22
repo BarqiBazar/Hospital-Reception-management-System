@@ -83,7 +83,10 @@ export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview
           <Field label="Age:" value={t.patient_age != null ? `${t.patient_age}` : ""} w={0.7} />
           <Field label="Sex:" value={sex} w={0.8} />
         </div>
-        <div style={rowGap}><Field label="Father's / Husband's Name:" value={t.patient_father} /></div>
+        <div style={rowGap}>
+          <Field label="Father's / Husband's Name:" value={t.patient_father} w={2} />
+          <Field label="CNIC:" value={t.patient_cnic || ""} w={1.4} />
+        </div>
         <div style={rowGap}>
           <Field label="Monthly OPD Serial No.:" value={t.tokenNumber != null ? `${t.tokenNumber}` : ""} placeholder={autoHint} />
           <Field label="Date:" value={dateStr} w={0.9} />

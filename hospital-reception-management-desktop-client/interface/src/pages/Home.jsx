@@ -1,6 +1,6 @@
 import { useSettings } from "@/hooks/useSettings";
 import { useAuth } from "@/hooks/useAuth";
-import { ReceptionRegistration } from "@/features/feecollection/components/ReceptionRegistration";
+import { RegistrationWorkspace } from "@/features/feecollection/components/RegistrationWorkspace";
 import { OverviewWorkspace } from "@/features/workspace/components/OverviewWorkspace";
 import { MSWorkspace } from "@/features/workspace/components/MSWorkspace";
 
@@ -13,10 +13,10 @@ const SUPERADMIN_ACTIONS = [
   { label: "Revenue Dashboard", sub: "All collections", icon: "pi pi-chart-bar", tone: "#16a34a", path: "/dashboard" },
 ];
 const MS_ACTIONS = [
-  { label: "OPDs", sub: "Departments", icon: "pi pi-building", tone: "#2563eb", path: "/opds" },
-  { label: "Doctors", sub: "Manage doctors", icon: "pi pi-user-plus", tone: "#7c3aed", path: "/doctors" },
-  { label: "Fees & Tests", sub: "Categories / lab tests", icon: "pi pi-tags", tone: "#f59e0b", path: "/visitcategories" },
-  { label: "Revenue Dashboard", sub: "Reports", icon: "pi pi-chart-bar", tone: "#16a34a", path: "/dashboard" },
+  { label: "Registration", sub: "Register / collect fee", icon: "pi pi-id-card", tone: "#2563eb", path: "/registration", perm: "feecollection.create" },
+  { label: "Patients", sub: "Records & history", icon: "pi pi-users", tone: "#7c3aed", path: "/patients", perm: "patients.view" },
+  { label: "Transactions", sub: "All fee records", icon: "pi pi-money-bill", tone: "#0891b2", path: "/transactions", perm: "transactions.view" },
+  { label: "Revenue Dashboard", sub: "Reports", icon: "pi pi-chart-bar", tone: "#16a34a", path: "/dashboard", perm: "financialreports.view" },
 ];
 const ACCOUNTANT_ACTIONS = [
   { label: "Daily Closing", sub: "Reconcile the day's cash", icon: "pi pi-calculator", tone: "#2563eb", path: "/reconciliation" },
@@ -34,16 +34,18 @@ const ROLE_LABELS = {
 
 export default function Home() {
   const { settings } = useSettings();
-  const { isAdmin, staffRole, opdType } = useAuth();
+  const { isAdmin, staffRole, userPermissions } = useAuth();
+  const hasPerm = (p) => { if (!p) return true; const [m, a] = p.split("."); return isAdmin || userPermissions?.[m]?.[a]; };
+  const msActions = MS_ACTIONS.filter((a) => hasPerm(a.perm));
 
   // role resolution: admin account = Super Admin; staff by staffRole.
   const view = isAdmin ? "superadmin" : staffRole || "receptionist";
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
-  // Reception's starting screen IS the registration form for their desk (General / Emergency / Specialist).
+  // Reception's starting screen IS the registration form for their desk(s).
   if (view === "receptionist") {
-    return <ReceptionRegistration deskType={opdType || "general"} />;
+    return <RegistrationWorkspace />;
   }
 
   return (
@@ -66,7 +68,7 @@ export default function Home() {
       {view === "accountant" && (
         <OverviewWorkspace quickActions={ACCOUNTANT_ACTIONS} dimension="byReceptionist" breakdownTitle="Today's cash by receptionist" />
       )}
-      {view === "admin" && <MSWorkspace quickActions={MS_ACTIONS} />}
+      {view === "admin" && <MSWorkspace quickActions={msActions} />}
       {view === "superadmin" && (
         <OverviewWorkspace quickActions={SUPERADMIN_ACTIONS} dimension="byOpd" breakdownTitle="Today's revenue by OPD" />
       )}

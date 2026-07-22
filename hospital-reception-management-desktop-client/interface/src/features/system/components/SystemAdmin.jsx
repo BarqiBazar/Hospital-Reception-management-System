@@ -7,8 +7,9 @@ import { Column } from "primereact/column";
 import { useSystem } from "../hooks/useSystem";
 import { SettingsForm } from "@/features/settings/components/SettingsForm";
 import { CloudSync } from "./CloudSync";
+import { SyncStatus } from "./SyncStatus";
+import { EnvSelector } from "./EnvSelector";
 import { DevicesPanel } from "./DevicesPanel";
-import { BackupPanel } from "./BackupPanel";
 import { PrinterSelector } from "./PrinterSelector";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
@@ -16,10 +17,9 @@ const toISODate = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d
 
 const SECTIONS = [
   { key: "identity", label: "Hospital Identity", icon: "pi pi-building", hint: "Name, contacts, logo" },
-  { key: "data", label: "Data & Backup", icon: "pi pi-database", hint: "Export / restore" },
-  { key: "server", label: "Server & Access", icon: "pi pi-server", hint: "LAN server URL" },
+  { key: "data", label: "Data & Backup", icon: "pi pi-database", hint: "Download / restore" },
+  { key: "server", label: "Server & Sync", icon: "pi pi-server", hint: "LAN URL + CouchDB sync" },
   { key: "printer", label: "Printer", icon: "pi pi-print", hint: "Connection status" },
-  { key: "cloud", label: "Cloud Sync", icon: "pi pi-cloud", hint: "VPS backup" },
   { key: "devices", label: "Devices & Access", icon: "pi pi-desktop", hint: "LAN monitor" },
 ];
 
@@ -153,15 +153,13 @@ export const SystemAdmin = () => {
 
                 <section className="border-t pt-5">
                   <h3 className="font-semibold mb-2 flex items-center gap-2"><i className="pi pi-save" style={{ color: "#2563eb" }} />Backup &amp; Restore</h3>
-                  <p className="text-sm text-gray-500 mb-3">Backup downloads all HRMS core data as a JSON file. Restore merges a backup back in (existing records updated, missing ones inserted).</p>
+                  <p className="text-sm text-gray-500 mb-3">Download saves all HRMS core data as a JSON file you keep safe. Restore merges a backup back in (existing records updated, missing ones inserted). There is no automatic scheduled backup — the live CouchDB sync (see <strong>Server &amp; Sync</strong>) keeps an off-machine copy, and you download a snapshot here whenever you want one.</p>
                   <div className="flex flex-wrap gap-2">
                     <Button label="Download Backup" icon="pi pi-download" onClick={handleBackup} loading={isLoading} />
                     <Button label="Restore from File" icon="pi pi-upload" severity="secondary" outlined onClick={() => fileRef.current?.click()} />
                     <input ref={fileRef} type="file" accept="application/json" onChange={handleRestoreFile} className="hidden" />
                   </div>
                 </section>
-
-                <BackupPanel />
               </div>
 
               <section className="xl:col-span-1">
@@ -175,25 +173,40 @@ export const SystemAdmin = () => {
           )}
 
           {active === "server" && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <div className="space-y-6">
+              {/* Environment selector — pick Local / Test / Production + copy Production → Test */}
               <section>
-                <h3 className="font-semibold mb-2 flex items-center gap-2"><i className="pi pi-server" style={{ color: "#2563eb" }} />Server / Sync URL</h3>
-                <p className="text-sm text-gray-500 mb-3">The server (admin machine) URL reception desks connect to. Current: <strong>{savedServer || "—"}</strong></p>
-                <div className="flex flex-wrap gap-2 items-center">
-                  <InputText value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} placeholder="http://192.168.1.10:8100" className="flex-1 min-w-[14rem]" />
-                  <Button label="Save" icon="pi pi-check" onClick={handleSaveServer} disabled={!serverUrl || serverUrl === savedServer} />
-                </div>
+                <h3 className="font-semibold mb-3 flex items-center gap-2"><i className="pi pi-database" style={{ color: "#2563eb" }} />Environment &amp; Database</h3>
+                <EnvSelector onChanged={async () => setInfo(await getInfo())} />
               </section>
-              <section className="lg:border-l lg:pl-6">
-                <h3 className="font-semibold mb-2 flex items-center gap-2"><i className="pi pi-users" style={{ color: "#2563eb" }} />Users &amp; Roles</h3>
-                <p className="text-sm text-gray-500">Manage receptionist and accountant accounts, roles, departments and permissions under <strong>Staff Management → Add/View Staff</strong>. Printing uses the OS print dialog.</p>
+
+              {/* Live CouchDB sync tracking */}
+              <section className="border-t pt-5">
+                <h3 className="font-semibold mb-3 flex items-center gap-2"><i className="pi pi-sync" style={{ color: "#2563eb" }} />Live CouchDB Sync</h3>
+                <SyncStatus />
               </section>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start border-t pt-5">
+                {/* LAN server URL reception desks connect to */}
+                <section>
+                  <h3 className="font-semibold mb-2 flex items-center gap-2"><i className="pi pi-server" style={{ color: "#2563eb" }} />LAN Server URL</h3>
+                  <p className="text-sm text-gray-500 mb-3">The server (admin machine) URL reception desks connect to. Current: <strong>{savedServer || "—"}</strong></p>
+                  <div className="flex flex-wrap gap-2 items-center">
+                    <InputText value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} placeholder="http://192.168.1.10:8100" className="flex-1 min-w-[14rem]" />
+                    <Button label="Save" icon="pi pi-check" onClick={handleSaveServer} disabled={!serverUrl || serverUrl === savedServer} />
+                  </div>
+                </section>
+                {/* Manual one-shot push to a cloud/VPS CouchDB */}
+                <section className="lg:border-l lg:pl-6">
+                  <h3 className="font-semibold mb-2 flex items-center gap-2"><i className="pi pi-cloud-upload" style={{ color: "#2563eb" }} />Manual Cloud Push</h3>
+                  <p className="text-sm text-gray-500 mb-3">The live sync above runs automatically when a CouchDB target is configured. Use this to push a one-off copy to another cloud/VPS CouchDB on demand.</p>
+                  <CloudSync />
+                </section>
+              </div>
             </div>
           )}
 
           {active === "printer" && <PrinterSelector />}
-
-          {active === "cloud" && <CloudSync />}
           {active === "devices" && <DevicesPanel />}
         </div>
       </div>

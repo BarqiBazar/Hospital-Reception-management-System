@@ -81,29 +81,52 @@ const pruneWindow = (times, now, windowMs) => (times || []).filter((t) => now - 
 /** Pure: is this entry currently locked out? */
 const isLocked = (entry, now) => !!entry && !!entry.lockUntil && entry.lockUntil > now;
 
+// The SERVER host (loopback + the server machine's own LAN IPs) is NEVER rate-limited or locked —
+// a fat-fingered password on the server desk must never lock the admin (and therefore the whole
+// hospital) out. Resolved lazily to avoid any module load-order coupling.
+let _sysState = null;
+const isServerHost = (ip) => {
+  try { _sysState = _sysState || require("./systemState"); return _sysState.isProtectedIp(ip); }
+  catch (e) { return false; }
+};
+
 /**
  * createLoginLimiter({ windowMs, maxAttempts, maxFailures, lockMs }) — Express middleware for the
- * login routes. Counts requests + failed logins (HTTP 401) per client IP; after too many, returns
- * 429 until the lock expires. In-memory (resets on restart), which is appropriate for a single LAN
- * server and needs no external store.
+ * login routes. Counts requests + failed logins (HTTP 401) per client IP; after `maxFailures` failures
+ * it returns 429 until the lock expires OR an admin unlocks it with the passkey. In-memory (resets on
+ * restart), appropriate for a single LAN server. The server host itself is exempt entirely.
+ *
+ * The returned middleware also exposes:
+ *   .unlock(ip)   — clear the lock + failure streak for one IP (used by the passkey-unlock route),
+ *   .lockInfo(ip) — { locked, retryAfterSec } for that IP.
  */
 const createLoginLimiter = (opts = {}) => {
   const windowMs = opts.windowMs || 10 * 60 * 1000;   // 10 minutes
-  const maxAttempts = opts.maxAttempts || 30;          // hard cap on requests/window
-  const maxFailures = opts.maxFailures || 8;           // failed logins before lockout
+  const maxAttempts = opts.maxAttempts || 40;          // hard cap on requests/window (kept above maxFailures)
+  const maxFailures = opts.maxFailures || 8;           // failed logins before lockout — "8 chances"
   const lockMs = opts.lockMs || 15 * 60 * 1000;        // 15 minute lockout
   const store = new Map();
+  const keyOf = (ip) => (ip || "unknown").toString();
+  const lockPayload = (e, now) => ({
+    locked: true,
+    retryAfterSec: Math.max(0, Math.ceil((e.lockUntil - now) / 1000)),
+    canUnlock: true, // an admin passkey can lift the lock immediately (see /login/unlock)
+    message: `Too many login attempts. Enter the admin passkey to unlock now, or wait ${Math.ceil((e.lockUntil - now) / 60000)} minute(s).`,
+  });
 
   const middleware = (req, res, next) => {
     const now = Date.now();
-    const ip = (req._deviceIp || req.ip || req.socket?.remoteAddress || "unknown").toString();
+    const ip = keyOf(req._deviceIp || req.ip || req.socket?.remoteAddress);
+
+    // The server host can never be locked out.
+    if (isServerHost(ip)) return next();
+
     let e = store.get(ip);
     if (!e) { e = { attempts: [], failures: [], lockUntil: 0 }; store.set(ip, e); }
 
     if (isLocked(e, now)) {
-      const mins = Math.ceil((e.lockUntil - now) / 60000);
-      logWarning(`[Security] Login blocked for ${ip} (locked ${mins} more min).`);
-      return res.status(429).json({ message: `Too many login attempts. Try again in about ${mins} minute(s).` });
+      logWarning(`[Security] Login blocked for ${ip} (locked, ${Math.ceil((e.lockUntil - now) / 1000)}s left).`);
+      return res.status(429).json(lockPayload(e, now));
     }
 
     e.attempts = pruneWindow(e.attempts, now, windowMs);
@@ -112,7 +135,7 @@ const createLoginLimiter = (opts = {}) => {
     if (e.attempts.length > maxAttempts) {
       e.lockUntil = now + lockMs;
       logWarning(`[Security] Login rate cap hit for ${ip}; locked ${lockMs / 60000} min.`);
-      return res.status(429).json({ message: `Too many login attempts. Try again in about ${lockMs / 60000} minute(s).` });
+      return res.status(429).json(lockPayload(e, now));
     }
 
     // Count a failure once the response is known (401 = bad credentials).
@@ -133,6 +156,18 @@ const createLoginLimiter = (opts = {}) => {
     next();
   };
   middleware._store = store; // exposed for tests
+  // Clear a lock + failure streak for one IP (passkey unlock).
+  middleware.unlock = (ip) => {
+    const e = store.get(keyOf(ip));
+    if (e) { e.failures = []; e.attempts = []; e.lockUntil = 0; }
+    return true;
+  };
+  // Current lock state for one IP.
+  middleware.lockInfo = (ip) => {
+    const now = Date.now();
+    const e = store.get(keyOf(ip));
+    return isLocked(e, now) ? lockPayload(e, now) : { locked: false };
+  };
   return middleware;
 };
 

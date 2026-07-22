@@ -1,6 +1,7 @@
 const { v4: uuidv4 } = require("uuid");
 const { dbExpenses } = require("../db/config");
 const { logError } = require("../utils/logger");
+const eventBus = require("../utils/eventBus");
 const {
   format,
   startOfDay,
@@ -28,6 +29,7 @@ const createExpense = async (req, res) => {
 
     await dbExpenses.put(expense);
 
+    eventBus.broadcast("expenses");
     res.status(201).json({
       message: "Expense added successfully",
     });
@@ -156,6 +158,7 @@ const updateExpense = async (req, res) => {
     };
 
     await dbExpenses.put(updated);
+    eventBus.broadcast("expenses");
     res.status(200).json({ message: "Expense updated successfully" });
   } catch (err) {
     console.error("Error updating expense:", err);
@@ -184,6 +187,7 @@ const deleteExpense = async (req, res) => {
     }
 
     await dbExpenses.remove(result.rows[0].doc);
+    eventBus.broadcast("expenses");
     res.status(200).json({ message: "Expense deleted successfully" });
   } catch (err) {
     console.error("Error deleting expense:", err);

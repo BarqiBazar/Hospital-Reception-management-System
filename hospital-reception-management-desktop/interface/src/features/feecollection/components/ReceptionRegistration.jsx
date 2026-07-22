@@ -6,6 +6,8 @@ import { Button } from "primereact/button";
 import { Calendar } from "primereact/calendar";
 import { SelectButton } from "primereact/selectbutton";
 import { InputSwitch } from "primereact/inputswitch";
+import { IconField } from "primereact/iconfield";
+import { InputIcon } from "primereact/inputicon";
 import { Dialog } from "primereact/dialog";
 
 import { feeCollectionApi } from "../api/feeCollectionApi";
@@ -18,6 +20,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReceiptModal } from "./ReceiptModal";
 import { OutDoorTicket } from "./OutDoorTicket";
 import { PatientHistorySheet } from "./PatientHistorySheet";
+import { LabTicket } from "./LabTicket";
 
 const SEX_OPTIONS = [{ label: "Male", value: "male" }, { label: "Female", value: "female" }, { label: "Other", value: "other" }];
 const AGE_MODES = [{ label: "Age", value: "age" }, { label: "D.O.B", value: "dob" }];
@@ -34,11 +37,11 @@ const formatPkPhone = (raw) => {
 const isValidPkPhone = (p) => /^03\d{2}-?\d{7}$/.test((p || "").trim());
 
 const emptyForm = {
-  name: "", father: "", gender: "", age: null, dob: null, phone: "", district: "Bagh",
+  name: "", father: "", cnic: "", gender: "", age: null, dob: null, phone: "", district: "Bagh",
   patientType: "", cardNumber: "", cardHolderName: "", cardHolderRelation: "",
-  specialtyName: "", doctorName: "", level: "",
-  // Emergency extras
-  unknown: false, arrival: null, arrivalMode: "", broughtName: "", broughtRelation: "",
+  specialtyName: "", doctorName: "", level: "", tests: [],
+  // Emergency extras (arrival time is the token's save time — no manual picker)
+  unknown: false, arrivalMode: "", broughtName: "", broughtRelation: "",
   mlc: false, mlcStation: "", mlcRef: "",
 };
 
@@ -56,6 +59,7 @@ const DESKS = {
   general: { code: "general", title: "General OPD", opdName: "General OPD" },
   emergency: { code: "emergency", title: "Emergency OPD", opdName: "Emergency OPD" },
   specialist: { code: "specialist", title: "Specialist OPD", opdName: "Specialist OPD" },
+  laboratory: { code: "laboratory", title: "Laboratory OPD", opdName: "Laboratory OPD" },
 };
 
 /**
@@ -68,11 +72,16 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const desk = DESKS[deskType] || DESKS.general;
   const isEmergency = deskType === "emergency";
   const isSpecialist = deskType === "specialist";
+  const isLaboratory = deskType === "laboratory";
+  // Specialist & Laboratory work on patients ALREADY registered (at General OPD): select by ID/search,
+  // no new registration form.
+  const searchOnly = isSpecialist || isLaboratory;
 
   const { settings } = useSettings();
   const opdFee = Number(settings?.opdFee ?? 0);
   const patientTypes = settings?.patientTypes || [];
   const specialtyTypes = settings?.specialtyTypes || [];
+  const labTests = settings?.labTests || [];
   // Private hospitals charge a consultation fee (+ one-time registration fee for new patients).
   const isPrivate = settings?.hospitalType === "private";
   const consultationFee = Number(settings?.consultationFee ?? 0);
@@ -93,6 +102,9 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const [saved, setSaved] = useState(null);
   const [doneBusy, setDoneBusy] = useState(false);
   const [phoneMatches, setPhoneMatches] = useState(null); // patients found on the same phone (dialog)
+  const [showPreview, setShowPreview] = useState(true);    // toggle the side slip preview on/off
+  const [testSearch, setTestSearch] = useState("");        // search within the lab-tests box
+  const [specSearch, setSpecSearch] = useState("");        // search within the specialty box
   const nameRef = useRef(null);
   const formRef = useRef(null);
   const submitRef = useRef(null);
@@ -146,12 +158,6 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [patientTypes, form.patientType, existing]);
-  // Emergency: auto-stamp the arrival time on a fresh form (the clerk can still edit it).
-  useEffect(() => {
-    if (isEmergency && !form.arrival) set({ arrival: new Date() });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isEmergency, form.arrival]);
-
   // Unknown / unidentified emergency patient — fills the name so the ticket can still print.
   const toggleUnknown = (on) => {
     if (on) set({ unknown: true, name: form.name.trim() || "Unknown / Unidentified" });
@@ -161,29 +167,58 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const generalOpd = opds.find((o) => o.kind === "general") || opds[0];
   const emergencyOpd = opds.find((o) => o.kind === "emergency") || generalOpd;
   const specialistOpd = opds.find((o) => /special/i.test(o.name)) || opds.find((o) => o.kind === "other") || generalOpd;
-  const deskOpd = isEmergency ? emergencyOpd : isSpecialist ? specialistOpd : generalOpd;
+  const labOpd = opds.find((o) => /lab/i.test(o.name)) || opds.find((o) => o.kind === "laboratory") || generalOpd;
+  const deskOpd = isEmergency ? emergencyOpd : isSpecialist ? specialistOpd : isLaboratory ? labOpd : generalOpd;
 
   const selectedType = patientTypes.find((t) => t.name === form.patientType);
   const needsCard = !!selectedType?.requiresCard;
   const selectedSpecialty = specialtyTypes.find((x) => x.name === form.specialtyName);
+  // Laboratory: the selected tests (with prices) and their sum.
+  const selectedTests = labTests.filter((t) => (form.tests || []).includes(t.name)).map((t) => ({ name: t.name, price: Number(t.price) || 0 }));
+  const testsTotal = selectedTests.reduce((s, t) => s + t.price, 0);
+  const labFiltered = labTests.filter((t) => !testSearch.trim() || (t.name || "").toLowerCase().includes(testSearch.trim().toLowerCase()));
+  const toggleTest = (name) => set({ tests: (form.tests || []).includes(name) ? form.tests.filter((x) => x !== name) : [...(form.tests || []), name] });
+  const specFiltered = specialtyTypes.filter((x) => !specSearch.trim() || (x.name || "").toLowerCase().includes(specSearch.trim().toLowerCase()));
   // Add the one-time registration fee only for a NEW patient at a private hospital.
   const regFee = isPrivate && !existing ? registrationFee : 0;
   const generalBase = isPrivate ? consultationFee : opdFee;
-  const fee = isEmergency ? 0 : isSpecialist ? Number(selectedSpecialty?.fee || 0) : (generalBase + regFee);
+  const fee = isEmergency ? 0
+    : isSpecialist ? Number(selectedSpecialty?.fee || 0)
+      : isLaboratory ? testsTotal
+        : (generalBase + regFee);
   const shownAge = ageMode === "dob" ? ageFromDob(form.dob) : form.age;
 
   const phoneOk = !form.phone.trim() || isValidPkPhone(form.phone);
-  const canSubmit = !patientBusy && !feeBusy && form.name.trim() && form.patientType && phoneOk
-    && (!needsCard || form.cardNumber.trim())
-    && (!isSpecialist || form.specialtyName)
-    && (!isEmergency || form.level);
+  // What's still missing to submit — also drives the hint under the button so a disabled button is
+  // never a mystery. Emergency is FREE and often for an unidentified patient, so it needs only a name
+  // (or the Unknown toggle) + a triage level — NOT a patient type or card.
+  const missing = [];
+  if (searchOnly) {
+    if (!existing) missing.push("select the patient");
+  } else {
+    if (!form.name.trim()) missing.push("patient name");
+    if (!isEmergency && !form.patientType) missing.push("patient type");
+    if (!isEmergency && needsCard && !form.cardNumber.trim()) missing.push(`${form.patientType || "card"} number`);
+  }
+  if (isSpecialist && !form.specialtyName) missing.push("a specialty");
+  if (isLaboratory && selectedTests.length === 0) missing.push("at least one test");
+  if (isEmergency && !form.level) missing.push("triage level");
+  if (!phoneOk) missing.push("a valid phone (or clear it)");
+  const canSubmit = !patientBusy && !feeBusy && missing.length === 0;
+  // Tells the user exactly what's blocking submission when the button is disabled.
+  const missingHint = (!canSubmit && !patientBusy && !feeBusy && missing.length) ? (
+    <div className="text-xs mt-2 flex items-start gap-1.5" style={{ color: "#b45309" }}>
+      <i className="pi pi-info-circle" style={{ marginTop: 2 }} />
+      <span>To register, add: {missing.join(", ")}.</span>
+    </div>
+  ) : null;
 
   const pickExisting = (p) => {
     if (!p) { setExisting(null); setForm((f) => ({ ...emptyForm, specialtyName: f.specialtyName, doctorName: f.doctorName, level: f.level })); setAgeMode("age"); return; }
     setExisting(p);
     setForm((f) => ({
       ...f,
-      name: p.name || "", father: p.fatherHusbandName || "", gender: p.gender || "",
+      name: p.name || "", father: p.fatherHusbandName || "", cnic: p.cnic || "", gender: p.gender || "",
       age: p.age ?? null, dob: p.dob ? new Date(p.dob) : null, phone: p.phone || "",
       district: p.location?.district || "", patientType: p.patientType || "", cardNumber: p.cardNumber || "",
       cardHolderName: p.cardHolderName || "", cardHolderRelation: p.cardHolderRelation || "",
@@ -192,7 +227,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   };
 
   const buildCategory = () => ({
-    id: null, code: desk.code, billingType: "flat",
+    id: null, code: desk.code, billingType: isLaboratory ? "tests" : "flat",
     name: isSpecialist ? (form.specialtyName || "Specialist OPD") : desk.opdName,
   });
 
@@ -201,6 +236,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     const dob = form.dob ? new Date(form.dob).toISOString().slice(0, 10) : "";
     return {
       patientName: form.name.trim(), patientPhone: form.phone.trim(), fatherHusbandName: form.father.trim(),
+      cnic: form.cnic.trim(),
       gender: form.gender, age, dob,
       location: form.district ? { district: form.district, tehsil: "", unionCouncil: "", village: "" } : (existing?.location || null),
       patientType: form.patientType, cardNumber: needsCard ? form.cardNumber.trim() : "",
@@ -214,11 +250,10 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       category: buildCategory(),
       opd: deskOpd ? { id: deskOpd._id, name: deskOpd.name } : null,
       doctor: isSpecialist && form.doctorName.trim() ? { name: form.doctorName.trim() } : null,
-      fee: { base: fee, tests: [], discount: 0, total: fee },
+      fee: { base: isLaboratory ? 0 : fee, tests: isLaboratory ? selectedTests : [], discount: 0, total: fee },
       paymentMethod: "cash", paymentStatus: isEmergency ? "free" : "paid",
       emergencyLevel: isEmergency ? form.level : undefined,
       ...(isEmergency ? {
-        arrivalAt: form.arrival ? new Date(form.arrival).toISOString() : new Date().toISOString(),
         arrivalMode: form.arrivalMode || "",
         broughtByName: form.broughtName || "",
         broughtByRelation: form.broughtRelation || "",
@@ -261,7 +296,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const patientOptions = results.map((p) => ({ label: `${p.name}${p.patient_id ? ` — ${p.patient_id}` : ""}${p.phone ? ` — ${p.phone}` : ""}`, value: p._id, _p: p }));
 
   const previewTxn = {
-    patient_name: form.name, patient_father: form.father, patient_gender: form.gender,
+    patient_name: form.name, patient_father: form.father, patient_cnic: form.cnic, patient_gender: form.gender,
     patient_age: shownAge, patient_district: form.district, patient_type: form.patientType,
     patient_card: needsCard ? form.cardNumber : "",
     patient_card_holder: needsCard ? form.cardHolderName : "",
@@ -270,46 +305,135 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     category: buildCategory(), opd: { name: deskOpd?.name || desk.opdName },
     doctor: isSpecialist && form.doctorName ? { name: form.doctorName } : null,
     emergencyLevel: isEmergency ? form.level : null,
+    fee: { base: isLaboratory ? 0 : fee, tests: isLaboratory ? selectedTests : [], discount: 0, total: fee },
+    ...(isEmergency ? {
+      arrivalMode: form.arrivalMode, broughtByName: form.broughtName, broughtByRelation: form.broughtRelation,
+      isMLC: form.mlc, mlcStation: form.mlcStation, mlcRef: form.mlcRef,
+    } : {}),
     grandTotal: fee, createdAt: new Date().toISOString(),
   };
-  const Slip = isEmergency ? PatientHistorySheet : OutDoorTicket;
-  const submitLabel = (existing ? "Update & Print " : "Register & Print ") + (isEmergency ? "Sheet" : "Ticket");
+  const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
+  const submitLabel = (searchOnly ? "Collect & Print " : (existing ? "Update & Print " : "Register & Print "))
+    + (isEmergency ? "Sheet" : isLaboratory ? "Lab Slip" : "Ticket");
 
-  const accent = isEmergency ? "#b4413c" : "#2563eb";
+  // Amount-to-collect panel (Specialist fee, Laboratory tests total, or Private General consultation + reg).
+  const amountValue = isSpecialist ? (form.specialtyName ? pkr(fee) : "Select specialty")
+    : isLaboratory ? (selectedTests.length ? pkr(fee) : "Select tests")
+      : pkr(fee);
+  const amountNode = (isSpecialist || isLaboratory || (isPrivate && !isEmergency)) ? (
+    <div className="rounded-lg px-4 py-2.5" style={{ background: "#fff", border: "1px solid #bfdbfe" }}>
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-semibold text-gray-600 flex items-center gap-2"><i className="pi pi-money-bill" style={{ color: "#2563eb" }} /> Amount to collect</span>
+        <span className="text-2xl font-extrabold" style={{ color: "#2563eb" }}>{amountValue}</span>
+      </div>
+      {isLaboratory && selectedTests.length > 0 && (
+        <div className="text-xs text-gray-500 mt-1 text-right">{selectedTests.length} test(s) selected</div>
+      )}
+      {!isSpecialist && !isLaboratory && isPrivate && regFee > 0 && (
+        <div className="text-xs text-gray-500 mt-1 text-right">Consultation {pkr(consultationFee)} + Registration {pkr(regFee)}</div>
+      )}
+    </div>
+  ) : null;
+
+  const accent = isEmergency ? "#b4413c" : isLaboratory ? "#0891b2" : "#2563eb";
   const label = "text-sm font-semibold text-gray-700";
   // Slightly larger, roomier inputs across the form.
   const bigInput = { padding: "0.62rem 0.8rem", fontSize: "0.95rem" };
 
+  // Field column spans. With the preview shown the form is 2 columns; hidden, it's a full-width
+  // 4-column dense grid so everything fits without scrolling.
+  const gridCls = `grid gap-x-4 gap-y-4 mt-4 ${showPreview ? "grid-cols-2" : "grid-cols-4 grid-flow-dense"}`;
+  const fFull = showPreview ? "col-span-2" : "col-span-4"; // whole row (Patient Type, MLC, card number)
+  const fWide = showPreview ? "col-span-2" : "col-span-2"; // full when narrow, half when wide (Name, Sex, Age)
+  const fHalf = "col-span-1";                               // half when narrow, quarter when wide (District, Phone, …)
+
   return (
-    <div className="w-full max-w-[84rem] mx-auto">
+    <div className="w-full max-w-[94rem] mx-auto">
       <div className="mb-4 flex items-center gap-3">
         <span className="flex items-center justify-center h-11 w-11 rounded-xl shrink-0" style={{ background: accent, color: "#fff" }}>
-          <i className={`pi ${isEmergency ? "pi-bolt" : isSpecialist ? "pi-user-plus" : "pi-id-card"}`} style={{ fontSize: "1.25rem" }} />
+          <i className={`pi ${isEmergency ? "pi-bolt" : isSpecialist ? "pi-user-plus" : isLaboratory ? "pi-flask" : "pi-id-card"}`} style={{ fontSize: "1.25rem" }} />
         </span>
         <div className="leading-tight">
-          <div className="text-2xl font-bold">Patient Registration — {desk.title}</div>
-          <div className="text-xs text-gray-500">{isEmergency ? "Free · Patient History Sheet" : "Out-Door Patient Ticket"} · <b>Enter</b> / <b>↓</b> next field, <b>↑</b> back</div>
+          <div className="text-2xl font-bold">{searchOnly ? "Fee Collection" : "Patient Registration"} — {desk.title}</div>
+          <div className="text-xs text-gray-500">{isEmergency ? "Free · Patient History Sheet" : isLaboratory ? "Laboratory Test Slip" : "Out-Door Patient Ticket"} · <b>Enter</b> / <b>↓</b> next field, <b>↑</b> back</div>
         </div>
+        <Button className="ml-auto" size="small" outlined
+          icon={showPreview ? "pi pi-eye-slash" : "pi pi-eye"}
+          label={showPreview ? "Hide preview" : "Show preview"}
+          onClick={() => setShowPreview((v) => !v)} />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
-        {/* ===== LEFT — the form ===== */}
+      <div className={`grid grid-cols-1 gap-6 items-start ${showPreview ? "xl:grid-cols-[1.4fr_1fr]" : ""}`}>
+        {/* ===== LEFT — the form (full width when the preview is hidden) ===== */}
         <div ref={formRef} onKeyDown={handleKey}>
           <div className="card p-6">
-            {/* Returning patient (compact) */}
-            <div className="flex items-center gap-2">
-              <i className="pi pi-search text-gray-400 text-sm shrink-0" />
-              <Dropdown value={existing?._id || null} options={patientOptions}
-                onChange={(e) => pickExisting(patientOptions.find((o) => o.value === e.value)?._p || null)}
-                filter onFilter={(e) => setSearch(e.filter)} placeholder="Returning patient? Search by ID or name"
-                className="flex-1" showClear />
-              {existing && <Button label="New" icon="pi pi-user-plus" text size="small" onClick={() => pickExisting(null)} />}
-            </div>
-            {existing && <div className="mt-1.5 text-xs font-medium flex items-center gap-1.5" style={{ color: "#1e40af" }}><i className="pi pi-pencil" /> Editing existing patient · {existing.patient_id}</div>}
+            {/* Patient search — a fixed scrollable box with a top search bar for the search-only desks;
+                a compact dropdown for the register desks (where a new patient is usually being added). */}
+            {searchOnly ? (
+              <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
+                <div className="p-2" style={{ borderBottom: "1px solid #eef2f6", background: "#f8fafc" }}>
+                  <IconField iconPosition="left" className="w-full block">
+                    <InputIcon className="pi pi-search" />
+                    <InputText value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search patient by ID, name or phone" className="w-full" autoFocus />
+                  </IconField>
+                </div>
+                <div className="overflow-y-auto" style={{ maxHeight: "13rem" }}>
+                  {results.length === 0 ? (
+                    <div className="p-3 text-sm text-gray-400">{search.trim() ? "No registered patient found." : "Type to find a patient registered at the General OPD."}</div>
+                  ) : (
+                    results.map((p) => (
+                      <button key={p._id} type="button" onClick={() => pickExisting(p)}
+                        className="w-full text-left px-3 py-2 flex items-center justify-between hover:bg-blue-50"
+                        style={{ borderBottom: "1px solid #f1f5f9", background: existing?._id === p._id ? "#eff6ff" : "#fff" }}>
+                        <span className="min-w-0">
+                          <span className="font-medium">{p.name}</span>
+                          <span className="block text-xs text-gray-500 truncate">{[p.patient_id, p.phone, p.fatherHusbandName].filter(Boolean).join(" · ") || "—"}</span>
+                        </span>
+                        {existing?._id === p._id && <i className="pi pi-check-circle text-blue-600 shrink-0" />}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-2">
+                  <i className="pi pi-search text-gray-400 text-sm shrink-0" />
+                  <Dropdown value={existing?._id || null} options={patientOptions}
+                    onChange={(e) => pickExisting(patientOptions.find((o) => o.value === e.value)?._p || null)}
+                    filter onFilter={(e) => setSearch(e.filter)}
+                    placeholder="Returning patient? Search by ID or name"
+                    className="flex-1" showClear />
+                  {existing && <Button label="New" icon="pi pi-user-plus" text size="small" onClick={() => pickExisting(null)} />}
+                </div>
+                {existing && <div className="mt-1.5 text-xs font-medium flex items-center gap-1.5" style={{ color: "#1e40af" }}><i className="pi pi-pencil" /> Editing existing patient · {existing.patient_id}</div>}
+              </>
+            )}
 
-            <div className="grid grid-cols-2 gap-x-4 gap-y-4 mt-4">
+            <div className={gridCls}>
+              {/* Specialist / Laboratory: the patient is already registered at the General OPD — pick them
+                  above; there is no new-patient form here. */}
+              {searchOnly && (existing ? (
+                <div className="col-span-full rounded-lg border p-3 flex flex-wrap items-center gap-x-4 gap-y-1" style={{ background: "#f0f9ff", borderColor: "#bfdbfe" }}>
+                  <span className="font-bold text-base">{existing.name}</span>
+                  <span className="text-sm text-gray-500">ID {existing.patient_id}</span>
+                  {existing.fatherHusbandName ? <span className="text-sm text-gray-500">S/O {existing.fatherHusbandName}</span> : null}
+                  {existing.age != null ? <span className="text-sm text-gray-500">{existing.age} yrs</span> : null}
+                  {existing.gender ? <span className="text-sm text-gray-500 capitalize">{existing.gender}</span> : null}
+                  {existing.patientType ? <span className="text-sm text-gray-500">{existing.patientType}</span> : null}
+                  {existing.cnic ? <span className="text-sm text-gray-500">CNIC {existing.cnic}</span> : null}
+                  {existing.phone ? <span className="text-sm text-gray-500">{existing.phone}</span> : null}
+                </div>
+              ) : (
+                <div className="col-span-full rounded-lg border border-dashed p-4 text-center text-sm text-gray-500">
+                  <i className="pi pi-search mr-1" /> Search and select the patient above — they were registered at the General OPD.
+                </div>
+              ))}
+
+              {/* Register desks (General / Emergency): full patient details */}
+              {!searchOnly && (<>
               {/* Key fields span the full width for an easy top-to-bottom flow */}
-              <div className="flex flex-col gap-1.5 col-span-2">
+              <div className={`flex flex-col gap-1.5 ${fWide}`}>
                 <div className="flex items-center justify-between">
                   <label className={label}>Patient Name *</label>
                   {isEmergency && (
@@ -320,11 +444,15 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                 </div>
                 <InputText ref={nameRef} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Full name" className="w-full" style={bigInput} disabled={form.unknown} />
               </div>
-              <div className="flex flex-col gap-1.5 col-span-2">
+              <div className={`flex flex-col gap-1.5 ${fWide}`}>
                 <label className={label}>Father / Husband Name</label>
                 <InputText value={form.father} onChange={(e) => set({ father: e.target.value })} placeholder="Father / husband name" className="w-full" style={bigInput} />
               </div>
-              <div className="flex flex-col gap-1.5 col-span-2">
+              <div className={`flex flex-col gap-1.5 ${fWide}`}>
+                <label className={label}>CNIC <span className="text-gray-400 font-normal">(optional)</span></label>
+                <InputText value={form.cnic} onChange={(e) => set({ cnic: e.target.value })} keyfilter={/[\d-]/} placeholder="99999-9999999-9" className="w-full" style={bigInput} />
+              </div>
+              <div className={`flex flex-col gap-1.5 ${fWide}`}>
                 <label className={label}>Sex</label>
                 <SelectButton value={form.gender} options={SEX_OPTIONS} onChange={(e) => set({ gender: e.value })}
                   pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5" } }} />
@@ -344,7 +472,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                 {form.phone.trim() && !isValidPkPhone(form.phone) ? <small className="text-red-500">Enter an 11-digit mobile, e.g. 0300-1234567</small> : null}
               </div>
 
-              <div className="flex flex-col gap-1.5 col-span-2">
+              <div className={`flex flex-col gap-1.5 ${fWide}`}>
                 <div className="flex items-center justify-between">
                   <label className={label}>Age</label>
                   <SelectButton value={ageMode} options={AGE_MODES} onChange={(e) => e.value && setAgeMode(e.value)} allowEmpty={false} pt={{ button: { className: "py-1 px-3 text-xs" } }} />
@@ -365,8 +493,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               </div>
 
               {/* Patient Type — roomy 3-column grid of equal cards (2 rows for the default 5–6 types) */}
-              <div className="flex flex-col gap-1.5 col-span-2">
-                <label className={label}>Patient Type *</label>
+              <div className={`flex flex-col gap-1.5 ${fFull}`}>
+                <label className={label}>Patient Type {isEmergency ? <span className="text-gray-400 font-normal">(optional)</span> : "*"}</label>
                 <SelectButton value={form.patientType} options={patientTypes.map((t) => ({ label: t.name, value: t.name }))}
                   onChange={(e) => e.value && set({ patientType: e.value, cardNumber: "" })}
                   pt={{
@@ -376,7 +504,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               </div>
               {needsCard && (
                 <>
-                  <div className="flex flex-col gap-1.5 col-span-2">
+                  <div className={`flex flex-col gap-1.5 ${fFull}`}>
                     <label className={label}>{form.patientType} Number *</label>
                     <InputText value={form.cardNumber} onChange={(e) => set({ cardNumber: e.target.value })} placeholder="Card number" className="w-full" style={bigInput} />
                   </div>
@@ -390,34 +518,105 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                   </div>
                 </>
               )}
+              </>)}
               {isSpecialist && (
                 <>
-                  <div className="flex flex-col gap-1.5">
+                  <div className={`flex flex-col gap-1.5 ${fWide}`}>
                     <label className={label}>Specialty *</label>
-                    <Dropdown value={form.specialtyName} options={specialtyTypes.map((x) => ({ label: x.name, value: x.name }))} onChange={(e) => set({ specialtyName: e.value })} placeholder="Select specialty" className="w-full" filter />
+                    {/* Fixed scrollable box: top search + a selectable list of specialties (with fees). */}
+                    <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
+                      <div className="p-2" style={{ borderBottom: "1px solid #eef2f6", background: "#f8fafc" }}>
+                        <IconField iconPosition="left" className="w-full block">
+                          <InputIcon className="pi pi-search" />
+                          <InputText value={specSearch} onChange={(e) => setSpecSearch(e.target.value)} placeholder="Search specialty…" className="w-full" />
+                        </IconField>
+                      </div>
+                      <div className="overflow-y-auto" style={{ maxHeight: "13rem" }}>
+                        {specialtyTypes.length === 0 ? (
+                          <div className="p-3 text-sm text-gray-400">No specialties configured — the Super Admin adds them in Hospital Setup.</div>
+                        ) : specFiltered.length === 0 ? (
+                          <div className="p-3 text-sm text-gray-400">No specialty matches “{specSearch}”.</div>
+                        ) : (
+                          specFiltered.map((sp) => {
+                            const on = form.specialtyName === sp.name;
+                            return (
+                              <button key={sp.name} type="button" onClick={() => set({ specialtyName: sp.name })}
+                                className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-blue-50"
+                                style={{ borderBottom: "1px solid #f1f5f9", background: on ? "#eff6ff" : "#fff" }}>
+                                <span className="flex items-center justify-center h-5 w-5 rounded-full shrink-0"
+                                  style={{ border: `1.5px solid ${on ? "#2563eb" : "#cbd5e1"}` }}>
+                                  {on && <span className="h-2.5 w-2.5 rounded-full" style={{ background: "#2563eb" }} />}
+                                </span>
+                                <span className="flex-1 min-w-0 truncate">{sp.name}</span>
+                                <span className="font-semibold shrink-0">{pkr(sp.fee)}</span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-1.5">
+                  <div className={`flex flex-col gap-1.5 ${fWide}`}>
                     <label className={label}>Doctor Name</label>
                     <InputText value={form.doctorName} onChange={(e) => set({ doctorName: e.target.value })} placeholder="Available doctor's name" className="w-full" style={bigInput} />
                   </div>
                 </>
               )}
+              {isLaboratory && (
+                <div className={`flex flex-col gap-1.5 ${fFull}`}>
+                  <label className={label}>Tests * <span className="text-gray-400 font-normal">— prices set by the Super Admin</span></label>
+                  {/* Fixed scrollable box: top search bar + a checkable, scrollable list of tests. */}
+                  <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
+                    <div className="p-2 flex items-center gap-2" style={{ borderBottom: "1px solid #eef2f6", background: "#f8fafc" }}>
+                      <IconField iconPosition="left" className="flex-1">
+                        <InputIcon className="pi pi-search" />
+                        <InputText value={testSearch} onChange={(e) => setTestSearch(e.target.value)} placeholder="Search tests…" className="w-full" />
+                      </IconField>
+                      <span className="text-xs font-semibold text-gray-500 shrink-0 whitespace-nowrap">{selectedTests.length} selected</span>
+                    </div>
+                    <div className="overflow-y-auto" style={{ maxHeight: "15rem" }}>
+                      {labTests.length === 0 ? (
+                        <div className="p-3 text-sm text-gray-400">No tests configured — the Super Admin adds them in Hospital Setup.</div>
+                      ) : labFiltered.length === 0 ? (
+                        <div className="p-3 text-sm text-gray-400">No tests match “{testSearch}”.</div>
+                      ) : (
+                        labFiltered.map((tst) => {
+                          const on = (form.tests || []).includes(tst.name);
+                          return (
+                            <button key={tst.name} type="button" onClick={() => toggleTest(tst.name)}
+                              className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-blue-50"
+                              style={{ borderBottom: "1px solid #f1f5f9", background: on ? "#eff6ff" : "#fff" }}>
+                              <span className="flex items-center justify-center h-5 w-5 rounded shrink-0"
+                                style={{ border: `1.5px solid ${on ? "#2563eb" : "#cbd5e1"}`, background: on ? "#2563eb" : "#fff" }}>
+                                {on && <i className="pi pi-check text-white" style={{ fontSize: "0.7rem" }} />}
+                              </span>
+                              <span className="flex-1 min-w-0 truncate">{tst.name}</span>
+                              <span className="font-semibold shrink-0">{pkr(tst.price)}</span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                    {selectedTests.length > 0 && (
+                      <div className="flex items-center justify-between px-3 py-2 text-sm font-bold" style={{ borderTop: "1px solid #eef2f6", background: "#f9fafb" }}>
+                        <span>Total ({selectedTests.length})</span><span>{pkr(testsTotal)}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
               {isEmergency && (
                 <>
-                  <div className="flex flex-col gap-1.5 col-span-2">
+                  {/* Full-width when the preview is shown; they pair up only in the wide hidden mode. */}
+                  <div className={`flex flex-col gap-1.5 ${fWide}`}>
                     <label className={label}>Triage Level *</label>
                     <SelectButton value={form.level} options={LEVELS} onChange={(e) => e.value && set({ level: e.value })}
-                      pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5" } }} />
+                      pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5 px-1 whitespace-nowrap" } }} />
                   </div>
-                  <div className="flex flex-col gap-1.5 col-span-2">
-                    <label className={label}>Arrival Date &amp; Time</label>
-                    <Calendar value={form.arrival} onChange={(e) => set({ arrival: e.value })} showTime hourFormat="12" showIcon
-                      dateFormat="dd/mm/yy" maxDate={new Date()} className="w-full" inputStyle={bigInput} />
-                  </div>
-                  <div className="flex flex-col gap-1.5 col-span-2">
+                  <div className={`flex flex-col gap-1.5 ${fWide}`}>
                     <label className={label}>Mode of Arrival</label>
                     <SelectButton value={form.arrivalMode} options={ARRIVAL_MODES} onChange={(e) => set({ arrivalMode: e.value })}
-                      pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5" } }} />
+                      pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5 px-1 text-sm whitespace-nowrap" } }} />
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label className={label}>Brought By <span className="text-gray-400 font-normal">(optional)</span></label>
@@ -427,7 +626,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                     <label className={label}>Relation</label>
                     <InputText value={form.broughtRelation} onChange={(e) => set({ broughtRelation: e.target.value })} placeholder="e.g. Brother, Neighbour" className="w-full" style={bigInput} />
                   </div>
-                  <div className="col-span-2 flex items-center justify-between rounded-lg border p-3" style={{ borderColor: form.mlc ? "#fca5a5" : "#e5e7eb", background: form.mlc ? "#fef2f2" : "#fff" }}>
+                  <div className={`${fFull} flex items-center justify-between rounded-lg border p-3`} style={{ borderColor: form.mlc ? "#fca5a5" : "#e5e7eb", background: form.mlc ? "#fef2f2" : "#fff" }}>
                     <div>
                       <div className="font-semibold text-sm">Medico-Legal Case (MLC)</div>
                       <div className="text-xs text-gray-500">Police case — capture station &amp; reference #</div>
@@ -449,38 +648,40 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                 </>
               )}
             </div>
-          </div>
-        </div>
 
-        {/* ===== RIGHT — compact live preview with the action at the bottom of the slip ===== */}
-        <div className="xl:sticky xl:top-3">
-          <div className="flex items-center gap-2 mb-2 text-sm text-gray-500">
-            <i className="pi pi-eye" /> Live preview
-            <span className="ml-auto text-xs text-gray-400">Serial No. auto-assigned</span>
-          </div>
-          <div className="rounded-xl" style={{ background: "#eef2f6", padding: "16px" }}>
-            <div className="doc-sheet" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 8, padding: "20px 24px" }}>
-              <Slip transaction={previewTxn} preview compact />
-            </div>
-
-            {/* Amount to collect — Specialist (per-specialty fee) and Private General (consultation +
-                registration). Government General OPD's fixed fee stays hidden; Emergency is free. */}
-            {(isSpecialist || (isPrivate && !isEmergency)) && (
-              <div className="rounded-lg px-4 py-2.5 mt-3" style={{ background: "#fff", border: "1px solid #bfdbfe" }}>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-gray-600 flex items-center gap-2"><i className="pi pi-money-bill" style={{ color: "#2563eb" }} /> Amount to collect</span>
-                  <span className="text-2xl font-extrabold" style={{ color: "#2563eb" }}>{isSpecialist ? (form.specialtyName ? pkr(fee) : "Select specialty") : pkr(fee)}</span>
+            {/* When the preview is hidden, the action lives at the bottom of the (full-width) form */}
+            {!showPreview && (
+              <div className="mt-5 pt-4 border-t flex flex-col sm:flex-row sm:items-center gap-3">
+                {amountNode && <div className="sm:flex-1">{amountNode}</div>}
+                <div className={amountNode ? "sm:w-auto sm:min-w-[18rem]" : "sm:max-w-md sm:ml-auto w-full"}>
+                  <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full"
+                    loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
+                  {missingHint}
                 </div>
-                {!isSpecialist && isPrivate && regFee > 0 && (
-                  <div className="text-xs text-gray-500 mt-1 text-right">Consultation {pkr(consultationFee)} + Registration {pkr(regFee)}</div>
-                )}
               </div>
             )}
-            <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full mt-3"
-              loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
           </div>
-          <div className="text-center text-xs text-gray-400 mt-2">The printed copy is full-size with a large area for the doctor.</div>
         </div>
+
+        {/* ===== RIGHT — live preview + action (only when the preview is shown) ===== */}
+        {showPreview && (
+          <div className="xl:sticky xl:top-3">
+            <div className="flex items-center gap-2 mb-2 text-sm text-gray-500">
+              <i className="pi pi-eye" /> Live preview
+              <span className="ml-auto text-xs text-gray-400">Serial No. auto-assigned</span>
+            </div>
+            <div className="rounded-xl" style={{ background: "#eef2f6", padding: "16px" }}>
+              <div className="doc-sheet" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 8, padding: "20px 24px" }}>
+                <Slip transaction={previewTxn} preview compact />
+              </div>
+              {amountNode && <div className="mt-3">{amountNode}</div>}
+              <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full mt-3"
+                loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
+              {missingHint}
+            </div>
+            <div className="text-center text-xs text-gray-400 mt-2">The printed copy is full-size with a large area for the doctor.</div>
+          </div>
+        )}
       </div>
 
       {/* Same-phone prompt — a family can share a number; pick the existing patient or register a new one. */}

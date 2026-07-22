@@ -1,5 +1,6 @@
 const { dbClosings } = require("../db/config");
 const { logError } = require("../utils/logger");
+const eventBus = require("../utils/eventBus");
 
 /**
  * Daily cash closing (accountant day-end reconciliation). Persists ONE record per day per hospital:
@@ -148,6 +149,7 @@ const saveClosing = async (req, res) => {
     }
 
     await dbClosings.put(doc);
+    eventBus.broadcast("closings");
     res.status(200).json({
       message: closing ? `Day ${date} closed` : `Daily closing for ${date} saved`,
       closing: doc,

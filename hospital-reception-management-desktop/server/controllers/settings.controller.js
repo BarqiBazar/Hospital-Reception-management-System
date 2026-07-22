@@ -15,6 +15,8 @@ const withFeeDefaults = (s) => ({
   ...s,
   opdFee: s.opdFee ?? s.hospitalFee ?? 0,
   specialtyTypes: Array.isArray(s.specialtyTypes) ? s.specialtyTypes : [],
+  // Laboratory test catalogue (name + price), set by the Super Admin — used by the Laboratory OPD desk.
+  labTests: Array.isArray(s.labTests) ? s.labTests : [],
   patientTypes: Array.isArray(s.patientTypes) && s.patientTypes.length ? s.patientTypes : DEFAULT_PATIENT_TYPES,
   // Official day-end closing time (24h HH:mm). If the accountant closes before this, a reason is required.
   closingTime: /^([01]\d|2[0-3]):([0-5]\d)$/.test(s.closingTime || "") ? s.closingTime : "18:00",
@@ -271,7 +273,7 @@ const updateFeeConfig = async (req, res) => {
     if (req.user.role !== "admin") {
       return res.status(403).json({ message: "Only the Super Admin can set fees and patient types." });
     }
-    const { opdFee, specialtyTypes, patientTypes } = req.body;
+    const { opdFee, specialtyTypes, patientTypes, labTests } = req.body;
     const key = req.user._id;
 
     const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
@@ -282,6 +284,11 @@ const updateFeeConfig = async (req, res) => {
       doc.specialtyTypes = specialtyTypes
         .map((s) => ({ name: `${s?.name || ""}`.trim(), fee: Number(s?.fee) || 0 }))
         .filter((s) => s.name);
+    }
+    if (Array.isArray(labTests)) {
+      doc.labTests = labTests
+        .map((t) => ({ name: `${t?.name || ""}`.trim(), price: Number(t?.price) || 0 }))
+        .filter((t) => t.name);
     }
     if (Array.isArray(patientTypes)) {
       doc.patientTypes = patientTypes

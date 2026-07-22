@@ -3,6 +3,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { dbStaff } = require("../db/config");
 const { logError, logInfo } = require("../utils/logger");
+const eventBus = require("../utils/eventBus");
 
 // User management is the Super Admin's job only (paper-slip model, 2026-07). The Medical Superintendent
 // no longer creates/edits/deletes accounts. Scope every staff record to the owning hospital admin.
@@ -80,6 +81,7 @@ const createStaffMember = async (req, res) => {
 
     await dbStaff.put(newStaffMember);
 
+    eventBus.broadcast("staff");
     return res.status(201).json({ message: "Staff member created successfully" });
   } catch (err) {
     logError("STAFF CONTROLLER - CREATE STAFF MEMBER: ", err.message);
@@ -324,6 +326,7 @@ const editStaff = async (req, res) => {
 
     // Save the updated staff member to the database
     await dbStaff.put(updatedStaffMember);
+    eventBus.broadcast("staff");
 
     res.status(200).json({
       message: "Staff member updated successfully",
@@ -373,6 +376,7 @@ const deleteStaffMember = async (req, res) => {
 
     await dbStaff.remove(staffMember._id, staffMember._rev);
 
+    eventBus.broadcast("staff");
     res.json({ message: "Staff member deleted successfully" });
   } catch (err) {
     console.error("Error deleting staff member:", err);

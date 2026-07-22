@@ -61,6 +61,8 @@ import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
 import { ReceptionAnalytics } from "./features/workspace/components/ReceptionAnalytics.jsx";
 import { EmergencyDailyReport } from "./features/reports/components/EmergencyDailyReport.jsx";
+import { FinancialReport } from "./features/reports/financialReport/FinancialReport.jsx";
+import { RegistrationWorkspace } from "./features/feecollection/components/RegistrationWorkspace.jsx";
 
 const router = createHashRouter([
   {
@@ -369,6 +371,15 @@ const router = createHashRouter([
             errorElement: <ErrorPage />,
           },
           {
+            path: "/registration",
+            element: (
+              <AuthLayout path="/registration">
+                <RegistrationWorkspace />
+              </AuthLayout>
+            ),
+            errorElement: <ErrorPage />,
+          },
+          {
             path: "/emergency-report",
             element: (
               <AuthLayout path="/emergency-report">
@@ -423,6 +434,14 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/report/salesummary">
                 <SalesSummary />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/report/financial",
+            element: (
+              <AuthLayout path="/report/financial">
+                <FinancialReport />
               </AuthLayout>
             ),
           },

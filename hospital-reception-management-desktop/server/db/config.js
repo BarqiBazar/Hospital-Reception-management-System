@@ -12,30 +12,79 @@ const os = require("os");
 const fs = require("fs");
 const pouchDB = require("pouchdb");
 const { logInfo, logError } = require("../utils/logger");
+const syncTracker = require("../utils/syncTracker");
 
-// CouchDB sync is OPTIONAL. When COUCH_DB_URI is empty/unset the app runs entirely on the local
-// PouchDB (no Docker, no CouchDB required) — this is the default, standalone single-machine mode.
-// Set COUCH_DB_URI (in server/.env or via the Super Admin → System Config cloud sync) to enable
-// LAN/cloud replication; sync then starts automatically with no other code change.
-const COUCH_DB_URI = (process.env.COUCH_DB_URI || "").trim();
+// ----------------------------------------------------------------------------------------------
+// Environment: "local" | "test" | "production". Chosen in the System screen (persisted via
+// utils/envConfig) which takes precedence over HMS_ENV in server/.env; falls back to "test".
+//   local      -> no CouchDB sync (standalone PouchDB only)
+//   test       -> syncs to COUCH_DB_URI_TEST
+//   production -> syncs to COUCH_DB_URI_PROD
+// The environment drives BOTH which CouchDB we sync to AND a separate local data folder, so local,
+// test and production data can never mix on the same machine. A machine never touches production
+// unless it explicitly opts in.
+// ----------------------------------------------------------------------------------------------
+const envConfig = require("../utils/envConfig");
+const RAW_ENV = (envConfig.getOverride() || process.env.HMS_ENV || "test").trim().toLowerCase();
+const HMS_ENV =
+  RAW_ENV === "production" || RAW_ENV === "prod" ? "production" :
+  RAW_ENV === "local" ? "local" : "test";
+const IS_PROD = HMS_ENV === "production";
+const IS_LOCAL = HMS_ENV === "local";
+
+// CouchDB sync is OPTIONAL. In "local" mode (or when no URI resolves) the app runs entirely on the
+// local PouchDB — no Docker, no CouchDB required. Resolution precedence for test/production:
+//   1) the env-specific COUCH_DB_URI_PROD / COUCH_DB_URI_TEST (preferred, set per environment),
+//   2) a legacy single COUCH_DB_URI (back-compat with older .env files).
+const COUCH_DB_URI = IS_LOCAL ? "" : (
+  (IS_PROD ? process.env.COUCH_DB_URI_PROD : process.env.COUCH_DB_URI_TEST) ||
+  process.env.COUCH_DB_URI ||
+  ""
+).trim();
 const SYNC_ENABLED = /^https?:\/\//i.test(COUCH_DB_URI);
 
 // Namespace for HRMS databases on a (possibly shared) CouchDB — keeps HRMS data
 // isolated from the clinic app, which syncs to the un-prefixed database names.
 const DB_PREFIX = "hrms_";
 
-// Set platform-specific database path (isolated from the clinic app's local databases).
-let appDataPath;
+// Local database root (isolated from the clinic app), then a per-environment subfolder.
+let dbRoot;
 if (process.platform === "win32") {
-  appDataPath = path.join(process.env.APPDATA, "hospital-reception-management-system", "server", "databases");
+  dbRoot = path.join(process.env.APPDATA, "hospital-reception-management-system", "server", "databases");
 } else {
   const xdgDataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
-  appDataPath = path.join(xdgDataHome, "hospital-reception-management-system", "server", "databases");
+  dbRoot = path.join(xdgDataHome, "hospital-reception-management-system", "server", "databases");
 }
+const appDataPath = path.join(dbRoot, HMS_ENV);
 
-// Ensure the databases directory exists
+// Ensure the environment's databases directory exists.
 if (!fs.existsSync(appDataPath)) {
   fs.mkdirSync(appDataPath, { recursive: true });
+}
+
+// One-time migration: earlier builds stored the DBs flat in `databases/` (no env subfolder). If we
+// find that legacy layout and this is the TEST env (the legacy data was always test), move the DB
+// folders under `databases/test/` so existing local data is preserved rather than orphaned. Runs
+// before any PouchDB is opened, so the folders aren't locked. Production never inherits legacy data.
+if (HMS_ENV === "test") {
+  try {
+    const LEGACY_DBS = [
+      "staff", "admin", "appointments", "patients", "patients_id", "settings", "transactions",
+      "transactions_ref", "expenses", "expensecategories", "products", "stock", "stockHistory",
+      "refund", "refundRef", "doctor", "opds", "visitcategories", "labtests", "procedures",
+      "locations", "closings",
+    ];
+    for (const name of LEGACY_DBS) {
+      const from = path.join(dbRoot, name);
+      const to = path.join(appDataPath, name);
+      if (fs.existsSync(from) && fs.statSync(from).isDirectory() && !fs.existsSync(to)) {
+        fs.renameSync(from, to);
+        console.log(`[DB] Migrated legacy database "${name}" -> ${HMS_ENV}/`);
+      }
+    }
+  } catch (e) {
+    console.error("[DB] Legacy database migration skipped:", e && e.message ? e.message : e);
+  }
 }
 
 // Initialize PouchDB instances for each database
@@ -80,6 +129,7 @@ function syncDatabase(localDB, remoteDBName) {
 
   try {
     const remoteDB = new pouchDB(`${COUCH_DB_URI}/${DB_PREFIX}${remoteDBName}`);
+    syncTracker.setStatus(remoteDBName, "active");
 
     localDB
       .sync(remoteDB, {
@@ -87,38 +137,39 @@ function syncDatabase(localDB, remoteDBName) {
         retry: true,
       })
       .on("change", (info) => {
-        console.log(`${remoteDBName} sync change`, info);
+        // Feed the live tracker: docs written this batch + docs still pending (when reported).
+        const c = info && info.change ? info.change : {};
+        syncTracker.onChange(remoteDBName, c.docs_written || 0, c.pending);
       })
       .on("paused", (err) => {
-        if (err) {
-          console.log("Sync paused due to an error:", err);
-        } else {
-          console.log("Sync paused: No more changes to sync");
-        }
+        // paused with no error = caught up (nothing left to sync); with error = stalled/retrying.
+        syncTracker.setStatus(remoteDBName, err ? "error" : "paused", err && (err.message || `${err}`));
       })
       .on("active", () => {
-        console.log(`${remoteDBName} sync active`);
+        syncTracker.setStatus(remoteDBName, "active");
       })
       .on("denied", (err) => {
-        console.error(`${remoteDBName} sync denied`, err);
-      })
-      .on("complete", (info) => {
-        console.log(`${remoteDBName} sync complete`, info);
+        syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`));
       })
       .on("error", (err) => {
         // A missing/unreachable CouchDB must never break the local-first app; `retry:true`
-        // keeps trying in the background, so we just log and carry on.
-        console.error(`${remoteDBName} sync error`, err && err.message ? err.message : err);
+        // keeps trying in the background, so we just record it and carry on.
+        syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`));
       });
   } catch (err) {
+    syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`));
     console.error(`${remoteDBName} sync could not start:`, err && err.message ? err.message : err);
   }
 }
 
+// Register the sync target (or "off") with the live tracker so the System → Sync screen can report it.
+syncTracker.setTarget(SYNC_ENABLED ? COUCH_DB_URI : "", HMS_ENV);
+
+console.log(`[DB] Environment: ${HMS_ENV.toUpperCase()} (data dir: ${appDataPath})`);
 if (SYNC_ENABLED) {
   console.log(`[DB] Local PouchDB + CouchDB sync ENABLED → ${COUCH_DB_URI.replace(/\/\/[^@]*@/, "//***@")}`);
 } else {
-  console.log("[DB] Running in LOCAL-ONLY mode (local PouchDB, no CouchDB/Docker required). Set COUCH_DB_URI to enable sync.");
+  console.log("[DB] Running in LOCAL-ONLY mode (local PouchDB, no CouchDB/Docker required). Set COUCH_DB_URI_TEST/PROD to enable sync.");
 }
 
 syncDatabase(dbStaff, "staff");
@@ -145,6 +196,10 @@ syncDatabase(dbClosings, "closings");
 
 
 module.exports = {
+  // Environment + resolved sync target (read-only reporting for the System screens).
+  HMS_ENV,
+  COUCH_DB_URI,
+  SYNC_ENABLED,
   dbAdmin,
   dbStaff,
   dbAppointments,

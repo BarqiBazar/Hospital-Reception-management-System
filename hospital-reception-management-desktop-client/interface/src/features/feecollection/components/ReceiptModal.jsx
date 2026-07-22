@@ -4,6 +4,7 @@ import { Button } from "primereact/button";
 import { printElement } from "@/utils/printReceipt";
 import { OutDoorTicket } from "./OutDoorTicket";
 import { PatientHistorySheet } from "./PatientHistorySheet";
+import { LabTicket } from "./LabTicket";
 
 /**
  * Print module — compact. One official slip (Patient History Sheet for Emergency, else Out-Door Patient
@@ -12,9 +13,11 @@ import { PatientHistorySheet } from "./PatientHistorySheet";
 export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose, onNew, onDone, doneBusy }) => {
   const viewRef = useRef(null);
 
-  const isEmergency = transaction?.category?.code === "emergency";
-  const Slip = isEmergency ? PatientHistorySheet : OutDoorTicket;
-  const docLabel = isEmergency ? "Patient History Sheet" : "Out-Door Patient Ticket";
+  const code = transaction?.category?.code;
+  const isEmergency = code === "emergency";
+  const isLaboratory = code === "laboratory";
+  const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
+  const docLabel = isEmergency ? "Patient History Sheet" : isLaboratory ? "Laboratory Test Slip" : "Out-Door Patient Ticket";
   const printSlip = () => printElement(viewRef.current, docLabel);
 
   if (!transaction) return null;
@@ -33,7 +36,7 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
     >
       {/* Slim action row */}
       <div className="flex items-center gap-2 mb-2.5 flex-wrap">
-        <Button label={isEmergency ? "Print Sheet" : "Print Ticket"} icon="pi pi-print" size="small" onClick={printSlip} autoFocus />
+        <Button label={isEmergency ? "Print Sheet" : isLaboratory ? "Print Lab Slip" : "Print Ticket"} icon="pi pi-print" size="small" onClick={printSlip} autoFocus />
         {onDone && <Button label="Done" icon="pi pi-check" size="small" severity="success" loading={doneBusy} onClick={onDone} />}
         {onNew && <Button label="New" icon="pi pi-plus" size="small" severity="secondary" text onClick={onNew} />}
         <span className="ml-auto text-xs text-gray-400 truncate">{docLabel} · {transaction.receiptNumber || transaction.orderNumber}</span>

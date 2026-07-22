@@ -5,6 +5,7 @@ import { Column } from "primereact/column";
 import { Button } from "primereact/button";
 import { Chart } from "primereact/chart";
 import { useFeeReport } from "../hooks/useFeeReport";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { BrandedLoader } from "@/components";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
 import { pkr, toISODate, Tile, SectionHeader, barDataH, barOptsH } from "@/features/workspace/components/dashboardKit";
@@ -22,6 +23,9 @@ export const RevenueDashboard = () => {
   };
 
   useEffect(() => { load([new Date(), new Date()]); /* eslint-disable-next-line */ }, []);
+
+  // Live refresh: re-pull the current range whenever a fee is recorded on any desk.
+  useLiveRefresh(["transactions", "expenses"], () => load());
 
   const preset = (kind) => {
     const now = new Date();

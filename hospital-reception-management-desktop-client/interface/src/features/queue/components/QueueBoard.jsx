@@ -5,6 +5,7 @@ import { Tag } from "primereact/tag";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { useQueue } from "../hooks/useQueue";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
 const STATUS_TAG = {
@@ -36,10 +37,13 @@ export const QueueBoard = () => {
 
   useEffect(() => {
     load();
-    timer.current = setInterval(load, 10000); // live board — refresh every 10s
+    timer.current = setInterval(load, 30000); // safety-net poll; SSE below drives instant updates
     return () => clearInterval(timer.current);
     // eslint-disable-next-line
   }, []);
+
+  // Instant live updates: refresh the moment any desk records a fee or changes a queue status.
+  useLiveRefresh(["queue", "transactions"], load);
 
   const opdOptions = useMemo(
     () => (data?.opds || []).map((o) => ({ label: `${o.opd.name} (${o.waiting} waiting)`, value: o.opd.id })),

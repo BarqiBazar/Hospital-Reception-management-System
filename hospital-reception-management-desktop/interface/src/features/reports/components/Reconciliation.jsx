@@ -10,6 +10,7 @@ import { Dialog } from "primereact/dialog";
 import { ProgressBar } from "primereact/progressbar";
 import { useFeeReport } from "../hooks/useFeeReport";
 import { useClosing } from "../hooks/useClosing";
+import { ReportShell, FilterField } from "../shared/ReportShell";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { printHTML } from "@/utils/printReceipt";
@@ -359,111 +360,83 @@ export const Reconciliation = () => {
 
   const progressPct = rows.length ? Math.round((confirmedCount / rows.length) * 100) : 0;
 
-  return (
-    <div className="w-full flex flex-col gap-3 xl:h-[calc(100vh-8rem)]">
-      {/* Action bar */}
-      <div className="card p-3 flex flex-wrap items-center gap-3 shrink-0">
-        <div className="flex items-center gap-2 mr-1">
-          <span className="flex items-center justify-center h-9 w-9 rounded-lg shrink-0" style={{ background: "#2563eb", color: "#fff" }}>
-            <i className="pi pi-calculator" />
-          </span>
-          <div className="font-bold leading-tight">Daily Closing</div>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label className="text-xs font-medium text-gray-500">Day</label>
-          <Calendar value={date} onChange={(e) => setDate(e.value)} dateFormat="dd M yy" showButtonBar maxDate={new Date()} />
-        </div>
-        <Button label="Load" icon="pi pi-search" severity="secondary" outlined onClick={load} loading={isLoading} className="mt-4" />
-        <Tag className="mt-4" value={isClosed ? "Closed" : "Open"} severity={isClosed ? "success" : "warning"} icon={isClosed ? "pi pi-lock" : "pi pi-lock-open"} />
-        <div className="ml-auto flex items-center gap-2 mt-4">
-          <Button label="Print" icon="pi pi-print" severity="secondary" text onClick={printClosing} disabled={!rows.length} />
-          <Button label="Export CSV" icon="pi pi-download" severity="secondary" text onClick={exportCsv} disabled={!rows.length} />
-        </div>
+  // ----- LEFT: filters/controls -----
+  const filters = (
+    <>
+      <FilterField label="Day">
+        <Calendar value={date} onChange={(e) => setDate(e.value)} dateFormat="dd M yy" showButtonBar maxDate={new Date()} className="w-full" />
+      </FilterField>
+      <div className="flex gap-2 items-center">
+        <Button label="Load" icon="pi pi-search" severity="secondary" outlined onClick={load} loading={isLoading} className="flex-1" />
+        <Tag value={isClosed ? "Closed" : "Open"} severity={isClosed ? "success" : "warning"} icon={isClosed ? "pi pi-lock" : "pi pi-lock-open"} />
       </div>
+      <FilterField label="Progress">
+        <div className="flex justify-between text-xs text-gray-500 mb-1"><span>Desks confirmed</span><span>{confirmedCount} / {rows.length}</span></div>
+        <ProgressBar value={progressPct} showValue={false} style={{ height: "8px" }} />
+      </FilterField>
+      <div className="rounded-lg p-2 text-xs flex items-center gap-1.5" style={{ background: "#eff6ff", color: "#1e40af" }}>
+        <i className="pi pi-clock" />Official closing <b>{closingTime}</b>{beforeOfficial && !isClosed ? " · early now" : ""}
+      </div>
+    </>
+  );
 
-      {/* Full-width two-column workspace — only the desk list scrolls */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
-        {/* LEFT — desks (one by one) */}
-        <div className="xl:col-span-2 flex flex-col min-h-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 mb-2">
-            <div>
-              <h3 className="font-semibold">Desks — save each one</h3>
-              <p className="text-xs text-gray-500">Enter the counted cash for a desk and press “Save desk”. Do them one at a time.</p>
-            </div>
-            <span className="text-xs text-gray-400">{confirmedCount}/{rows.length} confirmed</span>
-          </div>
-          <div className="flex-1 min-h-0 space-y-3 overflow-visible xl:overflow-y-auto xl:pr-1">
-            {rows.length === 0 ? (
-              <div className="card p-8 text-center text-gray-400">No collections for this day.</div>
-            ) : (
-              rows.map((r) => renderDesk(r))
-            )}
-          </div>
+  // ----- REPORT (hidden by default): the day summary + close controls -----
+  const daySummary = (
+    <div className="card p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <div className="font-semibold">Day Summary</div>
+        <span className="text-xs text-gray-500">{new Date(iso).toDateString()}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 text-sm">
+        <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">System Cash</div><div className="font-bold">{pkr(t.cash)}</div></div>
+        <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">Counted Cash</div><div className="font-bold">{pkr(totalCounted)}</div></div>
+        <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">Net Variance</div><div className={`font-bold ${balanced ? "text-green-600" : totalVariance < 0 ? "text-red-600" : "text-amber-600"}`}>{pkr(totalVariance)}</div></div>
+        <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">Unresolved</div><div className={`font-bold ${unresolvedTotal > 0.5 ? "text-red-600" : "text-green-600"}`}>{pkr(unresolvedTotal)}</div></div>
+      </div>
+      <div className="text-xs text-gray-500">
+        Short <b className="text-red-600">{pkr(shortTotal)}</b> · Excess <b className="text-amber-600">{pkr(excessTotal)}</b> · Digital <b>{pkr(t.digital)}</b> · Card <b>{pkr(t.program)}</b>
+      </div>
+      <div>
+        <label className="text-xs font-medium text-gray-500">Day notes (optional)</label>
+        <InputTextarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} autoResize className="w-full mt-1"
+          placeholder="e.g. Reception One handed Rs 20,000 to MS at 2pm." disabled={isClosed} />
+      </div>
+      {isClosed ? (
+        <div className="space-y-2">
+          <div className="hms-status hms-status--saved"><i className="pi pi-check-circle" /><span>Closed by {saved.closedBy?.name || "—"} · {fmtWhen(saved.closedAt)}</span></div>
+          {saved.earlyClose && <div className="hms-status hms-status--dirty"><i className="pi pi-info-circle" /><span>Closed early. Reason: {saved.earlyReason || "—"}</span></div>}
+          <Button label="Reopen day" icon="pi pi-lock-open" severity="secondary" outlined className="w-full" onClick={reopenDay} loading={isSaving} />
         </div>
+      ) : (
+        <Button label={allConfirmed ? "Close Day" : `Confirm all desks (${confirmedCount}/${rows.length})`}
+          icon="pi pi-lock" className="w-full" onClick={closeDay} disabled={!rows.length || !allConfirmed} loading={isSaving} />
+      )}
+    </div>
+  );
 
-        {/* RIGHT — day summary (does not scroll) */}
-        <div className="min-h-0 xl:overflow-y-auto">
-          <div className="card p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="font-semibold">Day Summary</div>
-              <span className="text-xs text-gray-500">{new Date(iso).toDateString()}</span>
-            </div>
-
-            {/* Progress */}
-            <div>
-              <div className="flex justify-between text-xs text-gray-500 mb-1">
-                <span>Desks confirmed</span><span>{confirmedCount} / {rows.length}</span>
-              </div>
-              <ProgressBar value={progressPct} showValue={false} style={{ height: "8px" }} />
-            </div>
-
-            {/* Totals */}
-            <div className="grid grid-cols-2 gap-2 text-sm">
-              <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">System Cash</div><div className="font-bold">{pkr(t.cash)}</div></div>
-              <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">Counted Cash</div><div className="font-bold">{pkr(totalCounted)}</div></div>
-              <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">Net Variance</div><div className={`font-bold ${balanced ? "text-green-600" : totalVariance < 0 ? "text-red-600" : "text-amber-600"}`}>{pkr(totalVariance)}</div></div>
-              <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">Unresolved</div><div className={`font-bold ${unresolvedTotal > 0.5 ? "text-red-600" : "text-green-600"}`}>{pkr(unresolvedTotal)}</div></div>
-            </div>
-            <div className="text-xs text-gray-500">
-              Short <b className="text-red-600">{pkr(shortTotal)}</b> · Excess <b className="text-amber-600">{pkr(excessTotal)}</b> · Digital <b>{pkr(t.digital)}</b> · Card <b>{pkr(t.program)}</b>
-            </div>
-
-            {/* Official closing time */}
-            <div className="rounded-lg p-2 text-sm flex items-center gap-2" style={{ background: "#eff6ff", color: "#1e40af" }}>
-              <i className="pi pi-clock" />
-              <span>Official closing time <b>{closingTime}</b>{beforeOfficial && !isClosed ? " — closing now counts as early" : ""}</span>
-            </div>
-
-            {/* Notes */}
-            <div>
-              <label className="text-xs font-medium text-gray-500">Day notes (optional)</label>
-              <InputTextarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} autoResize className="w-full mt-1"
-                placeholder="e.g. Reception One handed Rs 20,000 to MS at 2pm." disabled={isClosed} />
-            </div>
-
-            {/* Close / status */}
-            {isClosed ? (
-              <div className="space-y-2">
-                <div className="hms-status hms-status--saved">
-                  <i className="pi pi-check-circle" />
-                  <span>Closed by {saved.closedBy?.name || "—"} · {fmtWhen(saved.closedAt)}</span>
-                </div>
-                {saved.earlyClose && (
-                  <div className="hms-status hms-status--dirty">
-                    <i className="pi pi-info-circle" />
-                    <span>Closed early. Reason: {saved.earlyReason || "—"}</span>
-                  </div>
-                )}
-                <Button label="Reopen day" icon="pi pi-lock-open" severity="secondary" outlined className="w-full" onClick={reopenDay} loading={isSaving} />
-              </div>
-            ) : (
-              <Button
-                label={allConfirmed ? "Close Day" : `Confirm all desks (${confirmedCount}/${rows.length})`}
-                icon="pi pi-lock" className="w-full" onClick={closeDay}
-                disabled={!rows.length || !allConfirmed} loading={isSaving}
-              />
-            )}
+  return (
+    <ReportShell icon="pi pi-calculator" title="Daily Closing"
+      subtitle="Count cash per desk, then close the day" filters={filters}
+      report={daySummary} reportLabel="summary" defaultShowReport={false}
+      actions={<>
+        <Button size="small" text label="Print" icon="pi pi-print" onClick={printClosing} disabled={!rows.length} />
+        <Button size="small" text label="CSV" icon="pi pi-download" onClick={exportCsv} disabled={!rows.length} />
+      </>}>
+      {/* WORK: desks (one by one) */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-semibold">Desks — save each one</h3>
+            <p className="text-xs text-gray-500">Enter the counted cash for a desk and press “Save desk”. Do them one at a time.</p>
           </div>
+          <span className="text-xs text-gray-400">{confirmedCount}/{rows.length} confirmed</span>
+        </div>
+        <div className="space-y-3 overflow-y-auto pr-1" style={{ maxHeight: "calc(100vh - 16rem)" }}>
+          {rows.length === 0 ? (
+            <div className="card p-8 text-center text-gray-400">No collections for this day.</div>
+          ) : (
+            rows.map((r) => renderDesk(r))
+          )}
         </div>
       </div>
 
@@ -484,6 +457,6 @@ export const Reconciliation = () => {
           </div>
         </div>
       </Dialog>
-    </div>
+    </ReportShell>
   );
 };

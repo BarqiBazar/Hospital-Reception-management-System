@@ -2,6 +2,7 @@ const { v4: uuidv4 } = require("uuid");
 const { dbPatients, dbAppointments } = require("../db/config");
 const { generatePatientId } = require("../utils/helpers");
 const { logError } = require("../utils/logger");
+const eventBus = require("../utils/eventBus");
 
 const createPatient = async (req, res) => {
   const patientUUID = uuidv4();
@@ -25,6 +26,7 @@ const createPatient = async (req, res) => {
       patient_id: patientId,
       name: req.body.patientName,
       // Government-hospital registration fields (Phase 4).
+      cnic: req.body.cnic || "",
       fatherHusbandName: req.body.fatherHusbandName || "",
       gender: req.body.gender || "",
       age: rawAge !== undefined && rawAge !== null && rawAge !== "" ? Number(rawAge) || 0 : null,
@@ -47,6 +49,7 @@ const createPatient = async (req, res) => {
     }
 
     await dbPatients.put(patient);
+    eventBus.broadcast("patients");
 
     res.status(201).json({
       message: "Patient created successfully",
@@ -161,7 +164,7 @@ const getPatientById = async (req, res) => {
 };
 const updatePatient = async (req, res) => {
   try {
-    const { id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber, cardHolderName, cardHolderRelation } =
+    const { id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber, cardHolderName, cardHolderRelation, cnic } =
       req.body;
 
     if (!id) {
@@ -204,6 +207,7 @@ const updatePatient = async (req, res) => {
     const updatedPatient = {
       ...patient,
       name: patientName || patient.name,
+      cnic: cnic !== undefined ? cnic : patient.cnic || "",
       phone: patientPhone || patient.phone,
       fatherHusbandName:
         fatherHusbandName !== undefined ? fatherHusbandName : patient.fatherHusbandName || "",
@@ -246,6 +250,7 @@ const updatePatient = async (req, res) => {
     }
     // ------------------------------------------------------------------------
 
+    eventBus.broadcast("patients");
     res.status(200).json({
       message: "Patient updated successfully",
       patient: updatedPatient,
@@ -288,6 +293,7 @@ const deletePatient = async (req, res) => {
 
     // Mark the patient as deleted (soft delete) or delete the document
     await dbPatients.remove(patient._id, patient._rev);
+    eventBus.broadcast("patients");
 
     res.status(200).json({ message: "Patient deleted successfully" });
   } catch (err) {

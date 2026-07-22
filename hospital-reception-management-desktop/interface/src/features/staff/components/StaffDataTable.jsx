@@ -18,8 +18,17 @@ const ROLE_TAG = {
   receptionist: { label: "Receptionist", severity: "warning" },
 };
 
+// OPD desk labels + colours, shown for receptionists so their assigned access is clear at a glance.
+const DESK = {
+  general: { label: "General", color: "#2563eb", bg: "#eff6ff" },
+  emergency: { label: "Emergency", color: "#b4413c", bg: "#fef2f2" },
+  specialist: { label: "Specialist", color: "#7c3aed", bg: "#f5f3ff" },
+  laboratory: { label: "Laboratory", color: "#0891b2", bg: "#ecfeff" },
+};
+
 import { useStaff } from "../hooks/useStaff";
 import { useElectronAuth } from "@/hooks/useElectronAuth";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
@@ -55,6 +64,9 @@ export const StaffDataTable = () => {
   useEffect(() => {
     loadStaff();
   }, []);
+
+  // Live refresh: reflect account changes made on another station immediately.
+  useLiveRefresh("staff", () => loadStaff());
 
   /**
    * Load Staff
@@ -141,6 +153,23 @@ export const StaffDataTable = () => {
   const roleBodyTemplate = (rowData) => {
     const r = ROLE_TAG[rowData.staffRole] || { label: rowData.staffRole || "Staff", severity: "secondary" };
     return <Tag value={r.label} severity={r.severity} />;
+  };
+
+  // Desk / Access — the OPD desk(s) a receptionist is assigned to (single opdType or multiple allowedOpds).
+  const deskChip = (key) => {
+    const d = DESK[key];
+    if (!d) return null;
+    return (
+      <span key={key} className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
+        style={{ color: d.color, background: d.bg, border: `1px solid ${d.color}33` }}>{d.label}</span>
+    );
+  };
+  const accessBodyTemplate = (rowData) => {
+    if (rowData.staffRole !== "receptionist") return <span className="text-gray-300">—</span>;
+    const multi = Array.isArray(rowData.allowedOpds) ? rowData.allowedOpds.filter(Boolean) : [];
+    const keys = multi.length ? multi : (rowData.opdType ? [rowData.opdType] : []);
+    if (!keys.length) return <span className="text-gray-400 text-xs">Not assigned</span>;
+    return <div className="flex flex-wrap gap-1">{keys.map(deskChip)}</div>;
   };
 
   const actionBodyTemplate = (rowData) => (
@@ -232,6 +261,7 @@ export const StaffDataTable = () => {
           <Column field="name" header="Name" sortable />
           <Column field="username" header="Username" />
           <Column header="Role" body={roleBodyTemplate} sortable sortField="staffRole" />
+          <Column header="Desk / Access" body={accessBodyTemplate} />
           <Column field="cnic" header="CNIC" />
           <Column field="contactNumber" header="Contact Number" />
           <Column field="salary" 
