@@ -33,10 +33,19 @@ const getStaffOverview = async (req, res) => {
     const staffRes = await dbStaff.query("staff/byAdminId", { key: adminId, include_docs: true });
     const roster = (staffRes.rows || []).map((r) => r.doc).filter(Boolean);
 
-    // --- the day's fee transactions
-    const txRes = await dbTransactions.query("transactions/byAdminOrStaff", { key: adminId, include_docs: true });
+    // --- the day's fee transactions — DATE-SCOPED via the [adminId, createdAt] index (listByDate).
+    // A one-day pad on each side (plain YYYY-MM-DD keys) absorbs any UTC/local boundary difference; the
+    // exact millisecond window is then applied in memory over that small slice — never a full scan.
+    const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const loKey = dayKey(start - 86400000);
+    const hiKey = dayKey(end + 86400000);
+    const txRes = await dbTransactions.query("transactions/listByDate", {
+      startkey: [adminId, loKey],
+      endkey: [adminId, hiKey + "￿"],
+      reduce: false,
+    });
     const txns = txRes.rows
-      .map((r) => r.doc)
+      .map((r) => r.value)
       .filter((t) => t && t.category && t.status !== "delete" && t.status !== "void")
       .filter((t) => { const ts = new Date(t.createdAt || 0).getTime(); return ts >= start && ts <= end; });
 

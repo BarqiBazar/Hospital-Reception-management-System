@@ -8,6 +8,12 @@ const { logError } = require("../utils/logger");
 const { dbPatients, dbProducts, dbTransactions, dbStock, dbExpenses, dbRefund } = require("../db/config");
 const { createStockHistoryEntry } = require("./stockHistory.controller");
 const eventBus = require("../utils/eventBus");
+const rollup = require("../utils/rollup");
+
+// Drop the affected day's precomputed rollup so reports recompute it fresh on next read (fire-and-forget).
+const invalidateRollup = (adminId, createdAt) => {
+  try { rollup.invalidateDay(adminId, rollup.localDay(createdAt)); } catch (e) { /* non-fatal */ }
+};
 
 // Fee-only OPD transaction (government-hospital model, Phase 6). Replaces the pharmacy sale:
 // no items/stock/products/inventory side-effects. Records a fee against a patient/visit with a
@@ -158,6 +164,7 @@ const createTransaction = async (req, res) => {
     };
 
     await dbTransactions.put(transaction);
+    invalidateRollup(adminId, nowIso);
     // Live-refresh: a new fee affects the queue, transactions list, dashboard, reports & closing.
     eventBus.broadcast("transactions");
     eventBus.broadcast("queue");
@@ -201,10 +208,11 @@ const getAllTransactions = async (req, res) => {
     // Only the requested page of LIGHT rows is materialised, and the total comes from the reduce.
     if (!filter && !handover && sortField === "createdAt" && !ownOnly && !patientId && !date && !startDate && !endDate) {
       const descending = sortOrder === -1;
-      const countResp = await dbTransactions.query(V, {
-        startkey: rangeStart, endkey: rangeEnd, reduce: true,
-      });
-      const totalTransactions = countResp.rows[0]?.value || 0;
+      // Total for pagination: use the DB's own doc_count (O(1)) instead of a full-range `reduce`, which
+      // PouchDB's leveldb adapter re-traverses on EVERY call (≈45s at 250k). doc_count is off only by the
+      // design-doc count (1) — negligible for page numbers, and the page itself is still index-exact.
+      const info = await dbTransactions.info();
+      const totalTransactions = Math.max(0, (info.doc_count || 0) - 1);
 
       const pageResp = await dbTransactions.query(V, {
         reduce: false,
@@ -224,11 +232,20 @@ const getAllTransactions = async (req, res) => {
     // FILTERED PATH: pick the NARROWEST DB-side range first (by patient or by date), so we never load
     // the whole ledger into memory just to throw most of it away. Only the remaining light filters
     // (ownOnly / handover / text search) run in memory, over the already-small result set.
+    const category = (req.query.category || "").trim(); // e.g. "emergency" — read only that category
     let rangeResp;
     if (patientId) {
       // One patient's whole history — a tiny key range on the byPatient index.
       rangeResp = await dbTransactions.query("transactions/byPatient", {
         startkey: [adminId, patientId], endkey: [adminId, patientId, {}], reduce: false,
+      });
+    } else if (category) {
+      // One CATEGORY over a date window — reads only that category's key-range (byCategoryDate index),
+      // so an Emergency/Lab report never scans General/Specialist rows.
+      const lo = date || startDate || "";
+      const hi = date ? date : (endDate || "9999-12-31");
+      rangeResp = await dbTransactions.query("transactions/byCategoryDate", {
+        startkey: [adminId, category, lo], endkey: [adminId, category, hi + "￿"], reduce: false,
       });
     } else if (date) {
       // A single day — [adminId, "YYYY-MM-DD"] … prefix-matches that day's createdAt values.
@@ -297,6 +314,7 @@ const voidTransaction = async (req, res) => {
     tx.voidedAt = new Date().toISOString();
     tx.updatedAt = tx.voidedAt;
     await dbTransactions.put(tx);
+    invalidateRollup(adminId, tx.createdAt);
     eventBus.broadcast("transactions");
     eventBus.broadcast("queue");
 
@@ -388,16 +406,19 @@ const getTransactionsByStatus = async (req, res) => {
     const sortOrder = req.query.sortOrder === "1" ? 1 : -1;
     const filter = (req.query.filter || "").toLowerCase();
 
-    // --- Fetch all transactions for this admin ---
-    const txResp = await dbTransactions.query("transactions/byAdminOrStaff", {
-      key: adminId,
-      include_docs: true,
-      // stale: "update_after", // ⚡ better than stale=false for speed unless you need real-time
+    // --- Read via the primary [adminId, createdAt] index (listByDate). This avoids building/maintaining
+    // a SECOND full-doc index (byAdminOrStaff) over every transaction. Optional date window bounds it.
+    const sd = (req.query.startDate || "").trim();
+    const ed = (req.query.endDate || "").trim();
+    const txResp = await dbTransactions.query("transactions/listByDate", {
+      startkey: [adminId, sd || ""],
+      endkey: [adminId, (ed || "9999-12-31") + "￿"],
+      reduce: false,
     });
 
     // --- Filter by status first ---
     let transactions = txResp.rows
-      .map(r => r.doc)
+      .map(r => r.value)
       .filter(tx => (tx.status || "").toLowerCase() === rawStatus);
 
     // --- Apply filter (search term) ---
@@ -885,19 +906,22 @@ const getTransactionsReport = async (req, res) => {
     const sortOrder = _sortOrder === "1" ? 1 : -1;
     const filter = (_filter || "").toLowerCase();
 
-    // ---- Fetch all transactions ----
-    const txResp = await dbTransactions.query("transactions/byAdminOrStaff", {
-      key: adminId,
-      include_docs: true,
-    });
-
     const startMs = start.getTime();
     const endMs = end.getTime();
+
+    // ---- DATE-SCOPED via the [adminId, createdAt] index — only the window is read, never a full scan.
+    const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const txResp = await dbTransactions.query("transactions/listByDate", {
+      startkey: [adminId, dayKey(startMs - 86400000)],
+      endkey: [adminId, dayKey(endMs + 86400000) + "￿"],
+      reduce: false,
+    });
+
     const allowedStatuses = new Set(["paid", "refund"]);
 
     // ---- Filter by status + date ----
     let transactions = txResp.rows
-      .map(r => r.doc)
+      .map(r => r.value)
       .filter(t => {
         const st = (t?.status || "").toLowerCase();
         if (!allowedStatuses.has(st)) return false;
@@ -1201,14 +1225,16 @@ const calculateTransactionStatistics = async (req, res) => {
     // Admin scope
     const scopeId = req.user.role === "admin" ? req.user._id : req.user.adminId;
 
-    // ---- Fetch all transactions for this admin/staff, then filter by date (inclusive) ----
-    const txResp = await dbTransactions.query("transactions/byAdminOrStaff", {
-      key: scopeId,
-      include_docs: true,
+    // ---- DATE-SCOPED via the [adminId, createdAt] index — only the window is read, never a full scan.
+    const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const txResp = await dbTransactions.query("transactions/listByDate", {
+      startkey: [scopeId, dayKey(startMs - 86400000)],
+      endkey: [scopeId, dayKey(endMs + 86400000) + "￿"],
+      reduce: false,
     });
 
     const transactions = (txResp.rows || [])
-      .map(r => r.doc)
+      .map(r => r.value)
       .filter(tx => {
         const st = (tx?.status || "").toLowerCase();
         if (st === "delete" || st === "void") return false;
@@ -1463,6 +1489,7 @@ const setOutcome = async (req, res) => {
     transaction.outcome = outcome || null;
     transaction.updatedAt = new Date().toISOString();
     await dbTransactions.put(transaction);
+    invalidateRollup(txAdminId, transaction.createdAt);
     return res.status(200).json({ message: "Outcome updated", outcome: transaction.outcome });
   } catch (err) {
     logError("TRANSACTION CONTROLLER - SET OUTCOME: ", err.message);
@@ -1489,6 +1516,7 @@ const setEmergencyLevel = async (req, res) => {
     transaction.emergencyLevel = level || null;
     transaction.updatedAt = new Date().toISOString();
     await dbTransactions.put(transaction);
+    invalidateRollup(txAdminId, transaction.createdAt);
     return res.status(200).json({ message: "Level updated", emergencyLevel: transaction.emergencyLevel });
   } catch (err) {
     logError("TRANSACTION CONTROLLER - SET LEVEL: ", err.message);

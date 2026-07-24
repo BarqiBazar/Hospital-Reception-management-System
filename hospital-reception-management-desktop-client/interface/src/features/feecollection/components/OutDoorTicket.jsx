@@ -1,5 +1,6 @@
 import { useSettings } from "@/hooks/useSettings";
 import { SLIP_LOGO_LEFT, SLIP_LOGO_RIGHT } from "@/assets/slipLogos";
+import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 
 const pkr = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
 // Inline styles only — printed in an offscreen window with no Tailwind.
@@ -125,6 +126,7 @@ export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview
             {settings.receiptFooter}
           </div>
         ) : null}
+        <SlipBrandFooter compact={compact} />
       </div>
     </div>
   );

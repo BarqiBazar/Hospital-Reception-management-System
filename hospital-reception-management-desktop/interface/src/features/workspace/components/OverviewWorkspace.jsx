@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Chart } from "primereact/chart";
 import { useFeeReport } from "@/features/reports/hooks/useFeeReport";
+import { useLedger } from "@/features/reports/hooks/useLedger";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { BrandedLoader } from "@/components";
 import {
@@ -54,8 +56,11 @@ const BreakdownRow = ({ icon = "pi pi-chart-bar", title, rows = [], nameHeader =
  */
 export const OverviewWorkspace = ({ quickActions = [], dimension = "byReceptionist", breakdownTitle = "Today" }) => {
   const { getFeeReport } = useFeeReport();
+  const { getSummary } = useLedger();
+  const navigate = useNavigate();
   const [report, setReport] = useState(null);
   const [trend, setTrend] = useState(null);
+  const [dues, setDues] = useState({ totalOutstanding: 0, owingCount: 0 });
   const [ready, setReady] = useState(false);
 
   const loadAll = async () => {
@@ -73,8 +78,9 @@ export const OverviewWorkspace = ({ quickActions = [], dimension = "byReceptioni
     });
     setReady(true);
   };
-  useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, []);
-  useLiveRefresh(["transactions", "expenses"], loadAll);
+  const loadDues = async () => { const s = await getSummary(); setDues({ totalOutstanding: s?.totalOutstanding || 0, owingCount: s?.owingCount || 0 }); };
+  useEffect(() => { loadAll(); loadDues(); /* eslint-disable-next-line */ }, []);
+  useLiveRefresh(["transactions", "expenses", "closings", "ledger"], () => { loadAll(); loadDues(); });
 
   const t = report?.totals || { revenue: 0, cash: 0, digital: 0, program: 0, visits: 0 };
   const avg = t.visits ? t.revenue / t.visits : 0;
@@ -96,7 +102,7 @@ export const OverviewWorkspace = ({ quickActions = [], dimension = "byReceptioni
             <Tile label="Digital / Bank" value={pkr(t.digital)} tone="#06b6d4" icon="pi pi-credit-card" hint={`${collected ? Math.round((t.digital / collected) * 100) : 0}% of collected`} />
             <Tile label="Health Card" value={pkr(t.program)} tone="#f59e0b" icon="pi pi-id-card" hint="program-paid" />
             <Tile label="Visits" value={t.visits} tone="#a855f7" icon="pi pi-users" />
-            <Tile label="Avg / Visit" value={pkr(avg)} tone="#0ea5e9" icon="pi pi-chart-line" />
+            <Tile label="Employee dues" value={pkr(dues.totalOutstanding)} tone="#dc2626" icon="pi pi-book" hint={dues.owingCount ? `${dues.owingCount} owing · open ledger` : "all clear"} onClick={() => navigate("/ledger")} />
           </div>
 
           {/* Trend + payment mix */}

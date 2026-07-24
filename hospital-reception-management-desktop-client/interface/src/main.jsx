@@ -57,6 +57,8 @@ import ExpenseCategoriesIndex from "./pages/expensecategories/index.jsx";
 import GlobalToastProvider from "./providers/GlobalToastProvider.jsx";
 import CreatePatientPage from "./pages/patients/create.jsx";
 import QueueIndex from "./pages/queue/index.jsx";
+import LedgerPage from "./pages/ledger/index.jsx";
+import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
 import { ReceptionAnalytics } from "./features/workspace/components/ReceptionAnalytics.jsx";
@@ -301,6 +303,22 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/reconciliation">
                 <ReconciliationPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/ledger",
+            element: (
+              <AuthLayout path="/ledger">
+                <LedgerPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/my-ledger",
+            element: (
+              <AuthLayout path="/my-ledger">
+                <MyLedgerPage />
               </AuthLayout>
             ),
           },

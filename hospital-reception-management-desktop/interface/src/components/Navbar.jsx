@@ -170,6 +170,7 @@ export default function Navbar() {
     if (staffRole === "accountant") {
       if (hasPermission("dashboard", "view")) items.push(nav("Home", "pi pi-home", "/"));
       if (hasPermission("reconciliation", "create")) items.push(nav("Daily Closing", "pi pi-calculator", "/reconciliation"));
+      if (hasPermission("reconciliation", "create")) items.push(nav("Employee Ledger", "pi pi-book", "/ledger"));
       if (hasPermission("financialreports", "view")) items.push(nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"));
       if (hasPermission("financialreports", "view")) items.push(nav("Financial Report", "pi pi-file-export", "/report/financial"));
       if (hasPermission("financialreports", "view")) items.push(nav("Emergency Report", "pi pi-bolt", "/emergency-report"));
@@ -190,15 +191,17 @@ export default function Navbar() {
     // Registration tab too — routed to the multi-desk registration workspace.
     if (!isReception && hasPermission("feecollection", "create")) items.push(nav("Registration", "pi pi-id-card", "/registration"));
     if (hasPermission("patients", "view")) items.push(nav("Patients", "pi pi-users", "/patients"));
-    // A receptionist sees only THEIR OWN collections + a personal analytics tab.
+    // A receptionist sees only THEIR OWN collections + a personal analytics tab + their cash ledger.
     if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
     if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
+    if (isReception) items.push(nav("My Ledger", "pi pi-wallet", "/my-ledger"));
 
     const reports = [
       hasPermission("financialreports", "view") && nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"),
       hasPermission("financialreports", "view") && nav("Financial Report", "pi pi-file-export", "/report/financial"),
       hasPermission("financialreports", "view") && nav("Emergency Daily Report", "pi pi-bolt", "/emergency-report"),
       hasPermission("reconciliation", "create") && nav("Daily Closing", "pi pi-calculator", "/reconciliation"),
+      hasPermission("reconciliation", "create") && nav("Employee Ledger", "pi pi-book", "/ledger"),
     ].filter(Boolean);
     if (reports.length) items.push({ label: "Reports", icon: "pi pi-chart-bar", items: reports });
 

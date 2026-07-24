@@ -4,7 +4,7 @@ const jwt = require("jsonwebtoken");
 const { logError, logWarning, logInfo } = require("../utils/logger");
 
 const authenticateToken = async (req, res, next) => {
-  const publicPaths = ["/admin/register", "/admin/login", "/staff/login", "/public/hospital" ];
+  const publicPaths = ["/admin/register", "/admin/login", "/staff/login", "/public/hospital", "/sync-progress" ];
   const validationPath = ["/staff/validate", "/admin/validate"];
 
   if (publicPaths.includes(req.path) || validationPath.includes(req.path)) {

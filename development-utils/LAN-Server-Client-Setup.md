@@ -91,8 +91,13 @@ Windows blocks incoming connections by default. On the **Server PC**, run PowerS
 Administrator**:
 ```powershell
 netsh advfirewall firewall add rule name="HRMS Server 8100" dir=in action=allow protocol=TCP localport=8100
+netsh advfirewall firewall add rule name="HRMS Discovery 8100" dir=in action=allow protocol=UDP localport=8100
 ```
-(To remove later: `netsh advfirewall firewall delete rule name="HRMS Server 8100"`.)
+The **TCP** rule is required (that is the API). The **UDP** rule enables **auto-discovery** — with it, a
+client finds the server instantly on launch with no address to type (see B2). Without the UDP rule the
+app still works; clients just fall back to a slower network scan or a manually entered address.
+(To remove later: `netsh advfirewall firewall delete rule name="HRMS Server 8100"` /
+`... name="HRMS Discovery 8100"`.)
 
 > If clients still can't connect, temporarily test with the firewall off to confirm the firewall is the
 > cause — then re-enable it and keep the rule above.
@@ -121,11 +126,13 @@ netsh advfirewall firewall add rule name="HRMS Server 8100" dir=in action=allow 
 
 ### B2. Point the client at the server
 On the client login screen:
-- **Automatic (default):** the client scans the LAN and fills in the server address itself. You'll see
-  *"Server found on the network"* — nothing more to do.
-- **Manual:** if auto-detect fails, click **"Enter manually"** and type
-  `http://<SERVER-IP>:8100` (the address from step **A3**), then use the **Wi-Fi/detect** button to
-  confirm. The address is remembered for next time.
+- **Automatic (default):** the moment the client opens on the LAN it **broadcasts for the server and
+  auto-connects** to the address the server advertises — nothing to type. It then **remembers** that
+  address, so every later launch connects instantly. (Needs the server's UDP rule from A4; otherwise it
+  falls back to a subnet scan.)
+- **Manual / choosing:** tap **Change** to open the **server dropdown** — it lists every server found on
+  the network, the current one, recent ones, and `localhost`. Pick one, or type `http://<SERVER-IP>:8100`
+  (the address from **A3**). Use the **Wi-Fi** button to re-scan. The choice is saved for next time.
 
 ### B3. Log in
 - Choose **Accountant** or **Receptionist**, enter the **username + password** created in step **A5**,

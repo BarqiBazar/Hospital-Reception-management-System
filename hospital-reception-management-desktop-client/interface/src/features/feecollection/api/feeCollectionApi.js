@@ -33,13 +33,17 @@ export const feeCollectionApi = {
     return response.data;
   },
   // All transactions for one calendar day (for daily reports).
-  getByDate: async (date) => {
-    const response = await apiClient.get(`transactions?date=${encodeURIComponent(date)}&rows=1000&sortField=createdAt&sortOrder=-1`);
+  // Emergency-only for a single day — reads just the emergency key-range (byCategoryDate index), not
+  // every category, and never the whole history. `rows` is generous so a busy day fits in one page.
+  getByDate: async (date, category = "emergency") => {
+    const c = category ? `&category=${encodeURIComponent(category)}` : "";
+    const response = await apiClient.get(`transactions?date=${encodeURIComponent(date)}&rows=2000&sortField=createdAt&sortOrder=-1${c}`);
     return response.data;
   },
-  // All transactions in an inclusive YYYY-MM-DD range (ranged / monthly reports).
-  getByRange: async (startDate, endDate) => {
-    const response = await apiClient.get(`transactions?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}&rows=5000&sortField=createdAt&sortOrder=-1`);
+  // Emergency-only for an inclusive YYYY-MM-DD range (ranged / monthly reports) — category-scoped DB-side.
+  getByRange: async (startDate, endDate, category = "emergency") => {
+    const c = category ? `&category=${encodeURIComponent(category)}` : "";
+    const response = await apiClient.get(`transactions?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}&rows=100000&sortField=createdAt&sortOrder=-1${c}`);
     return response.data;
   },
   // Record an Emergency patient's outcome (sent_home | admitted | referred | expired | "").

@@ -8,6 +8,7 @@ import { Tag } from "primereact/tag";
 import { Button } from "primereact/button";
 import { useStaffOverview } from "@/features/reports/hooks/useStaffOverview";
 import { useFeeReport } from "@/features/reports/hooks/useFeeReport";
+import { useLedger } from "@/features/reports/hooks/useLedger";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { BrandedLoader } from "@/components";
 import {
@@ -28,15 +29,20 @@ const ROLE_TAG = {
  * Medical Superintendent hospital command-centre. Full-width, left/right layout for big screens:
  * the staff presence & workload table on the left, an at-a-glance sidebar (quick actions + presence
  * donut) on the right, and OPD graphs below. Presence is derived from logins + collections.
+ *
+ * `extended` (Super Admin) is a graphs-only view: the staff roster table is replaced by a per-user
+ * workload bar chart, and the bottom row collapses to the Team & Roles mix.
  */
 export const MSWorkspace = ({ quickActions = [], extended = false }) => {
   const navigate = useNavigate();
   const { getStaffOverview } = useStaffOverview();
   const { getFeeReport } = useFeeReport();
+  const { getSummary } = useLedger();
   const [date, setDate] = useState(new Date());
   const [data, setData] = useState(null);
   const [day, setDay] = useState(null);     // selected day's fee totals (payment mix)
   const [trend, setTrend] = useState(null); // 7-day revenue/visits ending on the selected day
+  const [dues, setDues] = useState({ totalOutstanding: 0, owingCount: 0 }); // employee cash owed
 
   const load = async (d = date) => {
     setData(null); setDay(null); setTrend(null);
@@ -56,8 +62,9 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
       visits: daily.map((r) => r?.totals?.visits || 0),
     });
   };
-  useEffect(() => { load(new Date()); /* eslint-disable-next-line */ }, []);
-  useLiveRefresh(["transactions", "expenses"], () => load());
+  const loadDues = async () => { const s = await getSummary(); setDues({ totalOutstanding: s?.totalOutstanding || 0, owingCount: s?.owingCount || 0 }); };
+  useEffect(() => { load(new Date()); loadDues(); /* eslint-disable-next-line */ }, []);
+  useLiveRefresh(["transactions", "expenses", "closings", "ledger"], () => { load(); loadDues(); });
 
   const snap = data?.snapshot || {};
   const staff = data?.staff || [];
@@ -129,28 +136,43 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
             <Tile label="Cash" value={pkr(money.cash)} tone="#0891b2" icon="pi pi-money-bill" />
             <Tile label="Digital / Bank" value={pkr(money.digital)} tone="#06b6d4" icon="pi pi-credit-card" />
             <Tile label="Health Card" value={pkr(money.program)} tone="#f59e0b" icon="pi pi-id-card" hint="program-paid" />
-            <Tile label="Absent" value={snap.absentCount} tone="#ef4444" icon="pi pi-user-minus" />
+            <Tile label="Employee dues" value={pkr(dues.totalOutstanding)} tone="#dc2626" icon="pi pi-book" hint={dues.owingCount ? `${dues.owingCount} owing · view ledger` : "all clear"} onClick={() => navigate("/ledger")} />
             <Tile label="Active OPDs" value={snap.activeOpds} tone="#0ea5e9" icon="pi pi-building" />
           </div>
 
           {/* Row 1 — staff table (2/3) + attendance & quick actions (1/3), equal height */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
             <div className="card p-4 xl:col-span-2 flex flex-col">
-              <SectionHeader icon="pi pi-id-card" title="Staff Presence & Workload" hint={data.isToday ? "Today" : `As of ${data.date}`} />
-              <div className="flex-1">
-                <DataTable value={staff} size="small" stripedRows rowHover paginator={staff.length > 9} rows={9} emptyMessage="No staff found">
-                  <Column header="Staff" body={staffBody} style={{ minWidth: "13rem" }} />
-                  <Column header="Role" body={roleBody} />
-                  <Column field="department" header="Department" body={(r) => r.department || "—"} />
-                  <Column header="Status" body={statusBody} />
-                  <Column header="Login" body={(r) => fmtTime(r.lastLogin)} />
-                  <Column header="Active" body={(r) => r.firstActivity ? `${fmtTime(r.firstActivity)} – ${fmtTime(r.lastActivity)}` : "—"} />
-                  <Column header="Workload" body={workloadBody} />
-                </DataTable>
-              </div>
-              <p className="text-[11px] text-gray-400 mt-2">
-                Presence is derived automatically — a member is <strong>Present</strong> if they logged in {data.isToday ? "today" : "that day"} or handled any collection.
-              </p>
+              <SectionHeader
+                icon={extended ? "pi pi-chart-bar" : "pi pi-id-card"}
+                title="Staff Presence & Workload"
+                hint={data.isToday ? "Today" : `As of ${data.date}`}
+              />
+              {extended ? (
+                /* Super Admin: graphs only — the roster is shown as a workload bar (visits · revenue per user). */
+                <div className="flex-1 flex items-center" style={{ minHeight: 260 }}>
+                  {staffCollections.length
+                    ? <div style={{ height: Math.max(240, staffCollections.length * 42), width: "100%" }}><Chart type="bar" data={barDataH(staffCollections)} options={barOptsH} style={{ height: "100%" }} /></div>
+                    : <div className="w-full text-center text-gray-400 text-sm">No staff collections recorded for this day.</div>}
+                </div>
+              ) : (
+                <>
+                  <div className="flex-1">
+                    <DataTable value={staff} size="small" stripedRows rowHover paginator={staff.length > 9} rows={9} emptyMessage="No staff found">
+                      <Column header="Staff" body={staffBody} style={{ minWidth: "13rem" }} />
+                      <Column header="Role" body={roleBody} />
+                      <Column field="department" header="Department" body={(r) => r.department || "—"} />
+                      <Column header="Status" body={statusBody} />
+                      <Column header="Login" body={(r) => fmtTime(r.lastLogin)} />
+                      <Column header="Active" body={(r) => r.firstActivity ? `${fmtTime(r.firstActivity)} – ${fmtTime(r.lastActivity)}` : "—"} />
+                      <Column header="Workload" body={workloadBody} />
+                    </DataTable>
+                  </div>
+                  <p className="text-[11px] text-gray-400 mt-2">
+                    Presence is derived automatically — a member is <strong>Present</strong> if they logged in {data.isToday ? "today" : "that day"} or handled any collection.
+                  </p>
+                </>
+              )}
             </div>
 
             {/* Sidebar: donut on top, quick actions pinned to the bottom so the card fills evenly */}
@@ -242,19 +264,10 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
             </div>
           </div>
 
-          {/* Row 4 (Super Admin only) — user activity: collections by staff + role mix */}
+          {/* Row 4 (Super Admin only) — team & role mix (staff workload now lives in Row 1 as a graph) */}
           {extended && (
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
-              <div className="card p-4 xl:col-span-2 flex flex-col">
-                <SectionHeader icon="pi pi-users" title="Staff Activity — collections by user"
-                  hint={`${staff.length} accounts · ${snap.presentCount}/${snap.staffTotal} active`} />
-                <div className="flex-1 flex items-center" style={{ minHeight: 220 }}>
-                  {staffCollections.length
-                    ? <div style={{ height: Math.max(200, staffCollections.length * 42), width: "100%" }}><Chart type="bar" data={barDataH(staffCollections)} options={barOptsH} style={{ height: "100%" }} /></div>
-                    : <div className="w-full text-center text-gray-400 text-sm">No staff collections recorded for this day.</div>}
-                </div>
-              </div>
-              <div className="card p-4 xl:col-span-1 flex flex-col">
+            <div className="card p-4 flex flex-col md:flex-row md:items-center gap-6">
+              <div className="flex-shrink-0">
                 <SectionHeader icon="pi pi-id-card" title="Team & Roles" hint={`${staff.length} accounts`} />
                 <div className="relative mx-auto" style={{ height: 170, width: 170 }}>
                   <Chart type="doughnut" data={doughnutData(Object.keys(roleCounts).map((r) => ROLE_TAG[r]?.label || r), Object.values(roleCounts), ROLE_COLORS)} options={doughnutOpts(false)} style={{ height: "100%" }} />
@@ -263,7 +276,9 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
                     <div className="text-[11px] text-gray-400">accounts</div>
                   </div>
                 </div>
-                <div className="space-y-1.5 mt-3">
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="space-y-1.5">
                   {Object.entries(roleCounts).map(([r, c], i) => (
                     <LegendRow key={r} color={ROLE_COLORS[i % ROLE_COLORS.length]} label={ROLE_TAG[r]?.label || r} value={c} total={staff.length} money={false} />
                   ))}

@@ -17,8 +17,13 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
   const isEmergency = code === "emergency";
   const isLaboratory = code === "laboratory";
   const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
-  const docLabel = isEmergency ? "Patient History Sheet" : isLaboratory ? "Laboratory Test Slip" : "Out-Door Patient Ticket";
+  const docLabel = isEmergency ? "Patient History Sheet" : isLaboratory ? "Laboratory Receipt" : "Out-Door Patient Ticket";
   const printSlip = () => printElement(viewRef.current, docLabel);
+
+  // The Lab printout is a narrow thermal RECEIPT, not the A4 government slip — use a receipt-sized sheet.
+  const sheetStyle = isLaboratory
+    ? { background: "#fff", boxShadow: "0 4px 18px rgba(15,23,42,0.12)", borderRadius: 6, padding: "20px 22px", width: "100%", maxWidth: 380 }
+    : { background: "#fff", boxShadow: "0 4px 18px rgba(15,23,42,0.12)", borderRadius: 6, padding: "22px 28px", width: "100%", maxWidth: 660, aspectRatio: "210 / 297", display: "flex", flexDirection: "column" };
 
   if (!transaction) return null;
 
@@ -36,7 +41,7 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
     >
       {/* Slim action row */}
       <div className="flex items-center gap-2 mb-2.5 flex-wrap">
-        <Button label={isEmergency ? "Print Sheet" : isLaboratory ? "Print Lab Slip" : "Print Ticket"} icon="pi pi-print" size="small" onClick={printSlip} autoFocus />
+        <Button label={isEmergency ? "Print Sheet" : isLaboratory ? "Print Receipt" : "Print Ticket"} icon="pi pi-print" size="small" onClick={printSlip} autoFocus />
         {onDone && <Button label="Done" icon="pi pi-check" size="small" severity="success" loading={doneBusy} onClick={onDone} />}
         {onNew && <Button label="New" icon="pi pi-plus" size="small" severity="secondary" text onClick={onNew} />}
         <span className="ml-auto text-xs text-gray-400 truncate">{docLabel} · {transaction.receiptNumber || transaction.orderNumber}</span>
@@ -45,8 +50,7 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
       {/* Preview */}
       <div className="print-backdrop rounded-lg" style={{ background: "#eef2f6", padding: 14, maxHeight: "74vh", overflow: "auto" }}>
         <div id="recipt-content" className="flex justify-center">
-          <div className="doc-sheet" ref={viewRef}
-            style={{ background: "#fff", boxShadow: "0 4px 18px rgba(15,23,42,0.12)", borderRadius: 6, padding: "22px 28px", width: "100%", maxWidth: 660, aspectRatio: "210 / 297", display: "flex", flexDirection: "column" }}>
+          <div className="doc-sheet" ref={viewRef} style={sheetStyle}>
             <Slip transaction={transaction} />
           </div>
         </div>

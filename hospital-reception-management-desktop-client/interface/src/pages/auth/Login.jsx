@@ -1,5 +1,6 @@
-import { useState, useEffect, useContext } from "react";
+import { useState, useEffect, useContext, useMemo } from "react";
 import { InputText } from "primereact/inputtext";
+import { Dropdown } from "primereact/dropdown";
 import { Password } from "primereact/password";
 import { Button } from "primereact/button";
 import { useNavigate } from "react-router-dom";
@@ -40,8 +41,35 @@ export default function Login() {
   const [server, setServer] = useState("");
   const [detecting, setDetecting] = useState(false);
   const [serverStatus, setServerStatus] = useState("idle");
-  const [customServer, setCustomServer] = useState(false);
+  const [customServer, setCustomServer] = useState(false); // reveal the server-address editor
+  const [showServer, setShowServer] = useState(false);     // whole server section hidden by default
+  const [savingServer, setSavingServer] = useState(false);
+  const [discovered, setDiscovered] = useState([]); // servers found on the LAN (for the dropdown)
+  const [recents, setRecents] = useState(() => { try { return JSON.parse(localStorage.getItem("hms_recent_servers") || "[]"); } catch { return []; } });
   const [loading, setLoading] = useState(false);
+
+  const pushRecent = (url) => {
+    const list = [url, ...recents.filter((u) => u !== url)].slice(0, 6);
+    setRecents(list);
+    try { localStorage.setItem("hms_recent_servers", JSON.stringify(list)); } catch { /* ignore */ }
+  };
+
+  // Options for the server dropdown: found on the LAN → the current one → recents → this PC.
+  const serverOptions = useMemo(() => {
+    const seen = new Set();
+    const opts = [];
+    const add = (url, tag) => {
+      const v = normalizeServer(url);
+      if (!v || seen.has(v)) return;
+      seen.add(v);
+      opts.push({ label: tag ? `${v}   ·   ${tag}` : v, value: v });
+    };
+    discovered.forEach((u) => add(u, "found"));
+    if (server) add(server, "current");
+    recents.forEach((u) => add(u, "recent"));
+    add("http://localhost:8100", "this PC");
+    return opts;
+  }, [discovered, server, recents]);
 
   // Lockout after too many failed attempts: { until } epoch-ms. The server host is never locked; a
   // locked desk can unlock instantly with the admin passkey, or wait out the countdown.
@@ -77,21 +105,57 @@ export default function Login() {
     } finally { setUnlocking(false); }
   };
 
+  // Persist the server IP right away so the desk keeps connecting to it without re-entry. The field is
+  // hidden by default and only revealed via the toggle; saving collapses it back to the read-only view.
+  const saveServer = async () => {
+    const url = normalizeServer(server);
+    if (!url) {
+      showGlobalToast({ severity: "warn", summary: "Enter an address", detail: "Type the server IP address first." });
+      return;
+    }
+    setSavingServer(true);
+    try {
+      await window.electronAPI?.saveServerUrl?.(url);
+      setServer(url);
+      pushRecent(url);
+      setServerStatus("saved");
+      setCustomServer(false);
+      showGlobalToast({ severity: "success", summary: "Server saved", detail: `This desk will connect to ${url}` });
+    } catch {
+      showGlobalToast({ severity: "error", summary: "Could not save", detail: "Failed to save the server address." });
+    } finally {
+      setSavingServer(false);
+    }
+  };
+
   const detect = async () => {
     setDetecting(true);
     setServerStatus("detecting");
     try {
-      const res = await window.electronAPI?.discoverServer?.();
-      if (res?.url) {
-        setServer(res.url);
-        setServerStatus(res.self ? "self" : "found");
+      // Prefer the multi-server scan (fills the dropdown); fall back to the single-result discovery.
+      // When a server is found, remember it so the desk auto-connects on the next launch (zero-config).
+      const remember = async (url) => { try { await window.electronAPI?.saveServerUrl?.(url); } catch { /* ignore */ } pushRecent(url); };
+      if (window.electronAPI?.discoverServers) {
+        const r = await window.electronAPI.discoverServers();
+        const list = r?.servers || [];
+        setDiscovered(list);
+        if (list.length) { setServer(list[0]); setServerStatus("saved"); await remember(list[0]); }
+        else { setServerStatus(r?.self ? "self" : "notfound"); setCustomServer(true); setShowServer(true); }
       } else {
-        setServerStatus("notfound");
-        setCustomServer(true);
+        const res = await window.electronAPI?.discoverServer?.();
+        if (res?.url) {
+          setDiscovered([res.url]);
+          setServer(res.url);
+          setServerStatus("saved");
+          await remember(res.url);
+        } else {
+          setServerStatus("notfound");
+          setCustomServer(true); setShowServer(true);
+        }
       }
     } catch {
       setServerStatus("notfound");
-      setCustomServer(true);
+      setCustomServer(true); setShowServer(true);
     } finally {
       setDetecting(false);
     }
@@ -231,27 +295,64 @@ export default function Login() {
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-        {/* Server address — only a reception desk needs it (the server itself is local). */}
+        {/* Server address — only a reception desk needs it (the server itself is local). The whole
+            section is HIDDEN by default (the desk auto-connects to its saved server); a small toggle
+            reveals the current server + the editor to change it. */}
         {!stationIsServer && (
           <div>
-            <div className="flex gap-2">
-              <InputText
-                id="server"
-                value={server}
-                onChange={(e) => setServer(e.target.value)}
-                placeholder="Server address"
-                className="w-full"
-              />
-              <Button
-                type="button"
-                icon={detecting ? "pi pi-spin pi-spinner" : "pi pi-wifi"}
-                tooltip="Find server automatically"
-                tooltipOptions={{ position: "bottom" }}
-                onClick={detect}
-                disabled={detecting}
-                outlined
-              />
-            </div>
+            {!showServer ? (
+              <button type="button" onClick={() => setShowServer(true)}
+                className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-blue-600 transition-colors">
+                <i className="pi pi-cog" /> Server settings <i className="pi pi-angle-down" />
+              </button>
+            ) : !customServer ? (
+              <div className="flex items-center gap-2 rounded-lg px-3 py-2" style={{ background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <i className={serverStatusUI?.icon || "pi pi-server"} style={{ color: serverStatusUI?.color || "#64748b" }} />
+                <div className="leading-tight min-w-0">
+                  <div className="text-[11px] text-gray-500">Server</div>
+                  <div className="text-sm font-semibold truncate" style={{ color: "#0f172a" }}>{normalizeServer(server) || "Not set"}</div>
+                </div>
+                <Button type="button" label="Change" icon="pi pi-pencil" size="small" text
+                  className="ml-auto whitespace-nowrap" onClick={() => setCustomServer(true)} />
+                <Button type="button" icon="pi pi-angle-up" size="small" text severity="secondary"
+                  tooltip="Hide" tooltipOptions={{ position: "top" }} onClick={() => setShowServer(false)} />
+              </div>
+            ) : (
+              <div className="rounded-lg px-3 py-3" style={{ background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div className="text-[11px] font-semibold text-gray-500 mb-1.5">Choose the server</div>
+                <div className="flex gap-2">
+                  <Dropdown
+                    id="server"
+                    value={server || null}
+                    options={serverOptions}
+                    onChange={(e) => setServer(e.value)}
+                    editable
+                    filter
+                    placeholder="Select a server or type its address"
+                    emptyMessage="No servers found yet — tap the Wi-Fi button to scan"
+                    className="w-full"
+                  />
+                  <Button
+                    type="button"
+                    icon={detecting ? "pi pi-spin pi-spinner" : "pi pi-wifi"}
+                    tooltip="Scan the network for servers"
+                    tooltipOptions={{ position: "bottom" }}
+                    onClick={detect}
+                    disabled={detecting}
+                    outlined
+                  />
+                </div>
+                {serverStatusUI && (
+                  <div className="flex items-center gap-2 mt-1.5 text-[11px]" style={{ color: serverStatusUI.color }}>
+                    <i className={serverStatusUI.icon} /> {serverStatusUI.text}
+                  </div>
+                )}
+                <div className="flex gap-2 mt-2">
+                  <Button type="button" label="Save" icon="pi pi-check" size="small" loading={savingServer} onClick={saveServer} />
+                  <Button type="button" label="Cancel" icon="pi pi-times" size="small" text severity="secondary" onClick={() => setCustomServer(false)} />
+                </div>
+              </div>
+            )}
           </div>
         )}
 

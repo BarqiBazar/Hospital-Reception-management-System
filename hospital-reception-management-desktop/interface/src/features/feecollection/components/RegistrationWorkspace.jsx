@@ -3,7 +3,7 @@ import { SelectButton } from "primereact/selectbutton";
 import { useAuth } from "@/hooks/useAuth";
 import { ReceptionRegistration } from "./ReceptionRegistration";
 
-const DESK_LABELS = { general: "General OPD", emergency: "Emergency", specialist: "Specialist OPD", laboratory: "Laboratory OPD" };
+const DESK_LABELS = { general: "General OPD", emergency: "Emergency", specialist: "Specialist OPD", laboratory: "Laboratory" };
 const VALID = ["general", "emergency", "specialist", "laboratory"];
 
 /**

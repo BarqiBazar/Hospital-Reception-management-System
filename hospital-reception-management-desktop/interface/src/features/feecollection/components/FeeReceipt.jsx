@@ -1,4 +1,5 @@
 import { useSettings } from "@/hooks/useSettings";
+import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 
 const pkr = (n) =>
   new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
@@ -139,6 +140,7 @@ export const FeeReceipt = ({ transaction, settings: settingsOverride }) => {
       <div style={{ fontSize: 9.5, textAlign: "center", color: "#555", marginTop: 3, fontStyle: "italic" }}>
         {settings?.invoiceFooter || "This is a computer-generated receipt."}
       </div>
+      <SlipBrandFooter mono />
     </div>
   );
 };

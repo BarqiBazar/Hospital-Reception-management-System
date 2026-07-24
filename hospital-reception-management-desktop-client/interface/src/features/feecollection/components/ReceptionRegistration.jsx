@@ -59,7 +59,7 @@ const DESKS = {
   general: { code: "general", title: "General OPD", opdName: "General OPD" },
   emergency: { code: "emergency", title: "Emergency OPD", opdName: "Emergency OPD" },
   specialist: { code: "specialist", title: "Specialist OPD", opdName: "Specialist OPD" },
-  laboratory: { code: "laboratory", title: "Laboratory OPD", opdName: "Laboratory OPD" },
+  laboratory: { code: "laboratory", title: "Laboratory", opdName: "Laboratory" },
 };
 
 /**
@@ -314,7 +314,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   };
   const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
   const submitLabel = (searchOnly ? "Collect & Print " : (existing ? "Update & Print " : "Register & Print "))
-    + (isEmergency ? "Sheet" : isLaboratory ? "Lab Slip" : "Ticket");
+    + (isEmergency ? "Sheet" : isLaboratory ? "Lab Receipt" : "Ticket");
 
   // Amount-to-collect panel (Specialist fee, Laboratory tests total, or Private General consultation + reg).
   const amountValue = isSpecialist ? (form.specialtyName ? pkr(fee) : "Select specialty")
@@ -463,7 +463,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                 <label className={label}>District</label>
                 {/* Editable: pick a listed district, or just type any other place if it isn't in the list. */}
                 <Dropdown value={form.district} options={DISTRICTS.map((d) => ({ label: d, value: d }))}
-                  onChange={(e) => set({ district: e.value })} editable placeholder="Select or type" showClear className="w-full" inputStyle={bigInput} />
+                  onChange={(e) => set({ district: e.value })} editable placeholder="Select or type" showClear className="w-full" pt={{ input: { style: bigInput } }} />
               </div>
               <div className="flex flex-col gap-1.5">
                 <label className={label}>Phone <span className="text-gray-400 font-normal">(optional)</span></label>

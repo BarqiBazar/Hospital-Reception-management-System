@@ -98,6 +98,15 @@ const transactionDesignDoc = {
         }
       }.toString(),
     },
+    // Category-scoped by date. Keyed [adminId, category.code, createdAt] so a report for ONE category
+    // (e.g. Emergency) reads only that category's key-range for the window — never all transactions.
+    byCategoryDate: {
+      map: function (doc) {
+        if (!doc._deleted && doc.adminId && doc.createdAt && doc.category && doc.category.code) {
+          emit([doc.adminId, doc.category.code, doc.createdAt], doc);
+        }
+      }.toString(),
+    },
   },
 };
 

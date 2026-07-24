@@ -78,6 +78,27 @@ const getAllPatients = async (req, res) => {
     const sortOrder = req.query.sortOrder === "1" ? 1 : -1; // 1 for ascending, -1 for descending
     const filter = req.query.filter?.toLowerCase() || ""; // Global filter value
 
+    // FAST PATH: default list (sorted by patient_id, no search) → page DB-side via the [adminId,
+    // patient_id] index. Only the requested page of docs is materialised; total comes from doc_count.
+    // Never loads the whole patient table into memory (the old byAdminOrStaff + slice pattern).
+    if (!filter && sortField === "patient_id") {
+      const descending = sortOrder === -1; // default: newest (highest P-number) first
+      const info = await dbPatients.info();
+      const patientsCount = Math.max(0, (info.doc_count || 0) - 1); // minus the single design doc
+      const pageResp = await dbPatients.query("patients/byPatientRef", {
+        include_docs: true,
+        reduce: false,
+        startkey: descending ? [key, {}] : [key],
+        endkey: descending ? [key] : [key, {}],
+        descending,
+        skip: page * rows,
+        limit: rows,
+      });
+      const patients = pageResp.rows.map((r) => r.doc).filter(Boolean);
+      return res.status(200).json({ patients, patientsCount });
+    }
+
+    // FILTERED / other-sort PATH: falls back to an in-memory pass (kept for search + non-default sorts).
     const response = await dbPatients.query("patients/byAdminOrStaff", {
       key: key,
       include_docs: true,

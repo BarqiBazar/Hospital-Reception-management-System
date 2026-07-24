@@ -1,14 +1,18 @@
 import { useSettings } from "@/hooks/useSettings";
-import { SLIP_LOGO_LEFT, SLIP_LOGO_RIGHT } from "@/assets/slipLogos";
+import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 
-const pkr = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
-const SANS = "'Segoe UI','Arial','Helvetica',sans-serif";
-const auto = { color: "#64748b", fontStyle: "italic", fontWeight: 500 };
+// Compact monospace "thermal receipt" look (same family as the OPD FeeReceipt). All styling is INLINE —
+// the app prints this HTML in an offscreen window with no Tailwind, so classes would not apply.
+const MONO = '"Consolas", "Courier New", monospace';
+const rule = (style = "solid") => ({ borderTop: `1px ${style} #000`, margin: "6px 0" });
+const th = { fontSize: 10.5, fontWeight: 700, textTransform: "uppercase", padding: "2px 4px", border: "1px solid #999" };
+const td = { fontSize: 11, padding: "3px 4px", border: "1px solid #bbb" };
 
 /**
- * LABORATORY TEST SLIP — same government-form style as the Out-Door Patient Ticket. Shows the patient
- * (found by ID at the Lab desk), the selected tests with their prices, and the total. Full A4 page for
- * print; `compact` shrinks it for the on-screen preview.
+ * LABORATORY RECEIPT — narrow, monospace receipt (NOT the A4 government slip). It is a government
+ * hospital hand-off: it lists ONLY the ordered test names — no results, and no fees on the patient
+ * copy (test prices stay on the transaction and are shown to the receptionist on-screen only).
+ * `compact` shrinks it for the on-screen preview; `preview` shows "assigned on register" hints.
  */
 export const LabTicket = ({ transaction, settings: settingsOverride, preview = false, compact = false }) => {
   const { settings: ctxSettings } = useSettings();
@@ -16,112 +20,89 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
   if (!transaction) return null;
   const t = transaction;
 
-  const s = compact
-    ? { base: 10, line: 1.45, title: 12.5, badge: 10.5, lbl: 9.5, val: 10, minH: 14, gap: 4, sec: 8.5, logo: 30, cell: "5px 7px" }
-    : { base: 11, line: 1.5, title: 16, badge: 12.5, lbl: 10.5, val: 11, minH: 16, gap: 4, sec: 9, logo: 46, cell: "6px 9px" };
-
-  const lbl = { fontSize: s.lbl, fontWeight: 700, whiteSpace: "nowrap", color: "#111" };
-  const val = { borderBottom: "1px solid #111", flex: 1, minHeight: s.minH, padding: "0 5px", fontWeight: 600, fontSize: s.val };
-  const Field = ({ label, value, placeholder, w }) => (
-    <div style={{ display: "flex", alignItems: "flex-end", gap: 6, flex: w || 1 }}>
-      <span style={lbl}>{label}</span>
-      <span style={{ ...val, ...(value ? {} : (placeholder ? auto : {})) }}>{value || placeholder || " "}</span>
-    </div>
-  );
-
   const created = t.createdAt ? new Date(t.createdAt) : new Date();
-  const dateStr = created.toLocaleDateString("en-PK", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const dateStr = created.toLocaleString("en-PK", { day: "numeric", month: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
   const sex = t.patient_gender ? t.patient_gender[0].toUpperCase() + t.patient_gender.slice(1) : "";
-  const autoHint = preview ? "assigned on register" : "";
-  const rowGap = { display: "flex", gap: 16, marginBottom: s.gap };
-  const fullPage = !compact;
+  const autoHint = preview ? "on register" : "—";
+  const contacts = [settings?.clinicContactNumber, settings?.clinicSecondContactNumber].filter(Boolean).join("  •  ");
+  const logo = typeof settings?.logo === "string" && settings.logo.startsWith("data:") ? settings.logo : null;
 
   const tests = Array.isArray(t.fee?.tests) ? t.fee.tests : [];
-  const total = Number(t.grandTotal ?? t.fee?.total ?? tests.reduce((a, x) => a + (Number(x.price) || 0), 0)) || 0;
-  const th = { border: "1px solid #111", padding: s.cell, fontSize: s.sec, fontWeight: 700, background: "#f1f5f9" };
-  const td = { border: "1px solid #111", padding: s.cell, fontSize: s.val };
+  const base = compact ? 0.94 : 1; // gentle shrink for the small preview
 
   return (
-    <div style={{
-      fontFamily: SANS, color: "#111", width: "100%", maxWidth: "100%", margin: "0 auto",
-      fontSize: s.base, lineHeight: s.line,
-      ...(fullPage ? { minHeight: "100%", display: "flex", flexDirection: "column" } : {}),
-    }}>
-      {/* TOP — header + patient */}
-      <div style={{ flexShrink: 0 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <img src={SLIP_LOGO_LEFT} alt="" style={{ height: s.logo, width: "auto", objectFit: "contain" }} />
-          <div style={{ flex: 1, textAlign: "center" }}>
-            <div style={{ fontSize: s.title, fontWeight: 800, letterSpacing: "0.1em" }}>LABORATORY TEST SLIP</div>
-            <div style={{ fontSize: s.sec, fontWeight: 600, color: "#333" }}>Government of Pakistan</div>
-          </div>
-          <img src={SLIP_LOGO_RIGHT} alt="" style={{ height: s.logo, width: "auto", objectFit: "contain" }} />
-        </div>
-        <div style={{ textAlign: "center", marginTop: 2 }}>
-          <div style={{ display: "inline-block", border: "2px solid #111", padding: compact ? "0px 12px" : "2px 20px", fontSize: s.badge, fontWeight: 800, letterSpacing: "0.06em" }}>LABORATORY OPD</div>
-          {settings?.clinicName ? <div style={{ fontSize: s.lbl, fontWeight: 600, marginTop: 3 }}>{settings.clinicName}</div> : null}
-        </div>
-        <div style={{ borderTop: "2px solid #111", margin: `${compact ? 6 : 9}px 0` }} />
-
-        <div style={rowGap}>
-          <Field label="District:" value={t.patient_district || settings?.clinicLocation || ""} />
-          <Field label="Patient ID:" value={t.patient_ref || ""} placeholder={autoHint} />
-        </div>
-        <div style={rowGap}>
-          <Field label="Name:" value={t.patient_name} w={2.2} />
-          <Field label="Age:" value={t.patient_age != null ? `${t.patient_age}` : ""} w={0.7} />
-          <Field label="Sex:" value={sex} w={0.8} />
-        </div>
-        <div style={rowGap}>
-          <Field label="Father's / Husband's Name:" value={t.patient_father} w={2} />
-          <Field label="CNIC:" value={t.patient_cnic || ""} w={1.5} />
-        </div>
-        <div style={rowGap}>
-          <Field label="Lab No.:" value={t.tokenNumber != null ? `${t.tokenNumber}` : ""} placeholder={autoHint} />
-          <Field label="Date:" value={dateStr} w={0.9} />
-        </div>
+    <div style={{ fontFamily: MONO, color: "#000", fontSize: 11 * base, lineHeight: 1.35, width: "100%", maxWidth: 340, margin: "0 auto" }}>
+      {/* Header */}
+      <div style={{ textAlign: "center" }}>
+        {logo ? <img src={logo} alt="" style={{ height: 54, width: 54, objectFit: "contain", margin: "0 auto 4px" }} /> : null}
+        <div style={{ fontSize: 15 * base, fontWeight: 800, letterSpacing: "0.02em" }}>{settings?.clinicName || "Hospital"}</div>
+        {settings?.clinicLocation ? <div style={{ fontSize: 10 * base }}>{settings.clinicLocation}</div> : null}
+        {contacts ? <div style={{ fontSize: 10 * base }}>{contacts}</div> : null}
+        <div style={{ fontSize: 11 * base, fontWeight: 700, letterSpacing: "0.22em", marginTop: 3 }}>LABORATORY RECEIPT</div>
       </div>
 
-      {/* MIDDLE — tests table grows to fill */}
-      <div style={{ marginTop: 6, ...(fullPage ? { flex: 1, display: "flex", flexDirection: "column" } : {}) }}>
-        <table style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead>
-            <tr>
-              <th style={{ ...th, width: 34, textAlign: "center" }}>#</th>
-              <th style={{ ...th, textAlign: "left" }}>Test</th>
-              <th style={{ ...th, textAlign: "right", width: 120 }}>Price</th>
+      <div style={rule()} />
+
+      {/* Date / Receipt / Lab No. */}
+      <table style={{ width: "100%", fontSize: 10.5 * base }}>
+        <tbody>
+          <tr>
+            <td style={{ textAlign: "left" }}>{dateStr}</td>
+            <td style={{ textAlign: "right", fontWeight: 700 }}>No: {t.receiptNumber || t.orderNumber || "—"}</td>
+          </tr>
+          <tr>
+            <td style={{ textAlign: "left" }}>Lab No: <b>{t.tokenNumber ?? autoHint}</b></td>
+            <td style={{ textAlign: "right" }}>Date: {created.toLocaleDateString("en-PK", { day: "2-digit", month: "2-digit", year: "numeric" })}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div style={rule("dashed")} />
+
+      {/* Patient */}
+      <div style={{ fontSize: 11 * base }}>
+        <div><b>Patient:</b> {t.patient_name || "—"}{t.patient_ref ? `  (ID: ${t.patient_ref})` : (preview ? "  (ID: on register)" : "")}</div>
+        <div>
+          {t.patient_age != null ? `Age: ${t.patient_age}` : ""}
+          {sex ? `${t.patient_age != null ? "   ·   " : ""}Sex: ${sex}` : ""}
+        </div>
+        {t.patient_father ? <div>S/O · D/O · W/O: {t.patient_father}</div> : null}
+        {t.patient_cnic ? <div>CNIC: {t.patient_cnic}</div> : null}
+        <div>Category: {t.patient_type || "—"}</div>
+      </div>
+
+      <div style={{ height: 6 }} />
+
+      {/* Tests — NAMES ONLY. No results column, no prices on the patient copy. */}
+      <div style={{ fontSize: 10 * base, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 2 }}>Tests Ordered</div>
+      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr>
+            <th style={{ ...th, textAlign: "center", width: 30 }}>#</th>
+            <th style={{ ...th, textAlign: "left" }}>Test</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tests.length ? tests.map((x, i) => (
+            <tr key={i}>
+              <td style={{ ...td, textAlign: "center" }}>{i + 1}</td>
+              <td style={{ ...td, textAlign: "left" }}>{x.name}</td>
             </tr>
-          </thead>
-          <tbody>
-            {tests.length ? tests.map((x, i) => (
-              <tr key={i}>
-                <td style={{ ...td, textAlign: "center" }}>{i + 1}</td>
-                <td style={{ ...td, textAlign: "left" }}>{x.name}</td>
-                <td style={{ ...td, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{pkr(x.price)}</td>
-              </tr>
-            )) : (
-              <tr><td style={{ ...td, textAlign: "center", color: "#94a3b8" }} colSpan={3}>No tests selected</td></tr>
-            )}
-            <tr>
-              <td style={{ ...td, fontWeight: 800, background: "#f9fafb" }} colSpan={2}>TOTAL</td>
-              <td style={{ ...td, fontWeight: 800, textAlign: "right", background: "#f9fafb", fontVariantNumeric: "tabular-nums" }}>{pkr(total)}</td>
-            </tr>
-          </tbody>
-        </table>
-        {fullPage && <div style={{ flex: 1 }} />}
+          )) : (
+            <tr><td style={{ ...td, textAlign: "center", color: "#94a3b8" }} colSpan={2}>No tests selected</td></tr>
+          )}
+        </tbody>
+      </table>
+
+      <div style={{ fontSize: 10 * base, textAlign: "center", marginTop: 6, color: "#555" }}>
+        {tests.length} test{tests.length === 1 ? "" : "s"} ordered · results collected at the laboratory
       </div>
 
-      {/* BOTTOM — category + footer */}
-      <div style={{ flexShrink: 0 }}>
-        <div style={{ marginTop: s.gap + 2, fontSize: s.val }}>
-          <b>Patient Category:</b> {t.patient_type || "—"}
-        </div>
-        {settings?.receiptFooter ? (
-          <div style={{ fontSize: s.sec, textAlign: "center", fontWeight: 600, marginTop: s.gap, borderTop: "1.5px solid #111", paddingTop: 5 }}>
-            {settings.receiptFooter}
-          </div>
-        ) : null}
-      </div>
+      <div style={rule("dashed")} />
+
+      {/* Footer */}
+      {settings?.receiptFooter ? <div style={{ fontSize: 10 * base, textAlign: "center", fontWeight: 600 }}>{settings.receiptFooter}</div> : null}
+      <SlipBrandFooter mono compact={compact} />
     </div>
   );
 };

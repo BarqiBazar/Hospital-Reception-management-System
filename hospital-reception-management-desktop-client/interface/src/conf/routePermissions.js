@@ -32,6 +32,8 @@ export const routePermissions = {
     "/healthcard": "healthcard.create",
     "/dashboard": "financialreports.view",
     "/reconciliation": "reconciliation.create",
+    "/ledger": "reconciliation.create",
+    "/my-ledger": "dashboard.view",
     "/system": "system.view",
     "/transactions": "transactions.view",
     "/queue": "transactions.view",

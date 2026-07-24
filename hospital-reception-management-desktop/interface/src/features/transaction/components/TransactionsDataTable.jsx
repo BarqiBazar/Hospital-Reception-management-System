@@ -26,7 +26,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useStaff } from "../../staff/hooks/useStaff";
 import { TransactionsReportBar } from "./TransactionsReportBar";
 
-const DESK_LABEL = { general: "General OPD", emergency: "Emergency", specialist: "Specialist OPD", laboratory: "Laboratory OPD" };
+const DESK_LABEL = { general: "General OPD", emergency: "Emergency", specialist: "Specialist OPD", laboratory: "Laboratory" };
 const DESK_TONE = { general: "info", emergency: "danger", specialist: "warning", laboratory: "success" };
 
 export const TransactionsDataTable = () => {
@@ -48,7 +48,7 @@ export const TransactionsDataTable = () => {
     if (!directPrint) return;
     const code = directPrint?.category?.code;
     const isEmergency = code === "emergency";
-    const label = isEmergency ? "Patient History Sheet" : code === "laboratory" ? "Laboratory Test Slip" : "Out-Door Patient Ticket";
+    const label = isEmergency ? "Patient History Sheet" : code === "laboratory" ? "Laboratory Receipt" : "Out-Door Patient Ticket";
     const id = setTimeout(() => {
       try { printElement(printRef.current, label); }
       catch { showGlobalToast({ severity: "error", summary: "Print failed", detail: "Could not print the token." }); }

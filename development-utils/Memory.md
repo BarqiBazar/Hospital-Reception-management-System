@@ -3,6 +3,27 @@
 > Running record of what was done, decided, and deferred, so context survives across sessions.
 > Newest entries at the top. See `Phases.md` for the plan and `Project-Status.md` for the status table.
 
+## Gap-fix pass: dashboard, lab receipt, ledger, login IP, branding (2026-07-23)
+
+Six gaps fixed across server-app interface (synced to client). All builds pass; 24 server tests pass.
+- **Super Admin dashboard** (`MSWorkspace.jsx`): the Staff Presence & Workload **table is hidden for
+  Super Admin** (`extended`) — replaced by the per-user workload bar chart; Row 4 collapsed to Team &
+  Roles. MS keeps the table unchanged.
+- **Laboratory** renamed from "Laboratory OPD" → **"Laboratory"** (ReceptionRegistration, Registration-
+  Workspace, TransactionsDataTable, StaffForm). `LabTicket.jsx` **rebuilt as a narrow thermal RECEIPT**
+  (modeled on FeeReceipt) — test NAMES only, no results column, **no fees on the patient copy** (fees stay
+  on the on-screen receptionist panel). ReceiptModal uses a receipt-sized sheet + "Print Receipt" for lab.
+- **Employee ledger (NET-NEW)** — see [[hrms-employee-ledger]]. New `dbLedger` + `ledger.controller.js` +
+  `ledger.routes.js`; `saveClosing` calls `reconcileClosingLedger`. Day-close UI (`Reconciliation.jsx`)
+  converted from desk cards → **DataTable + per-desk close Dialog** (transactions action+dialog pattern),
+  with a **Balance owed** column and settle-payment. New `/ledger` (accountant/MS/SA) + `/my-ledger`
+  (receptionist self, read-only) pages; `LedgerBook.jsx` serves both.
+- **Login server IP** (`Login.jsx`): field **hidden by default** showing the saved static IP; a "Change"
+  toggle reveals an editor with Save (persists to electron-store immediately) + auto-detect.
+- **Branding**: new `components/common/SlipBrandFooter.jsx` (DoonKhav (Pvt) Ltd + doonkhav.com link,
+  inline-styled) stamped on every slip/receipt/report; `ReportFooter.jsx` old "Barqi Bazar" vendor line
+  replaced with DoonKhav.
+
 ## Minimized UI + deleted old-model data (Phase 6 cleanup, early) ✅ (2026-07-21)
 
 - **Navbar minimized.** Reception: Home · Registration & Fees · Patients · Transactions · Printer.

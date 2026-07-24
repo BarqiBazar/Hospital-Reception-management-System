@@ -3,6 +3,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { RegistrationWorkspace } from "@/features/feecollection/components/RegistrationWorkspace";
 import { OverviewWorkspace } from "@/features/workspace/components/OverviewWorkspace";
 import { MSWorkspace } from "@/features/workspace/components/MSWorkspace";
+import { ServerAddressBanner } from "@/features/system/components/ServerAddressBanner";
 
 // Role-aware landing. Each role gets a consistent workspace: primary actions on top,
 // their working table / breakdown in the middle, and a today-at-a-glance chart below.
@@ -64,6 +65,8 @@ export default function Home() {
           {ROLE_LABELS[view] || "User"}
         </span>
       </div>
+
+      {view === "superadmin" && <ServerAddressBanner />}
 
       {view === "accountant" && (
         <OverviewWorkspace quickActions={ACCOUNTANT_ACTIONS} dimension="byReceptionist" breakdownTitle="Today's cash by receptionist" />

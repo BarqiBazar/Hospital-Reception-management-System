@@ -6,6 +6,9 @@ import { SelectButton } from "primereact/selectbutton";
 import { IconField } from "primereact/iconfield";
 import { InputIcon } from "primereact/inputicon";
 import { InputText } from "primereact/inputtext";
+import { DataTable } from "primereact/datatable";
+import { Column } from "primereact/column";
+import { ProgressLoader } from "@/components/common/ProgressLoader";
 import { feeCollectionApi } from "@/features/feecollection/api/feeCollectionApi";
 import { useSettings } from "@/hooks/useSettings";
 import { printElement } from "@/utils/printReceipt";
@@ -37,6 +40,10 @@ export const EmergencyDailyReport = () => {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [savingId, setSavingId] = useState(null);
+  const [selected, setSelected] = useState([]); // multi-select for bulk outcome/level
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [slowLoad, setSlowLoad] = useState(false); // show the progress loader only on genuinely slow loads
+  useEffect(() => { if (!loading) { setSlowLoad(false); return; } const id = setTimeout(() => setSlowLoad(true), 300); return () => clearTimeout(id); }, [loading]);
 
   // Patient filters
   const [search, setSearch] = useState("");
@@ -94,6 +101,47 @@ export const EmergencyDailyReport = () => {
     catch (e) { setRows(prev); showGlobalToast({ severity: "error", summary: "Could not save level", detail: e?.response?.data?.message || "Please try again.", life: 3500 }); }
     finally { setSavingId(null); }
   };
+  // Bulk apply an outcome or level to every selected patient (efficient, one confirm, optimistic).
+  const bulkApply = async (field, value) => {
+    const targets = selected;
+    if (!targets.length) return;
+    const key = field === "outcome" ? "outcome" : "emergencyLevel";
+    const ids = new Set(targets.map((t) => t._id));
+    const prev = rows;
+    setBulkBusy(true);
+    setRows((rs) => rs.map((r) => (ids.has(r._id) ? { ...r, [key]: value || null } : r)));
+    try {
+      for (const t of targets) {
+        if (field === "outcome") await feeCollectionApi.setOutcome(t._id, value || "");
+        else await feeCollectionApi.setLevel(t._id, value || "");
+      }
+      setSelected((sel) => sel.map((s) => ({ ...s, [key]: value || null })));
+      const label = field === "outcome" ? (OUTCOME_OPTS.find((o) => o.value === value)?.label || "cleared") : (value || "cleared");
+      showGlobalToast({ severity: "success", summary: "Updated", detail: `${targets.length} patient(s) → ${label}.`, life: 2500 });
+    } catch (e) {
+      setRows(prev);
+      showGlobalToast({ severity: "error", summary: "Bulk update failed", detail: e?.response?.data?.message || "Please try again.", life: 3500 });
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const exportCsv = () => {
+    const header = ["Token", "Patient", "Patient ID", "Phone", "Level", "Outcome", "Time"];
+    const esc = (c) => `"${`${c ?? ""}`.replace(/"/g, '""')}"`;
+    const body = visible.map((r) => [
+      r.tokenNumber ?? "", r.patient_name || "Walk-in", r.patient_ref || "", r.patient_phone || "",
+      r.emergencyLevel || "", OUTCOME_OPTS.find((o) => o.value === r.outcome)?.label || "",
+      r.createdAt ? new Date(r.createdAt).toLocaleString() : "",
+    ]);
+    const totalRow = ["", "TOTAL", "", "", "", `${recorded}/${totals.count} recorded`, ""];
+    const csv = [header, ...body, totalRow].map((row) => row.map(esc).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = `emergency-report-${mode === "range" ? `${toISODate(rangeFrom)}_to_${toISODate(rangeTo)}` : toISODate(date)}.csv`; a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const print = () => printElement(sheetRef.current, "Daily Progress Report — Emergency");
 
   const fmtLong = (d) => d.toLocaleDateString("en-PK", { day: "2-digit", month: "long", year: "numeric" });
@@ -239,46 +287,72 @@ export const EmergencyDailyReport = () => {
     <ReportShell icon="pi pi-bolt" accent="#b4413c" title="Emergency Report"
       subtitle="Free Emergency Medical Services · P1–P5 outcomes" filters={filters}
       report={reportPanel} reportLabel="form" defaultShowReport={false}
-      actions={<Button size="small" label="Print" icon="pi pi-print" onClick={print} disabled={!visible.length} />}>
-      {/* WORK: record outcomes (list) + P1–P5 breakdown */}
+      actions={<>
+        <Button size="small" text label="Export CSV" icon="pi pi-download" onClick={exportCsv} disabled={!visible.length} />
+        <Button size="small" label="Print report" icon="pi pi-print" onClick={print} disabled={!visible.length} />
+      </>}>
+      {/* WORK: record outcomes (table + bulk actions) + P1–P5 breakdown */}
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+        {/* Bulk action bar */}
+        <div className="card p-3 flex flex-wrap items-center gap-2">
+          <div className="min-w-0">
             <h3 className="font-semibold">Record outcomes</h3>
-            <p className="text-xs text-gray-500">Set what happened to each emergency patient. {unleveled > 0 && <span className="text-amber-600">{unleveled} without a P-level.</span>}</p>
+            <p className="text-xs text-gray-500">Tick patients and set them together, or set each inline. {unleveled > 0 && <span className="text-amber-600">{unleveled} without a P-level.</span>}</p>
           </div>
-          <span className="text-xs text-gray-400">{recorded}/{visible.length} recorded</span>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {selected.length > 0 ? (
+              <>
+                <span className="text-xs font-semibold text-gray-600 mr-1">{selected.length} selected →</span>
+                <Button label="Home" size="small" severity="success" outlined loading={bulkBusy} onClick={() => bulkApply("outcome", "sent_home")} />
+                <Button label="Admitted" size="small" severity="info" outlined loading={bulkBusy} onClick={() => bulkApply("outcome", "admitted")} />
+                <Button label="Referred" size="small" severity="warning" outlined loading={bulkBusy} onClick={() => bulkApply("outcome", "referred")} />
+                <Button label="Expired" size="small" severity="danger" outlined loading={bulkBusy} onClick={() => bulkApply("outcome", "expired")} />
+                <Dropdown value={null} options={LEVEL_OPTS} onChange={(e) => bulkApply("level", e.value)} placeholder="Set level" className="p-inputtext-sm" style={{ minWidth: "7rem" }} disabled={bulkBusy} />
+                <Button icon="pi pi-times" size="small" text tooltip="Clear selection" tooltipOptions={{ position: "top" }} onClick={() => setSelected([])} />
+              </>
+            ) : (
+              <span className="text-xs text-gray-400">{recorded}/{visible.length} recorded</span>
+            )}
+          </div>
         </div>
-        <div className="space-y-2 overflow-y-auto pr-1" style={{ maxHeight: "calc(100vh - 22rem)" }}>
-          {visible.length === 0 ? (
-            <div className="card p-8 text-center text-gray-400">{loading ? "Loading…" : (filtersActive ? "No patients match these filters." : "No emergency patients on this date.")}</div>
-          ) : (
-            visible.map((r, i) => (
-              <div key={r._id} className="card p-3 flex items-center gap-3">
-                <span className="flex items-center justify-center h-8 w-8 rounded-lg text-sm font-bold shrink-0" style={{ background: "#fdeceb", color: "#b4413c" }}>
-                  {r.tokenNumber ?? i + 1}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="font-medium truncate">
-                    {r.patient_name || "Walk-in"}
-                    {r.patient_ref ? <span className="text-gray-400 font-normal"> · {r.patient_ref}</span> : null}
-                    {r.patient_phone ? <span className="text-gray-400 font-normal"> · {r.patient_phone}</span> : null}
-                  </div>
-                  <div className="text-xs text-gray-500 flex items-center gap-2 mt-1">
-                    <Dropdown value={r.emergencyLevel || null} options={LEVEL_OPTS} onChange={(e) => changeLevel(r._id, e.value)}
-                      placeholder="Level" showClear className="p-inputtext-sm" style={{ minWidth: "6.5rem" }} />
-                    <span>{r.createdAt ? new Date(r.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""}</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {savingId === r._id && <i className="pi pi-spin pi-spinner text-gray-400" />}
-                  <Dropdown value={r.outcome || null} options={OUTCOME_OPTS} onChange={(e) => changeOutcome(r._id, e.value)}
-                    placeholder="Set outcome" showClear className="w-44" />
-                </div>
+
+        {loading && slowLoad && !visible.length ? (
+          <div className="card p-4">
+            <ProgressLoader title={`Loading emergency patients — ${dateStr}…`}
+              stages={[{ at: 0, text: "Reading emergency visits…" }, { at: 55, text: "Applying filters…" }, { at: 85, text: "Building the P1–P5 breakdown…" }]}
+              expectedMs={mode === "range" ? 3000 : 900} done={!loading} />
+          </div>
+        ) : (
+        <div className="card p-0 overflow-hidden">
+          <DataTable value={visible} dataKey="_id" size="small" stripedRows rowHover
+            selection={selected} onSelectionChange={(e) => setSelected(e.value)}
+            paginator={visible.length > 15} rows={15}
+            emptyMessage={loading ? "Loading…" : (filtersActive ? "No patients match these filters." : "No emergency patients on this date.")}>
+            <Column selectionMode="multiple" headerStyle={{ width: "3rem" }} />
+            <Column header="#" body={(r, o) => (
+              <span className="flex items-center justify-center h-7 w-7 rounded-lg text-xs font-bold" style={{ background: "#fdeceb", color: "#b4413c" }}>{r.tokenNumber ?? o.rowIndex + 1}</span>
+            )} style={{ width: "3.5rem" }} />
+            <Column header="Patient" body={(r) => (
+              <div className="min-w-0">
+                <div className="font-medium truncate">{r.patient_name || "Walk-in"}</div>
+                <div className="text-xs text-gray-400 truncate">{[r.patient_ref, r.patient_phone].filter(Boolean).join(" · ")}</div>
               </div>
-            ))
-          )}
+            )} style={{ minWidth: "13rem" }} />
+            <Column header="Time" body={(r) => <span className="text-sm text-gray-500">{r.createdAt ? new Date(r.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}</span>} style={{ width: "6rem" }} />
+            <Column header="Level" body={(r) => (
+              <Dropdown value={r.emergencyLevel || null} options={LEVEL_OPTS} onChange={(e) => changeLevel(r._id, e.value)}
+                placeholder="Level" showClear className="p-inputtext-sm" style={{ minWidth: "6rem" }} />
+            )} style={{ width: "7.5rem" }} />
+            <Column header="Outcome" body={(r) => (
+              <div className="flex items-center gap-2">
+                {savingId === r._id && <i className="pi pi-spin pi-spinner text-gray-400" />}
+                <Dropdown value={r.outcome || null} options={OUTCOME_OPTS} onChange={(e) => changeOutcome(r._id, e.value)}
+                  placeholder="Set outcome" showClear className="w-40" />
+              </div>
+            )} style={{ minWidth: "12rem" }} />
+          </DataTable>
         </div>
+        )}
 
         {/* P1–P5 breakdown */}
         <div className="card p-3">

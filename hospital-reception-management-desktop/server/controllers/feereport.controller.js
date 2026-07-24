@@ -1,6 +1,8 @@
 const { dbTransactions } = require("../db/config");
 const { logError } = require("../utils/logger");
 const { startOfDay, endOfDay, parseISO } = require("date-fns");
+const rollup = require("../utils/rollup");
+const ymdLocal = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
 // Government-hospital revenue reporting (Phase 10). Aggregates the fee-only transactions
 // (Phase 6+) by category / OPD / receptionist / payment method over a date window.
@@ -31,6 +33,20 @@ const getFeeReport = async (req, res) => {
     // Optional filters (used by reconciliation drill-downs).
     const receptionistFilter = req.query.receptionist || "";
     const opdFilter = req.query.opd || "";
+
+    // FAST PATH: no per-receptionist/OPD filter → sum precomputed DAILY ROLLUPS. This is O(days), so a
+    // monthly/yearly financial report is a handful of tiny doc reads instead of aggregating 250k rows.
+    if (!receptionistFilter && !opdFilter) {
+      const r = await rollup.getRange(adminId, ymdLocal(start), ymdLocal(end));
+      return res.status(200).json({
+        window: { startDate: start.toISOString(), endDate: end.toISOString() },
+        totals: r.totals,
+        byCategory: r.byCategory, byDesk: r.byDesk, byOpd: r.byOpd,
+        byReceptionist: r.byReceptionist, byDoctor: [], byPaymentMethod: r.byPaymentMethod,
+        // Per-day [{ date, revenue, visits }] so the dashboard can plot a trend and re-bucket by week/month.
+        series: r.series,
+      });
+    }
 
     // Pull ONLY the date window from the [adminId, createdAt] index — not every transaction ever. A one
     // day pad on each side (as a plain YYYY-MM-DD key range) absorbs any local/UTC boundary difference;
@@ -101,6 +117,21 @@ const getFeeReport = async (req, res) => {
 
     const sortDesc = (o) => Object.values(o).sort((a, b) => b.total - a.total);
 
+    // Per-day revenue/visits series over the window (health-card excluded from revenue, matching totals).
+    const seriesMap = {};
+    for (const t of txns) {
+      const day = ymdLocal(new Date(t.createdAt || 0));
+      const amount = Number(t.grandTotal ?? t.fee?.total) || 0;
+      const s = seriesMap[day] || (seriesMap[day] = { date: day, revenue: 0, visits: 0 });
+      if ((t.paymentMethod || "cash") !== "health_card") s.revenue += amount;
+      s.visits += 1;
+    }
+    const series = [];
+    for (let d = new Date(start); d.getTime() <= endMs; d.setDate(d.getDate() + 1)) {
+      const k = ymdLocal(d);
+      series.push(seriesMap[k] || { date: k, revenue: 0, visits: 0 });
+    }
+
     res.status(200).json({
       window: { startDate: start.toISOString(), endDate: end.toISOString() },
       totals: {
@@ -116,6 +147,7 @@ const getFeeReport = async (req, res) => {
       byReceptionist: sortDesc(byReceptionist),
       byDoctor: sortDesc(byDoctor),
       byPaymentMethod: sortDesc(byMethod),
+      series,
     });
   } catch (err) {
     logError("FEE REPORT CONTROLLER - GET: ", err.message);

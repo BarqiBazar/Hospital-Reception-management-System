@@ -387,6 +387,44 @@ ipcMain.handle("open-external", async (_evt, url) => {
 
 // Auto-discover the HRMS server on the LAN by scanning the local /24 subnet(s) on the HRMS port.
 // Returns { url, self } — `self:true` means this machine is the server (localhost).
+// Fast LAN discovery: broadcast "HMS_DISCOVER" on UDP 8100 and collect the servers that answer with
+// their LAN URL. Much faster and more reliable than a 254-address TCP scan (used as the fallback).
+function udpDiscover(timeout = 1200) {
+  return new Promise((resolve) => {
+    let sock;
+    try {
+      const dgram = require("dgram");
+      const PORT = 8100;
+      sock = dgram.createSocket({ type: "udp4", reuseAddr: true });
+      const found = new Set();
+      let done = false;
+      const finish = () => { if (done) return; done = true; try { sock.close(); } catch { /* ignore */ } resolve([...found]); };
+      sock.on("error", () => finish());
+      sock.on("message", (msg) => {
+        try { const d = JSON.parse(`${msg}`); if (d && d.hms && d.url) found.add(d.url); } catch { /* ignore */ }
+      });
+      sock.bind(() => {
+        try { sock.setBroadcast(true); } catch { /* ignore */ }
+        const payload = Buffer.from("HMS_DISCOVER");
+        const targets = new Set(["255.255.255.255"]);
+        const ifaces = os.networkInterfaces();
+        for (const list of Object.values(ifaces)) {
+          for (const ni of list || []) {
+            if (ni.family === "IPv4" && !ni.internal && ni.address && ni.netmask) {
+              const ip = ni.address.split(".").map(Number);
+              const mask = ni.netmask.split(".").map(Number);
+              const bc = ip.map((o, i) => (o & mask[i]) | (~mask[i] & 255)).join(".");
+              targets.add(bc);
+            }
+          }
+        }
+        for (const t of targets) { try { sock.send(payload, PORT, t); } catch { /* ignore */ } }
+        setTimeout(finish, timeout);
+      });
+    } catch { resolve([]); }
+  });
+}
+
 ipcMain.handle("discover-server", async () => {
   const http = require("http");
   const PORT = 8100;
@@ -411,7 +449,11 @@ ipcMain.handle("discover-server", async () => {
     const local = await probe("127.0.0.1", 400);
     if (local) return { url: local, self: true };
 
-    // 2) Candidate hosts from the local /24 subnets (gateway .1 first).
+    // 1b) Fast path — ask the LAN via the UDP beacon (server auto-answers with its IP).
+    const beacon = await udpDiscover(1000);
+    if (beacon.length) return { url: beacon[0], self: false };
+
+    // 2) Fallback: candidate hosts from the local /24 subnets (gateway .1 first).
     const bases = new Set();
     const ifaces = os.networkInterfaces();
     for (const list of Object.values(ifaces)) {
@@ -442,6 +484,51 @@ ipcMain.handle("discover-server", async () => {
   } catch (error) {
     logError(`Error discovering server: ${error.message}`);
     return { url: null, self: false };
+  }
+});
+
+// Discover ALL HRMS servers on the LAN (for the login dropdown). Returns every host that responds on
+// port 8100, plus whether this machine itself is a server.
+ipcMain.handle("discover-servers", async () => {
+  const http = require("http");
+  const PORT = 8100;
+  const probe = (host, timeout = 500) =>
+    new Promise((resolve) => {
+      const req = http.request({ host, port: PORT, path: "/", method: "GET", timeout }, (res) => { res.resume(); resolve(`http://${host}:${PORT}`); });
+      req.on("timeout", () => { req.destroy(); resolve(null); });
+      req.on("error", () => resolve(null));
+      req.end();
+    });
+  try {
+    const self = await probe("127.0.0.1", 400);
+
+    // Fast path — collect everything the UDP beacon returns.
+    const servers = await udpDiscover(1200);
+    if (servers.length) return { servers, self: !!self };
+
+    // Fallback: subnet scan when UDP is unavailable/blocked.
+    const bases = new Set();
+    const ifaces = os.networkInterfaces();
+    for (const list of Object.values(ifaces)) {
+      for (const ni of list || []) {
+        if (ni.family === "IPv4" && !ni.internal) bases.add(ni.address.split(".").slice(0, 3).join("."));
+      }
+    }
+    const candidates = [];
+    for (const base of bases) { candidates.push(`${base}.1`); for (let i = 2; i <= 254; i++) candidates.push(`${base}.${i}`); }
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(50, candidates.length) }, async () => {
+      while (idx < candidates.length && servers.length < 12) {
+        const host = candidates[idx++];
+        const url = await probe(host, 500);
+        if (url && !servers.includes(url)) servers.push(url);
+      }
+    });
+    await Promise.all(workers);
+    return { servers, self: !!self };
+  } catch (error) {
+    logError(`Error discovering servers: ${error.message}`);
+    return { servers: [], self: false };
   }
 });
 

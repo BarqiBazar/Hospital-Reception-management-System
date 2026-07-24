@@ -30,6 +30,7 @@ const {
   dbLabTests,
   dbProcedures,
   dbLocations,
+  dbLedger,
 } = require("../db/config");
 
 const { appointmentDesignDoc } = require("../designDocs/appointment.design");
@@ -53,6 +54,7 @@ const { visitCategoryDesignDoc } = require("../designDocs/visitcategory.design")
 const { labTestDesignDoc } = require("../designDocs/labtest.design");
 const { procedureDesignDoc } = require("../designDocs/procedure.design");
 const { locationDesignDoc } = require("../designDocs/location.design");
+const { ledgerDesignDoc } = require("../designDocs/ledger.design");
 const { logInfo, logError } = require("./logger");
 
 /**
@@ -84,6 +86,7 @@ async function setupDesignDocs() {
     { db: dbLabTests, doc: labTestDesignDoc },
     { db: dbProcedures, doc: procedureDesignDoc },
     { db: dbLocations, doc: locationDesignDoc },
+    { db: dbLedger, doc: ledgerDesignDoc },
   ];
 
   // Process each database and its corresponding design document

@@ -9,6 +9,8 @@
     "start": "electron .",
     "pack": "electron-builder --dir",
     "dist": "electron-builder build --win --publish never",
+    "dist:prod": "node scripts/build-installer.js prod",
+    "dist:test": "node scripts/build-installer.js test",
     "dist:mac": "electron-builder build --mac --publish never",
     "dist:linux": "electron-builder build --linux --publish never",
     "dist:signed": "powershell -ExecutionPolicy Bypass -File scripts/dist-signed.ps1"

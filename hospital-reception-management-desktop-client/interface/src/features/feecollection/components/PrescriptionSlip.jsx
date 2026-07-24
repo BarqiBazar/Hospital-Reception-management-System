@@ -1,4 +1,5 @@
 import { useSettings } from "@/hooks/useSettings";
+import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 
 const pkr = (n) =>
   new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
@@ -100,6 +101,7 @@ export const PrescriptionSlip = ({ transaction, settings: settingsOverride }) =>
         {(settings?.slipFooter || settings?.receiptFooter) ? (
           <div style={{ textAlign: "center", fontSize: 11, fontStyle: "italic", marginTop: 4 }}>{settings?.slipFooter || settings?.receiptFooter}</div>
         ) : null}
+        <SlipBrandFooter />
       </div>
     </div>
   );

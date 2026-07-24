@@ -1,47 +1,98 @@
 import { useState, useEffect, useMemo } from "react";
-import { Calendar } from "primereact/calendar";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
-import { Button } from "primereact/button";
 import { Chart } from "primereact/chart";
+import { SelectButton } from "primereact/selectbutton";
 import { useFeeReport } from "../hooks/useFeeReport";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { BrandedLoader } from "@/components";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
-import { pkr, toISODate, Tile, SectionHeader, barDataH, barOptsH } from "@/features/workspace/components/dashboardKit";
+import { pkr, compact, toISODate, Tile, SectionHeader, barDataH, barOptsH } from "@/features/workspace/components/dashboardKit";
+
+// ---- trend helpers: bucket the per-day series into day / week / month buckets ----
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const parseYmd = (s) => { const [y, m, d] = `${s}`.split("-").map(Number); return new Date(y || 1970, (m || 1) - 1, d || 1); };
+const dayLabel = (d) => `${`${d.getDate()}`.padStart(2, "0")} ${MON[d.getMonth()]}`;
+const weekStart = (d) => { const x = new Date(d); const off = (x.getDay() + 6) % 7; x.setDate(x.getDate() - off); x.setHours(0, 0, 0, 0); return x; };
+
+const bucketSeries = (series, grain) => {
+  if (!Array.isArray(series) || !series.length) return [];
+  if (grain === "day") return series.map((p) => { const d = parseYmd(p.date); return { key: p.date, label: dayLabel(d), revenue: Number(p.revenue) || 0, visits: Number(p.visits) || 0 }; });
+  const m = new Map();
+  for (const p of series) {
+    const d = parseYmd(p.date);
+    let key, label;
+    if (grain === "month") { key = `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, "0")}`; label = `${MON[d.getMonth()]} ${d.getFullYear()}`; }
+    else { const w = weekStart(d); key = w.toISOString().slice(0, 10); label = dayLabel(w); }
+    const b = m.get(key) || { key, label, revenue: 0, visits: 0 };
+    b.revenue += Number(p.revenue) || 0; b.visits += Number(p.visits) || 0; m.set(key, b);
+  }
+  return [...m.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+};
+
+const GRAINS = [
+  { label: "Auto", value: "auto" },
+  { label: "Day", value: "day" },
+  { label: "Week", value: "week" },
+  { label: "Month", value: "month" },
+];
+
+// First-of-this-month → today, so the dashboard opens on a period you can actually see a trend over.
+const thisMonthRange = () => { const s = new Date(); s.setDate(1); s.setHours(0, 0, 0, 0); return [s, new Date()]; };
 
 export const RevenueDashboard = () => {
   const { getFeeReport, isLoading } = useFeeReport();
-  const [range, setRange] = useState([new Date(), new Date()]);
+  const [range, setRange] = useState(thisMonthRange);   // the currently APPLIED range (drives live refresh)
+  const [grain, setGrain] = useState("auto");           // trend granularity: auto | day | week | month
   const [report, setReport] = useState(null);
 
   const load = async (r = range) => {
     const start = r?.[0] || new Date();
     const end = r?.[1] || start;
+    setRange([start, end]);
     setReport(null);
     setReport(await getFeeReport(toISODate(start), toISODate(end)));
   };
 
-  useEffect(() => { load([new Date(), new Date()]); /* eslint-disable-next-line */ }, []);
+  useEffect(() => { load(range); /* eslint-disable-next-line */ }, []);
 
-  // Live refresh: re-pull the current range whenever a fee is recorded on any desk.
-  useLiveRefresh(["transactions", "expenses"], () => load());
-
-  const preset = (kind) => {
-    const now = new Date();
-    let start = new Date();
-    if (kind === "today") start = now;
-    else if (kind === "7d") { start = new Date(); start.setDate(now.getDate() - 6); }
-    else if (kind === "month") start = new Date(now.getFullYear(), now.getMonth(), 1);
-    const r = [start, now];
-    setRange(r);
-    load(r);
-  };
+  // Live refresh: re-pull the CURRENTLY APPLIED range whenever a fee is recorded on any desk.
+  useLiveRefresh(["transactions", "expenses"], () => load(range));
 
   const t = report?.totals || { revenue: 0, cash: 0, digital: 0, program: 0, visits: 0 };
   const byOpd = report?.byOpd || [];
   const byCategory = report?.byCategory || [];
   const byReceptionist = report?.byReceptionist || [];
+
+  // Range span → sensible default granularity (day for ≤1 month, week up to a quarter, month beyond).
+  const win = report?.window;
+  const spanDays = win ? Math.max(1, Math.round((new Date(win.endDate) - new Date(win.startDate)) / 86400000) + 1) : 1;
+  const autoGrain = spanDays <= 31 ? "day" : spanDays <= 92 ? "week" : "month";
+  const effGrain = grain === "auto" ? autoGrain : grain;
+  const periodLabel = win ? `${dayLabel(new Date(win.startDate))} – ${dayLabel(new Date(win.endDate))}` : "";
+
+  const trend = useMemo(() => bucketSeries(report?.series, effGrain), [report?.series, effGrain]);
+  const trendData = useMemo(() => ({
+    labels: trend.map((b) => b.label),
+    datasets: [{
+      label: "Revenue", data: trend.map((b) => b.revenue), _visits: trend.map((b) => b.visits),
+      borderColor: "#2563eb", backgroundColor: effGrain === "day" ? "#2563eb1f" : "#2563eb",
+      borderWidth: effGrain === "day" ? 2.5 : 0, tension: 0.35, fill: effGrain === "day",
+      pointBackgroundColor: "#fff", pointBorderColor: "#2563eb", pointBorderWidth: 2, pointRadius: 3, pointHoverRadius: 5,
+      borderRadius: 6, maxBarThickness: 46, minBarLength: 2,
+    }],
+  }), [trend, effGrain]);
+  const trendOpts = {
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: (c) => { const v = c.dataset._visits?.[c.dataIndex]; return `${pkr(c.raw)}${v != null ? ` · ${v} visit${v === 1 ? "" : "s"}` : ""}`; } } },
+    },
+    scales: {
+      x: { grid: { display: false }, ticks: { font: { size: 11 }, maxRotation: 0, autoSkip: true } },
+      y: { beginAtZero: true, ticks: { callback: (v) => compact(v), font: { size: 11 } }, grid: { color: "#eef2f7" } },
+    },
+  };
 
   const mixData = useMemo(() => ({
     labels: ["Cash", "Digital / Bank", "Health Card"],
@@ -78,9 +129,10 @@ export const RevenueDashboard = () => {
         <div className="flex items-center gap-2">
           <i className="pi pi-chart-line" style={{ color: "#2563eb", fontSize: "1.2rem" }} />
           <span className="text-xl font-bold">Revenue Dashboard</span>
+          {periodLabel ? <span className="text-xs text-gray-400 ml-1">{periodLabel}</span> : null}
         </div>
         <div className="ml-auto">
-          <DateRangeFilter onApply={(s, e) => load([s, e])} loading={isLoading} />
+          <DateRangeFilter initialStart={range[0]} initialEnd={range[1]} initialMode="range" onApply={(s, e) => load([s, e])} loading={isLoading} />
         </div>
       </div>
 
@@ -95,6 +147,25 @@ export const RevenueDashboard = () => {
             <Tile label="Digital / Bank" value={pkr(t.digital)} tone="#06b6d4" icon="pi pi-credit-card" />
             <Tile label="Health Card" value={pkr(t.program)} tone="#f59e0b" icon="pi pi-id-card" />
             <Tile label="Visits" value={t.visits} tone="#a855f7" icon="pi pi-users" />
+          </div>
+
+          {/* Revenue trend over the selected period (bucketed by day / week / month) */}
+          <div className="card p-4">
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <i className="pi pi-chart-bar" style={{ color: "#2563eb" }} />
+              <span className="font-semibold">Revenue Trend</span>
+              <span className="text-xs text-gray-400">
+                {periodLabel}{grain === "auto" ? ` · by ${effGrain}` : ""}
+              </span>
+              <div className="ml-auto">
+                <SelectButton value={grain} options={GRAINS} onChange={(e) => e.value && setGrain(e.value)} allowEmpty={false} />
+              </div>
+            </div>
+            <div style={{ height: 280 }}>
+              {trend.length
+                ? <Chart type={effGrain === "day" ? "line" : "bar"} data={trendData} options={trendOpts} style={{ height: "100%" }} />
+                : <div className="h-full flex items-center justify-center text-gray-400 text-sm">No revenue in this period.</div>}
+            </div>
           </div>
 
           {/* Row 1 — Revenue by OPD (2/3) + Payment mix (1/3) */}

@@ -1,6 +1,7 @@
 const { dbClosings } = require("../db/config");
 const { logError } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
+const { reconcileClosingLedger } = require("./ledger.controller");
 
 /**
  * Daily cash closing (accountant day-end reconciliation). Persists ONE record per day per hospital:
@@ -149,6 +150,16 @@ const saveClosing = async (req, res) => {
     }
 
     await dbClosings.put(doc);
+
+    // Keep each receptionist's running ledger in step with this closing: a confirmed desk with an
+    // unrecovered shortfall carries forward as an amount owed; recovered/balanced desks clear it.
+    try {
+      await reconcileClosingLedger(adminId, date, lines, savedBy);
+      eventBus.broadcast("ledger");
+    } catch (e) {
+      logError("CLOSING CONTROLLER - LEDGER SYNC: ", e.message);
+    }
+
     eventBus.broadcast("closings");
     res.status(200).json({
       message: closing ? `Day ${date} closed` : `Daily closing for ${date} saved`,

@@ -8,6 +8,8 @@ import { SelectButton } from "primereact/selectbutton";
 import { IconField } from "primereact/iconfield";
 import { InputIcon } from "primereact/inputicon";
 import { Message } from "primereact/message";
+import { Dialog } from "primereact/dialog";
+import { confirmDialog, ConfirmDialog } from "primereact/confirmdialog";
 import { useAuth } from "@/hooks/useAuth";
 import { useSettings } from "@/hooks/useSettings";
 import { settingsApi } from "@/features/settings/api/settingApi";
@@ -33,6 +35,8 @@ const SectionHeader = ({ icon, title, sub, count, onAdd }) => (
 // "HH:mm" <-> Date helpers for the time picker.
 const timeToDate = (hm) => { const [h, m] = (hm || "18:00").split(":").map(Number); const d = new Date(); d.setHours(h || 0, m || 0, 0, 0); return d; };
 const dateToTime = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+// "HH:mm" (24h, how it's stored) -> friendly "6:00 PM" for display.
+const to12h = (hm) => { const [h, m] = `${hm || "18:00"}`.split(":").map(Number); const H = ((h || 0) % 12) || 12; return `${H}:${`${m || 0}`.padStart(2, "0")} ${(h || 0) < 12 ? "AM" : "PM"}`; };
 
 export const HospitalSetup = () => {
   const { isAdmin, staffRole } = useAuth();
@@ -52,6 +56,11 @@ export const HospitalSetup = () => {
   const [consultationFee, setConsultationFee] = useState(0);
   const [registrationFee, setRegistrationFee] = useState(0);
   const [labSearch, setLabSearch] = useState("");
+  // Add-item dialog state — MUST be declared unconditionally (before any early return) so the hook order
+  // never changes when isAdmin flips from false→true after auth loads (React error #310).
+  const [addKind, setAddKind] = useState(null);          // "spec" | "lab" | "pt" | null
+  const [addForm, setAddForm] = useState({ name: "", amount: 0, card: false });
+  const [addBusy, setAddBusy] = useState(false);
   const isPrivate = hospitalType === "private";
 
   useEffect(() => {
@@ -70,7 +79,7 @@ export const HospitalSetup = () => {
     try {
       const res = await settingsApi.updateClosing({ closingTime });
       setSettings?.((prev) => ({ ...(prev || {}), ...(res?.settings || {}) }));
-      showGlobalToast({ severity: "success", summary: "Saved", detail: `Day-end closing time set to ${closingTime}.`, life: 2500 });
+      showGlobalToast({ severity: "success", summary: "Saved", detail: `Day-end closing time set to ${to12h(closingTime)}.`, life: 2500 });
     } catch (e) {
       showGlobalToast({ severity: "error", summary: "Error", detail: e?.response?.data?.message || "Could not save.", life: 3500 });
     } finally { setSavingClose(false); }
@@ -82,12 +91,12 @@ export const HospitalSetup = () => {
       <SectionHeader icon="pi pi-clock" title="Day-End Closing Time" sub="When the accountant should close the day. Closing earlier needs a reason." />
       <div className="flex flex-wrap items-end gap-3 p-4">
         <div>
-          <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">Closing time (24h)</label>
+          <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">Closing time</label>
           <Calendar value={timeToDate(closingTime)} onChange={(e) => e.value && setClosingTime(dateToTime(e.value))}
-            timeOnly hourFormat="24" showIcon icon="pi pi-clock" className="w-40" disabled={!canEditClosing} />
+            timeOnly hourFormat="12" showIcon icon="pi pi-clock" className="w-40" disabled={!canEditClosing} />
         </div>
         {canEditClosing && <Button label="Save time" icon="pi pi-check" onClick={saveClosingTime} loading={savingClose} />}
-        <div className="text-xs text-gray-500 ml-auto">Current: <b>{closingTime}</b></div>
+        <div className="text-xs text-gray-500 ml-auto">Current: <b>{to12h(closingTime)}</b></div>
       </div>
     </div>
   );
@@ -133,6 +142,54 @@ export const HospitalSetup = () => {
   const setSpec = (i, patch) => setSpecialtyTypes((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const setLab = (i, patch) => setLabTests((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const setPT = (i, patch) => setPatientTypes((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+
+  // ---- Add-item dialog + immediate persistence (so add/delete are never lost even before "Save Setup") ----
+  const ADD_META = {
+    spec: { title: "Add specialty", icon: "pi pi-user-plus", nameLabel: "Specialty name", namePh: "e.g. Medical Specialist", amountLabel: "Fee", card: false },
+    lab: { title: "Add laboratory test", icon: "pi pi-flask", nameLabel: "Test name", namePh: "e.g. CBC", amountLabel: "Price", card: false },
+    pt: { title: "Add patient type", icon: "pi pi-id-card", nameLabel: "Type name", namePh: "e.g. Health Card", amountLabel: "", card: true },
+  };
+
+  const persistLists = async (spec, lab, pt) => {
+    const res = await settingsApi.updateFeeConfig({
+      opdFee: Number(opdFee) || 0,
+      specialtyTypes: spec.filter((s) => (s.name || "").trim()),
+      labTests: lab.filter((t) => (t.name || "").trim()),
+      patientTypes: pt.filter((p) => (p.name || "").trim()),
+    });
+    setSettings?.((prev) => ({ ...(prev || {}), ...(res?.settings || {}) }));
+  };
+
+  const openAdd = (kind) => { setAddKind(kind); setAddForm({ name: "", amount: 0, card: false }); };
+  const submitAdd = async () => {
+    const name = addForm.name.trim();
+    if (!name) { showGlobalToast({ severity: "warn", summary: "Name required", detail: "Enter a name first.", life: 3000 }); return; }
+    setAddBusy(true);
+    let spec = specialtyTypes, lab = labTests, pt = patientTypes;
+    if (addKind === "spec") { spec = [...specialtyTypes, { name, fee: Number(addForm.amount) || 0 }]; setSpecialtyTypes(spec); }
+    else if (addKind === "lab") { lab = [...labTests, { name, price: Number(addForm.amount) || 0 }]; setLabTests(lab); }
+    else { pt = [...patientTypes, { name, requiresCard: !!addForm.card }]; setPatientTypes(pt); }
+    try {
+      await persistLists(spec, lab, pt);
+      showGlobalToast({ severity: "success", summary: "Added", detail: `“${name}” added.`, life: 2500 });
+      setAddKind(null);
+    } catch (e) {
+      showGlobalToast({ severity: "error", summary: "Could not add", detail: e?.response?.data?.message || "Please try again.", life: 3500 });
+    } finally { setAddBusy(false); }
+  };
+
+  const confirmRemove = (kind, index, name) => confirmDialog({
+    message: `Remove “${name || "this item"}”? It will no longer be selectable at the desk.`,
+    header: "Confirm removal", icon: "pi pi-exclamation-triangle", acceptClassName: "p-button-danger", acceptLabel: "Remove", rejectLabel: "Cancel",
+    accept: async () => {
+      let spec = specialtyTypes, lab = labTests, pt = patientTypes;
+      if (kind === "spec") { spec = specialtyTypes.filter((_, j) => j !== index); setSpecialtyTypes(spec); }
+      else if (kind === "lab") { lab = labTests.filter((_, j) => j !== index); setLabTests(lab); }
+      else { pt = patientTypes.filter((_, j) => j !== index); setPatientTypes(pt); }
+      try { await persistLists(spec, lab, pt); showGlobalToast({ severity: "success", summary: "Removed", detail: `“${name}” removed.`, life: 2000 }); }
+      catch (e) { showGlobalToast({ severity: "error", summary: "Could not remove", detail: e?.response?.data?.message || "Please try again.", life: 3500 }); }
+    },
+  });
 
   // Per-list summaries.
   const specTotal = specialtyTypes.reduce((s, x) => s + (Number(x.fee) || 0), 0);
@@ -232,7 +289,7 @@ export const HospitalSetup = () => {
           </div>
           <div className="flex items-center gap-2">
             <Calendar value={timeToDate(closingTime)} onChange={(e) => e.value && setClosingTime(dateToTime(e.value))}
-              timeOnly hourFormat="24" showIcon icon="pi pi-clock" className="flex-1" disabled={!canEditClosing} />
+              timeOnly hourFormat="12" showIcon icon="pi pi-clock" className="flex-1" disabled={!canEditClosing} />
             {canEditClosing && <Button icon="pi pi-check" onClick={saveClosingTime} loading={savingClose} tooltip="Save time" tooltipOptions={{ position: "left" }} />}
           </div>
           <div className="text-xs text-gray-400 mt-1.5">Closing before this needs a reason.</div>
@@ -245,7 +302,7 @@ export const HospitalSetup = () => {
         <div className="card p-0 overflow-hidden flex flex-col" style={{ maxHeight: "34rem" }}>
           <SectionHeader icon="pi pi-user-plus" title="Specialist OPD Types &amp; Fees" count={specialtyTypes.length}
             sub="Each specialty has its own fee, shown at the specialist desk"
-            onAdd={() => setSpecialtyTypes((p) => [...p, { name: "", fee: 0 }])} />
+            onAdd={() => openAdd("spec")} />
           <div className="overflow-y-auto flex-1">
             {specialtyTypes.length === 0 ? (
               <div className="p-4 text-sm text-gray-400">No specialties yet — add one (e.g. "Medical Specialist" = Rs 300).</div>
@@ -259,7 +316,7 @@ export const HospitalSetup = () => {
                       mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
                       className="w-28 shrink-0" inputClassName="text-right font-semibold w-full" />
                     <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
-                      onClick={() => setSpecialtyTypes((p) => p.filter((_, j) => j !== i))} />
+                      onClick={() => confirmRemove("spec", i, s.name)} />
                   </div>
                 ))}
               </div>
@@ -271,11 +328,11 @@ export const HospitalSetup = () => {
           </div>
         </div>
 
-        {/* Laboratory tests + prices (Laboratory OPD desk) */}
+        {/* Laboratory tests + prices (Laboratory desk) */}
         <div className="card p-0 overflow-hidden flex flex-col" style={{ maxHeight: "34rem" }}>
           <SectionHeader icon="pi pi-flask" title="Laboratory Tests &amp; Prices" count={labTests.length}
             sub="Each test has its own price, picked at the Laboratory desk"
-            onAdd={() => setLabTests((p) => [...p, { name: "", price: 0 }])} />
+            onAdd={() => openAdd("lab")} />
           {labTests.length > 6 && (
             <div className="px-3 py-2" style={{ borderBottom: "1px solid #eef2f6" }}>
               <IconField iconPosition="left" className="w-full block">
@@ -299,7 +356,7 @@ export const HospitalSetup = () => {
                       mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
                       className="w-28 shrink-0" inputClassName="text-right font-semibold w-full" />
                     <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
-                      onClick={() => setLabTests((p) => p.filter((_, j) => j !== i))} />
+                      onClick={() => confirmRemove("lab", i, tst.name)} />
                   </div>
                 ))}
               </div>
@@ -315,7 +372,7 @@ export const HospitalSetup = () => {
         <div className="card p-0 overflow-hidden flex flex-col" style={{ maxHeight: "34rem" }}>
           <SectionHeader icon="pi pi-id-card" title="Patient Types" count={patientTypes.length}
             sub="Card types show a card-number + holder box at registration"
-            onAdd={() => setPatientTypes((p) => [...p, { name: "", requiresCard: false }])} />
+            onAdd={() => openAdd("pt")} />
           <div className="overflow-y-auto flex-1">
             {patientTypes.length === 0 ? (
               <div className="p-4 text-sm text-gray-400">No patient types yet — add Civil, Health Card, Service Card…</div>
@@ -330,7 +387,7 @@ export const HospitalSetup = () => {
                       Card #
                     </label>
                     <Button icon="pi pi-trash" rounded text severity="danger" className="shrink-0" tooltip="Remove" tooltipOptions={{ position: "left" }}
-                      onClick={() => setPatientTypes((prev) => prev.filter((_, j) => j !== i))} />
+                      onClick={() => confirmRemove("pt", i, p.name)} />
                   </div>
                 ))}
               </div>
@@ -342,6 +399,42 @@ export const HospitalSetup = () => {
           </div>
         </div>
       </div>
+
+      {/* Delete confirmation (specialty / lab test / patient type) */}
+      <ConfirmDialog />
+
+      {/* Add-item dialog — one modal that adapts to what's being added */}
+      <Dialog visible={!!addKind} onHide={() => setAddKind(null)} modal style={{ width: "25rem", maxWidth: "95vw" }}
+        header={<span className="flex items-center gap-2">{addKind ? <i className={ADD_META[addKind].icon} /> : null} {addKind ? ADD_META[addKind].title : ""}</span>}>
+        {addKind && (
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 mb-1">{ADD_META[addKind].nameLabel}</label>
+              <InputText value={addForm.name} onChange={(e) => setAddForm((f) => ({ ...f, name: e.target.value }))}
+                placeholder={ADD_META[addKind].namePh} className="w-full" autoFocus
+                onKeyDown={(e) => { if (e.key === "Enter" && !addBusy) submitAdd(); }} />
+            </div>
+            {ADD_META[addKind].amountLabel ? (
+              <div>
+                <label className="block text-xs font-semibold text-gray-500 mb-1">{ADD_META[addKind].amountLabel}</label>
+                <InputNumber value={addForm.amount} onValueChange={(e) => setAddForm((f) => ({ ...f, amount: e.value ?? 0 }))} min={0}
+                  mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK" minFractionDigits={0} maxFractionDigits={0}
+                  className="w-full" inputClassName="w-full" />
+              </div>
+            ) : null}
+            {ADD_META[addKind].card ? (
+              <label className="flex items-center gap-2 text-sm text-gray-600">
+                <InputSwitch checked={addForm.card} onChange={(e) => setAddForm((f) => ({ ...f, card: e.value }))} />
+                Requires a card number (shows a card # &amp; holder box at registration)
+              </label>
+            ) : null}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button label="Cancel" severity="secondary" outlined onClick={() => setAddKind(null)} />
+              <Button label="Add" icon="pi pi-check" loading={addBusy} onClick={submitAdd} />
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 };

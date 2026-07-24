@@ -3,32 +3,62 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Loading</title>
+  <title>Starting…</title>
   <style>
+    :root { --brand: #2563eb; --brand2: #1e40af; }
+    * { box-sizing: border-box; }
     body {
-      margin: 0;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      height: 100vh;
-      background: #f0f0f0;
+      margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
+      font-family: "Segoe UI", Arial, sans-serif; color: #0f172a;
+      background: radial-gradient(1200px 600px at 50% -10%, #eaf1ff 0%, #f6f8fc 55%, #eef2f7 100%);
     }
-    .spinner {
-      border: 4px solid rgba(0, 0, 0, 0.1);
-      width: 40px;
-      height: 40px;
-      border-radius: 50%;
-      border-top-color: #3498db;
-      animation: spin 1s ease-in-out infinite;
+    .box { width: min(440px, 86vw); text-align: center; padding: 24px; }
+    .ring {
+      width: 84px; height: 84px; margin: 0 auto 18px; border-radius: 50%;
+      border: 5px solid #dbe7fb; border-top-color: var(--brand);
+      animation: spin 0.9s linear infinite;
     }
-    @keyframes spin {
-      to {
-        transform: rotate(360deg);
-      }
-    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .title { font-size: 18px; font-weight: 800; }
+    .msg { margin-top: 4px; font-size: 13px; color: #64748b; min-height: 18px; }
+    .pctline { display: flex; align-items: baseline; justify-content: center; gap: 8px; margin: 14px 0 8px; }
+    .pct { font-size: 34px; font-weight: 800; color: var(--brand); font-variant-numeric: tabular-nums; }
+    .pctlbl { font-size: 12px; color: #94a3b8; }
+    .bar { height: 9px; width: 100%; border-radius: 999px; background: #e5e7eb; overflow: hidden; }
+    .fill { height: 100%; width: 4%; border-radius: 999px; background: linear-gradient(90deg, var(--brand), var(--brand2)); transition: width .3s ease; }
+    .sub { margin-top: 12px; font-size: 11px; color: #94a3b8; }
+    .hidden { display: none; }
   </style>
 </head>
 <body>
-  <div class="spinner"></div>
+  <div class="box">
+    <div class="ring"></div>
+    <div class="title" id="title">Starting the system…</div>
+    <div class="msg" id="msg">Please wait a moment.</div>
+    <div id="progress" class="hidden">
+      <div class="pctline"><span class="pct" id="pct">0%</span><span class="pctlbl">complete</span></div>
+      <div class="bar"><div class="fill" id="fill"></div></div>
+      <div class="sub" id="sub"></div>
+    </div>
+  </div>
+  <script>
+    // Called from main.js during startup to reflect real progress.
+    // updateProgress({ percent, title, message, sub, showBar })
+    window.updateProgress = function (p) {
+      p = p || {};
+      if (p.title != null) document.getElementById('title').textContent = p.title;
+      if (p.message != null) document.getElementById('msg').textContent = p.message;
+      var prog = document.getElementById('progress');
+      if (p.showBar) {
+        prog.classList.remove('hidden');
+        var pct = Math.max(0, Math.min(100, Math.round(p.percent || 0)));
+        document.getElementById('pct').textContent = pct + '%';
+        document.getElementById('fill').style.width = pct + '%';
+        if (p.sub != null) document.getElementById('sub').textContent = p.sub;
+      } else {
+        prog.classList.add('hidden');
+      }
+    };
+  </script>
 </body>
 </html>

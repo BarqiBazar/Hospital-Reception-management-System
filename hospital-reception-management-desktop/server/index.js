@@ -138,6 +138,13 @@ app.get('/get-mac', (req, res) => {
   res.status(200).json({ macAddress: getPrimaryMac() });
 });
 
+// Startup data-sync progress (public) — polled by the loading screen so a first-time install pointed at
+// a populated CouchDB shows the fetch progressing (%) instead of a blank spinner.
+app.get('/sync-progress', (req, res) => {
+  try { res.status(200).json(requireFromBase('./utils/syncTracker').progress()); }
+  catch (e) { res.status(200).json({ enabled: false, percent: 100, caughtUp: true }); }
+});
+
 const routes = [
   './routes/staff.routes',
   './routes/admin.routes',
@@ -159,6 +166,7 @@ const routes = [
   // Revenue reporting + reconciliation (Phase 10)
   './routes/feereport.routes',
   './routes/closing.routes',
+  './routes/ledger.routes',
   './routes/staffoverview.routes',
   // System administration: backup/restore/info (Phase 11)
   './routes/system.routes',
@@ -167,6 +175,26 @@ const routes = [
 ];
 
 routes.forEach(route => app.use('/', requireFromBase(route)));
+
+// Build the heavy indexes in the BACKGROUND right after boot, so the first user query never blocks on a
+// (re)build — matters after any design-doc change or a large data import (250k+ rows). Fire-and-forget.
+async function warmViews() {
+  try {
+    const db = requireFromBase('./db/config');
+    const t = Date.now();
+    await Promise.allSettled([
+      db.dbTransactions.query('transactions/listByDate', { limit: 1, reduce: false }),
+      db.dbTransactions.query('transactions/byCategoryDate', { limit: 1, reduce: false }),
+      db.dbTransactions.query('transactions/byPatient', { limit: 1, reduce: false }),
+      db.dbPatients.query('patients/byPatientRef', { limit: 1, reduce: false }),
+      db.dbLedger && db.dbLedger.query('ledger/byStaff', { limit: 1 }),
+      db.dbStaff.query('staff/byAdminId', { limit: 1, reduce: false }),
+    ].filter(Boolean));
+    console.log(`[Warm] heavy views warmed in ${((Date.now() - t) / 1000).toFixed(1)}s`);
+  } catch (e) {
+    console.error('[Warm] view warm-up failed (non-fatal):', e.message);
+  }
+}
 
 async function startServer() {
   console.log('Starting server...');
@@ -197,6 +225,8 @@ async function startServer() {
         console.log(`Server is running on http://localhost:${PORT}`);
         // Post-start hardening/ops: warn about default credentials.
         try { security.runStartupAudit(); } catch (e) { console.error('Startup audit failed:', e.message); }
+        // Warm the heavy indexes in the background so the first dashboard/list/report is instant.
+        setImmediate(() => { warmViews(); });
         // Automatic scheduled local backups are DISABLED — the admin downloads a backup on demand
         // (System → Data & Backup → Download Backup) and CouchDB sync provides the live off-machine copy.
         resolve();

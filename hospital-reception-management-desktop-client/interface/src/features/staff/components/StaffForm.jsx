@@ -17,7 +17,7 @@ const OPD_TYPE_OPTIONS = [
   { label: "General OPD", value: "general" },
   { label: "Emergency OPD", value: "emergency" },
   { label: "Specialist OPD", value: "specialist" },
-  { label: "Laboratory OPD", value: "laboratory" },
+  { label: "Laboratory", value: "laboratory" },
 ];
 const STAFF_ROLE_OPTIONS = [
   { label: "Medical Superintendent", value: "admin" },

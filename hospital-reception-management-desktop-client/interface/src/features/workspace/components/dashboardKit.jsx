@@ -12,8 +12,9 @@ export const toISODate = (d) => { const p = (n) => `${n}`.padStart(2, "0"); retu
 export const tint = (hex) => `${hex}1a`;
 export const PALETTE = ["#2563eb", "#06b6d4", "#f59e0b", "#a855f7", "#16a34a", "#ef4444", "#0ea5e9"];
 
-export const Tile = ({ label, value, tone, icon, hint }) => (
-  <div className="card p-3 flex items-center gap-3">
+export const Tile = ({ label, value, tone, icon, hint, onClick }) => (
+  <div className={`card p-3 flex items-center gap-3${onClick ? " cursor-pointer hover:shadow-md transition-shadow" : ""}`}
+    onClick={onClick} role={onClick ? "button" : undefined}>
     <span className="flex items-center justify-center h-10 w-10 rounded-xl shrink-0" style={{ background: tint(tone), color: tone }}>
       <i className={icon} />
     </span>

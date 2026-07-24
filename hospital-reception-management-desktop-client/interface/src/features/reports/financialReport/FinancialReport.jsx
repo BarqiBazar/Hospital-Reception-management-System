@@ -10,6 +10,14 @@ import { feeReportApi } from "../api/feeReportApi";
 import { expenseApi } from "../../expenses/api/expenseApi";
 import { ReportShell, FilterField } from "../shared/ReportShell";
 import { ReportDocument } from "./ReportDocument";
+import { ProgressLoader } from "@/components/common/ProgressLoader";
+
+const REPORT_STAGES = [
+  { at: 0, text: "Reading collections & expenses…" },
+  { at: 30, text: "Building daily summaries…" },
+  { at: 60, text: "Aggregating by category, desk & receptionist…" },
+  { at: 88, text: "Finalizing the report…" },
+];
 
 const pkr = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR", maximumFractionDigits: 0 }).format(Number(n) || 0);
 const num = (n) => new Intl.NumberFormat("en-PK").format(Number(n) || 0);
@@ -99,6 +107,15 @@ export const FinancialReport = () => {
 
   const totals = report?.totals || { revenue: 0, cash: 0, digital: 0, program: 0, visits: 0 };
   const net = (Number(totals.revenue) || 0) - (Number(expensesTotal) || 0);
+
+  // Only show the heavy progress loader when a load actually drags (>300ms) — fast/cached loads never flash it.
+  const [slowLoad, setSlowLoad] = useState(false);
+  useEffect(() => {
+    if (!loading) { setSlowLoad(false); return; }
+    const id = setTimeout(() => setSlowLoad(true), 300);
+    return () => clearTimeout(id);
+  }, [loading]);
+  const expectedMs = mode === "yearly" ? 6000 : mode === "custom" ? 3000 : mode === "monthly" ? 1500 : 800;
   const onPrint = () => { if (printRef.current) printElement(printRef.current, "Financial Report"); };
 
   // ----- LEFT: filters -----
@@ -145,10 +162,16 @@ export const FinancialReport = () => {
       subtitle="Collections, expenses & net — printable in the official slip format." filters={filters}>
       <div className="rounded-xl border overflow-hidden" style={{ borderColor: "#e5e7eb", background: "#eef2f6" }}>
         <div className="overflow-y-auto" style={{ maxHeight: "calc(100vh - 10.5rem)" }}>
-          <div className="mx-auto my-4 bg-white shadow-md" style={{ width: "210mm", maxWidth: "100%", padding: "14mm 12mm", boxSizing: "border-box", borderRadius: 6 }}>
-            <ReportDocument report={report} expensesTotal={expensesTotal} settings={settings}
-              periodType={win.type} periodLabel={win.label} generatedBy={preparedBy} compact />
-          </div>
+          {loading && slowLoad ? (
+            <div className="flex items-center justify-center" style={{ minHeight: "60vh" }}>
+              <ProgressLoader title={`Preparing the ${win.label} report…`} stages={REPORT_STAGES} expectedMs={expectedMs} done={!loading} />
+            </div>
+          ) : (
+            <div className="mx-auto my-4 bg-white shadow-md" style={{ width: "210mm", maxWidth: "100%", padding: "14mm 12mm", boxSizing: "border-box", borderRadius: 6 }}>
+              <ReportDocument report={report} expensesTotal={expensesTotal} settings={settings}
+                periodType={win.type} periodLabel={win.label} generatedBy={preparedBy} compact />
+            </div>
+          )}
         </div>
       </div>
 

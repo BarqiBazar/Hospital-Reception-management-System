@@ -1,5 +1,6 @@
 import { useSettings } from "@/hooks/useSettings";
 import { SLIP_LOGO_LEFT, SLIP_LOGO_RIGHT } from "@/assets/slipLogos";
+import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 
 const SANS = "'Segoe UI','Arial','Helvetica',sans-serif";
 
@@ -100,6 +101,7 @@ export const ReportSheet = ({
             {settings.receiptFooter}
           </div>
         )}
+        <SlipBrandFooter compact={compact} />
       </div>
     </div>
   );

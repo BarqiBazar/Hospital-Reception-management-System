@@ -78,3 +78,7 @@ extra.txt
 
 # Release binaries (installers are too large for git / GitHub 100MB limit)
 Software Release Windows/
+
+# Per-environment installer secrets (baked at build time by scripts/build-installer.js)
+server/.env.production
+server/.env.test

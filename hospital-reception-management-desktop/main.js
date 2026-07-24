@@ -395,6 +395,99 @@ async function waitForServerReady({ tries = 80, interval = 500 } = {}) { // ~40s
   return false;
 }
 
+// Small JSON GET (no CORS concerns — main process).
+function fetchJson(url, timeout = 2500) {
+  return new Promise((resolve) => {
+    try {
+      const req = http.get(url, (res) => {
+        let data = "";
+        res.on("data", (c) => (data += c));
+        res.on("end", () => { try { resolve(JSON.parse(data)); } catch { resolve(null); } });
+      });
+      req.on("error", () => resolve(null));
+      req.setTimeout(timeout, () => { try { req.destroy(); } catch (e) {} resolve(null); });
+    } catch { resolve(null); }
+  });
+}
+
+// Push a progress update into the loading window (loading.html defines window.updateProgress).
+async function updateLoading(payload) {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+      await mainWindow.webContents.executeJavaScript(`window.updateProgress && window.updateProgress(${JSON.stringify(payload)})`);
+    }
+  } catch { /* ignore — the window may already be navigating */ }
+}
+
+// Wait for the first-time CouchDB fetch to complete (or a hard cap), showing % on the loading screen.
+// Local-only installs (no sync) return instantly; a normal start catches up in a second or two; a fresh
+// install pointed at a populated CouchDB shows the fetch climbing to 100% before the app opens.
+async function waitForInitialSync({ maxMs = 300000 } = {}) {
+  const start = Date.now();
+  let shownPct = 0;
+  while (Date.now() - start < maxMs) {
+    const p = await fetchJson(`${SERVER_BASE}/sync-progress`);
+    if (!p) { await new Promise((r) => setTimeout(r, 400)); continue; }
+    if (!p.enabled || p.caughtUp) {
+      if (p.enabled) await updateLoading({ showBar: true, percent: 100, title: "Ready", message: "Opening the system…", sub: "" });
+      return true;
+    }
+    shownPct = Math.max(shownPct, Number(p.percent) || 0); // monotonic — never step backwards
+    await updateLoading({
+      showBar: true,
+      percent: shownPct,
+      title: p.env === "production" ? "Setting up — Production" : "Syncing your data",
+      message: "Fetching data from the cloud…",
+      sub: `${(p.pulled || 0).toLocaleString()} records fetched${p.pending ? ` · ${(p.pending).toLocaleString()} remaining` : ""}`,
+    });
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  return false; // timed out — open anyway; sync keeps running in the background
+}
+
+// -------------------------------
+// LAN auto-discovery beacon
+// -------------------------------
+// The server's own LAN IPv4 (prefers a private range). This is the address desks connect to; it stays
+// stable when the machine has a static IP / DHCP reservation (see the LAN setup guide).
+function getLanIp() {
+  const addrs = [];
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    for (const ni of list || []) {
+      if (ni.family === "IPv4" && !ni.internal && ni.address) addrs.push(ni.address);
+    }
+  }
+  const pref = addrs.find((a) => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a));
+  return pref || addrs[0] || "127.0.0.1";
+}
+
+// Answer LAN discovery broadcasts so reception-desk clients auto-find and connect to this server with no
+// configuration. A client broadcasts "HMS_DISCOVER" on UDP 8100; we reply with our LAN URL. (Clients also
+// fall back to a subnet scan if UDP is blocked by a firewall.)
+let discoverySocket = null;
+function startDiscoveryBeacon() {
+  if (discoverySocket) return;
+  try {
+    const dgram = require("dgram");
+    const sock = dgram.createSocket({ type: "udp4", reuseAddr: true });
+    sock.on("error", (e) => { logError(`[Discovery] beacon error: ${e.message}`); try { sock.close(); } catch { /* ignore */ } discoverySocket = null; });
+    sock.on("message", (msg, rinfo) => {
+      if (`${msg}`.indexOf("HMS_DISCOVER") !== 0) return;
+      const ip = getLanIp();
+      const reply = JSON.stringify({ hms: true, url: `http://${ip}:${SERVER_PORT}`, ip, port: SERVER_PORT });
+      try { sock.send(reply, rinfo.port, rinfo.address); } catch { /* ignore */ }
+    });
+    sock.bind(SERVER_PORT, () => {
+      try { sock.setBroadcast(true); } catch { /* ignore */ }
+      logInfo(`[Discovery] beacon on UDP ${SERVER_PORT} · reception desks connect to http://${getLanIp()}:${SERVER_PORT}`);
+    });
+    discoverySocket = sock;
+  } catch (e) {
+    logError(`[Discovery] could not start beacon: ${e.message}`);
+  }
+}
+
 // -------------------------------
 // App lifecycle
 // -------------------------------
@@ -422,6 +515,16 @@ app.whenReady().then(async () => {
     } else {
       logInfo(`[Backend] detected running at ${SERVER_BASE}`);
     }
+
+    // Start advertising this server on the LAN so clients auto-connect.
+    startDiscoveryBeacon();
+
+    // If this install syncs from CouchDB, show the first-time data fetch progressing (%) on the loading
+    // screen before opening the app. Local-only / already-synced installs pass through in a moment.
+    try {
+      await updateLoading({ showBar: false, title: "Starting the system…", message: "Preparing databases…" });
+      await waitForInitialSync();
+    } catch (e) { logError(`[Startup] sync-progress wait skipped: ${e.message}`); }
 
     await switchToMainContent();
   } catch (error) {

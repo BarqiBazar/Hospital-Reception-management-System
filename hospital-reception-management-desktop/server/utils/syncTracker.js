@@ -80,4 +80,28 @@ function snapshot() {
   };
 }
 
-module.exports = { setTarget, onChange, setStatus, snapshot, maskUrl };
+// Compact startup progress for the loading screen: overall % pulled from CouchDB + whether we're caught
+// up. On a fresh install pointed at a populated CouchDB, this climbs as the initial replication lands.
+function progress() {
+  const s = snapshot();
+  const pulled = s.totals.written;
+  const pending = s.totals.pending;
+  const denom = pulled + pending;
+  let percent;
+  if (!s.enabled) percent = 100;                 // local-only → nothing to fetch
+  else if (s.upToDate) percent = 100;            // caught up
+  else if (denom > 0) percent = Math.min(99, Math.max(3, Math.round((pulled / denom) * 100)));
+  else percent = s.startedAt ? 3 : 0;            // enabled but the first batch hasn't reported yet
+  return {
+    enabled: s.enabled,
+    env: s.env,
+    targetKind: s.targetKind,
+    pulled,
+    pending,
+    dbCount: s.totals.dbCount,
+    caughtUp: !s.enabled || s.upToDate,
+    percent,
+  };
+}
+
+module.exports = { setTarget, onChange, setStatus, snapshot, maskUrl, progress };
