@@ -183,6 +183,25 @@ const getPatientById = async (req, res) => {
     logError("PATIENT CONTROLLER - GET BY ID: ", err);
   }
 };
+
+// GET /patients/by-ref/:ref — instant exact lookup by the printed patient ID (e.g. P-000123) through the
+// [owner, patient_id] index. Used when a ticket's QR/barcode is scanned, so a busy desk resolves the
+// patient in ONE indexed hit instead of a full text search over every patient.
+const getPatientByRef = async (req, res) => {
+  try {
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const ref = `${req.params.ref || ""}`.trim();
+    if (!ref) return res.status(400).json({ message: "A patient ID is required" });
+    const result = await dbPatients.query("patients/byPatientRef", {
+      key: [key, ref], include_docs: true, limit: 1,
+    });
+    if (!result.rows.length) return res.status(404).json({ message: "Patient not found" });
+    res.status(200).json(result.rows[0].doc);
+  } catch (err) {
+    logError("PATIENT CONTROLLER - GET BY REF: ", err);
+    res.status(500).json({ message: "Error looking up patient", error: err.message });
+  }
+};
 const updatePatient = async (req, res) => {
   try {
     const { id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber, cardHolderName, cardHolderRelation, cnic } =
@@ -330,6 +349,7 @@ module.exports = {
   createPatient,
   getAllPatients,
   getPatientById,
+  getPatientByRef,
   updatePatient,
   deletePatient,
 };

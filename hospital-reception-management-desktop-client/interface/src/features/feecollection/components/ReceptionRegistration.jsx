@@ -21,6 +21,8 @@ import { ReceiptModal } from "./ReceiptModal";
 import { OutDoorTicket } from "./OutDoorTicket";
 import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
+import { PatientRecordPanel } from "./PatientRecordPanel";
+import { patientApi } from "@/features/patients/api/patientApi";
 
 const SEX_OPTIONS = [{ label: "Male", value: "male" }, { label: "Female", value: "female" }, { label: "Other", value: "other" }];
 const AGE_MODES = [{ label: "Age", value: "age" }, { label: "D.O.B", value: "dob" }];
@@ -96,23 +98,37 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const [form, setForm] = useState(emptyForm);
   const [ageMode, setAgeMode] = useState("age");
   const [existing, setExisting] = useState(null);
+  const [scanCode, setScanCode] = useState("");   // USB QR-scanner buffer (holds the scanned patient ID)
+  const [scanning, setScanning] = useState(false); // looking up a scanned patient (drives the spinner)
+  const [history, setHistory] = useState(null);   // loaded patient's past visits (null = nobody loaded)
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [showRecord, setShowRecord] = useState(false); // the patient-record dialog
   const [search, setSearch] = useState("");
   const debounced = useDebounce(search, 400);
   const [results, setResults] = useState([]);
   const [saved, setSaved] = useState(null);
   const [doneBusy, setDoneBusy] = useState(false);
   const [phoneMatches, setPhoneMatches] = useState(null); // patients found on the same phone (dialog)
-  const [showPreview, setShowPreview] = useState(true);    // toggle the side slip preview on/off
+  const [showPreview, setShowPreview] = useState(true);    // slip receipt shown by default
   const [testSearch, setTestSearch] = useState("");        // search within the lab-tests box
   const [specSearch, setSpecSearch] = useState("");        // search within the specialty box
   const nameRef = useRef(null);
   const formRef = useRef(null);
   const submitRef = useRef(null);
+  const scanRef = useRef(null);
   const focusName = () => setTimeout(() => nameRef.current?.focus?.(), 50);
 
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
 
   useEffect(() => { focusName(); }, []); // start typing the patient name immediately
+
+  // F2 jumps focus to the QR scan box, so a receptionist can scan a returning patient's ticket
+  // without reaching for the mouse.
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "F2") { e.preventDefault(); scanRef.current?.focus?.(); scanRef.current?.select?.(); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Keyboard flow: pressing Enter in a typed field jumps to the next field; after the last it lands on
   // the action button. Dropdowns / date pickers / selectors keep their own keys.
@@ -213,8 +229,17 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     </div>
   ) : null;
 
+  // Pull a returning patient's past visits (once per selection) for the side Patient Record panel.
+  const loadHistory = async (p) => {
+    if (!p?.patient_id) { setHistory(null); return; }
+    setHistoryLoading(true);
+    try { const r = await feeCollectionApi.getByPatient(p.patient_id); setHistory(r?.transactions || []); }
+    catch { setHistory([]); }
+    finally { setHistoryLoading(false); }
+  };
+
   const pickExisting = (p) => {
-    if (!p) { setExisting(null); setForm((f) => ({ ...emptyForm, specialtyName: f.specialtyName, doctorName: f.doctorName, level: f.level })); setAgeMode("age"); return; }
+    if (!p) { setExisting(null); setForm((f) => ({ ...emptyForm, specialtyName: f.specialtyName, doctorName: f.doctorName, level: f.level })); setAgeMode("age"); setHistory(null); setShowRecord(false); return; }
     setExisting(p);
     setForm((f) => ({
       ...f,
@@ -224,6 +249,39 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       cardHolderName: p.cardHolderName || "", cardHolderRelation: p.cardHolderRelation || "",
     }));
     setAgeMode(p.dob ? "dob" : "age");
+    loadHistory(p); // the concise side box + the "Show record" dialog read from this
+  };
+
+  // USB QR/barcode scanner types the patient ID (e.g. P-000123) then Enter. Resolve them in ONE indexed
+  // hit (by-ref) and load them like a manual pick; a spinner shows the lookup is running.
+  const scanPatient = async (raw) => {
+    const code = `${raw || ""}`.trim().replace(/\s+/g, "").toUpperCase();
+    if (!code) return;
+    setScanning(true);
+    try {
+      // Fast path: exact lookup by the printed ID.
+      let hit = null;
+      try { hit = await patientApi.getByRef(code); } catch { hit = null; }
+      // Fallback: fuzzy search (partial code / older ticket).
+      if (!hit?._id) {
+        const r = await getAllPatients(0, 10, "patient_id", -1, code);
+        const list = r?.patients || [];
+        hit = list.find((p) => `${p.patient_id || ""}`.toUpperCase() === code) || (list.length === 1 ? list[0] : null);
+      }
+      setScanCode("");
+      if (hit?._id) {
+        pickExisting(hit);
+        showGlobalToast({ severity: "success", summary: "Patient loaded", detail: `${hit.name} · ${hit.patient_id}`, life: 2000 });
+      } else {
+        setSearch(code); // let staff verify / pick manually
+        showGlobalToast({ severity: "warn", summary: "Not found", detail: `No patient matches “${code}”.`, life: 3500 });
+      }
+    } catch (e) {
+      showGlobalToast({ severity: "error", summary: "Lookup failed", detail: e?.response?.data?.message || "Could not look up the patient.", life: 3500 });
+    } finally {
+      setScanning(false);
+      setTimeout(() => scanRef.current?.focus?.(), 30); // keep focus ready for the next scan
+    }
   };
 
   const buildCategory = () => ({
@@ -285,7 +343,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const chooseExisting = async (p) => { setPhoneMatches(null); try { await collectFor(p._id); } catch (e) { toastErr(e); } };
   const createNewSamePhone = async () => { setPhoneMatches(null); try { await createThenCollect(); } catch (e) { toastErr(e); } };
 
-  const resetAll = () => { setSaved(null); setForm(emptyForm); setExisting(null); setSearch(""); setAgeMode("age"); focusName(); };
+  const resetAll = () => { setSaved(null); setForm(emptyForm); setExisting(null); setSearch(""); setAgeMode("age"); setHistory(null); setShowRecord(false); focusName(); };
   const handleDone = async () => {
     if (!saved?._id) { resetAll(); return; }
     setDoneBusy(true);
@@ -340,11 +398,12 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   // Slightly larger, roomier inputs across the form.
   const bigInput = { padding: "0.62rem 0.8rem", fontSize: "0.95rem" };
 
-  // Field column spans. With the preview shown the form is 2 columns; hidden, it's a full-width
-  // 4-column dense grid so everything fits without scrolling.
-  const gridCls = `grid gap-x-4 gap-y-4 mt-4 ${showPreview ? "grid-cols-2" : "grid-cols-4 grid-flow-dense"}`;
-  const fFull = showPreview ? "col-span-2" : "col-span-4"; // whole row (Patient Type, MLC, card number)
-  const fWide = showPreview ? "col-span-2" : "col-span-2"; // full when narrow, half when wide (Name, Sex, Age)
+  // The side column opens when the slip preview is toggled on OR a patient's record is loaded. With it
+  // open the form is 2 columns; otherwise a clean full-width 4-column dense grid.
+  const sideOpen = showPreview || !!existing; // the slip receipt, plus the concise patient box when one is loaded
+  const gridCls = `grid gap-x-4 gap-y-4 mt-4 ${sideOpen ? "grid-cols-2" : "grid-cols-4 grid-flow-dense"}`;
+  const fFull = sideOpen ? "col-span-2" : "col-span-4"; // whole row (Patient Type, MLC, card number)
+  const fWide = sideOpen ? "col-span-2" : "col-span-2"; // full when narrow, half when wide (Name, Sex, Age)
   const fHalf = "col-span-1";                               // half when narrow, quarter when wide (District, Phone, …)
 
   return (
@@ -363,7 +422,22 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
           onClick={() => setShowPreview((v) => !v)} />
       </div>
 
-      <div className={`grid grid-cols-1 gap-6 items-start ${showPreview ? "xl:grid-cols-[1.4fr_1fr]" : ""}`}>
+      {/* QR scan bar — a USB scanner "types" the patient ID printed on their ticket + Enter, which
+          instantly loads that patient here. Kept OUTSIDE the form so its Enter isn't hijacked by the
+          field-to-field navigation. */}
+      <div className="mb-4 rounded-lg border p-2.5 flex items-center gap-2" style={{ borderColor: "#bfdbfe", background: "#f0f9ff" }}>
+        <i className={`pi ${scanning ? "pi-spin pi-spinner" : "pi-qrcode"}`} style={{ color: accent, fontSize: "1.15rem" }} />
+        <InputText ref={scanRef} value={scanCode}
+          onChange={(e) => setScanCode(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); scanPatient(e.currentTarget.value); } }}
+          placeholder={scanning ? "Looking up patient…" : "Scan the QR on a patient's ticket to load them  ·  or press F2, then scan"}
+          className="flex-1" />
+        {scanning
+          ? <span className="text-xs font-medium text-blue-600 flex items-center gap-1.5 pr-1 shrink-0"><i className="pi pi-spin pi-spinner" /> Looking up…</span>
+          : scanCode ? <Button label="Find" icon="pi pi-search" size="small" onClick={() => scanPatient(scanCode)} /> : null}
+      </div>
+
+      <div className={`grid grid-cols-1 gap-6 items-start ${sideOpen ? "xl:grid-cols-[1.4fr_1fr]" : ""}`}>
         {/* ===== LEFT — the form (full width when the preview is hidden) ===== */}
         <div ref={formRef} onKeyDown={handleKey}>
           <div className="card p-6">
@@ -663,23 +737,43 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
           </div>
         </div>
 
-        {/* ===== RIGHT — live preview + action (only when the preview is shown) ===== */}
-        {showPreview && (
-          <div className="xl:sticky xl:top-3">
-            <div className="flex items-center gap-2 mb-2 text-sm text-gray-500">
-              <i className="pi pi-eye" /> Live preview
-              <span className="ml-auto text-xs text-gray-400">Serial No. auto-assigned</span>
-            </div>
-            <div className="rounded-xl" style={{ background: "#eef2f6", padding: "16px" }}>
-              <div className="doc-sheet" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 8, padding: "20px 24px" }}>
-                <Slip transaction={previewTxn} preview compact />
+        {/* ===== RIGHT — concise "has a record?" box (when a patient is loaded) + the slip receipt ===== */}
+        {sideOpen && (
+          <div className="xl:sticky xl:top-3 space-y-3">
+            {existing && (
+              <div className="rounded-xl border bg-white p-3 flex items-center gap-3" style={{ borderColor: "#bfdbfe" }}>
+                <span className="flex items-center justify-center h-10 w-10 rounded-full shrink-0" style={{ background: "#dbeafe", color: "#1e40af" }}><i className="pi pi-user" /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-sm truncate">{existing.name} <span className="text-xs font-normal text-gray-400">· {existing.patient_id}</span></div>
+                  <div className="text-xs text-gray-500 truncate flex items-center gap-1.5 mt-0.5">
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-medium"
+                      style={{ background: (history && history.length ? "#dcfce7" : "#f1f5f9"), color: (history && history.length ? "#15803d" : "#64748b") }}>
+                      {historyLoading ? "checking…" : (history && history.length ? "Has record" : "No prior visits")}
+                    </span>
+                    {history && history.length ? <span>{history.length} visit{history.length === 1 ? "" : "s"}</span> : null}
+                  </div>
+                </div>
+                <Button label="Show record" icon="pi pi-id-card" size="small" onClick={() => setShowRecord(true)} />
               </div>
-              {amountNode && <div className="mt-3">{amountNode}</div>}
-              <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full mt-3"
-                loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
-              {missingHint}
-            </div>
-            <div className="text-center text-xs text-gray-400 mt-2">The printed copy is full-size with a large area for the doctor.</div>
+            )}
+            {showPreview && (
+              <div>
+                <div className="flex items-center gap-2 mb-2 text-sm text-gray-500">
+                  <i className="pi pi-eye" /> Live preview
+                  <span className="ml-auto text-xs text-gray-400">Serial No. auto-assigned</span>
+                </div>
+                <div className="rounded-xl" style={{ background: "#eef2f6", padding: "16px" }}>
+                  <div className="doc-sheet" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 8, padding: "20px 24px" }}>
+                    <Slip transaction={previewTxn} preview compact />
+                  </div>
+                  {amountNode && <div className="mt-3">{amountNode}</div>}
+                  <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full mt-3"
+                    loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
+                  {missingHint}
+                </div>
+                <div className="text-center text-xs text-gray-400 mt-2">The printed copy is full-size with a large area for the doctor.</div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -708,6 +802,13 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
           <span className="text-sm text-gray-500">Different person?</span>
           <Button label="Register new on this phone" icon="pi pi-user-plus" onClick={createNewSamePhone} loading={patientBusy || feeBusy} />
         </div>
+      </Dialog>
+
+      {/* Patient record — opens automatically when a returning patient is loaded; closable + reopenable. */}
+      <Dialog visible={showRecord && !!existing} onHide={() => setShowRecord(false)} modal dismissableMask draggable={false}
+        style={{ width: "34rem", maxWidth: "96vw" }}
+        header={<span className="flex items-center gap-2"><i className="pi pi-id-card" style={{ color: "#2563eb" }} /> Patient record</span>}>
+        <PatientRecordPanel patient={existing} history={history} loading={historyLoading} bare />
       </Dialog>
 
       <ReceiptModal visible={!!saved} transaction={saved} title={existing ? "Updated" : "Registered"} onClose={resetAll} onNew={resetAll} onDone={handleDone} doneBusy={doneBusy} />

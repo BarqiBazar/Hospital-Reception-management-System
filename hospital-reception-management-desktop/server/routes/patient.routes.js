@@ -19,6 +19,7 @@ const {
     createPatient,
     getAllPatients,
     getPatientById,
+    getPatientByRef,
     updatePatient,
     deletePatient,
 } = require("../controllers/patient.controller");
@@ -37,6 +38,13 @@ const {
  * @access Private
  */
 router.get("/patients", getAllPatients);
+
+/**
+ * @route GET /patients/by-ref/:ref
+ * @description Instant exact lookup by printed patient ID (P-000123) — used for QR/barcode scans.
+ * @access Private
+ */
+router.get("/patients/by-ref/:ref", getPatientByRef);
 
 /**
  * @route GET /patient/:id

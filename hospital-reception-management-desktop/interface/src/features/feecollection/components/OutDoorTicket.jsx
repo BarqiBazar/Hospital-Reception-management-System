@@ -1,3 +1,4 @@
+import { QRCodeSVG } from "qrcode.react";
 import { useSettings } from "@/hooks/useSettings";
 import { SLIP_LOGO_LEFT, SLIP_LOGO_RIGHT } from "@/assets/slipLogos";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
@@ -20,8 +21,8 @@ export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview
 
   // Size tokens — compact for preview, full for print.
   const s = compact
-    ? { base: 10, line: 1.45, title: 12.5, badge: 10.5, lbl: 9.5, val: 10, minH: 14, clinic: 150, gap: 4, sec: 8.5, logo: 30 }
-    : { base: 11, line: 1.5, title: 16, badge: 12.5, lbl: 10.5, val: 11, minH: 16, clinic: 460, gap: 4, sec: 9, logo: 46 };
+    ? { base: 10, line: 1.45, title: 12.5, badge: 10.5, lbl: 9.5, val: 10, minH: 14, clinic: 150, gap: 4, sec: 8.5, logo: 30, qr: 60, qrCap: 7 }
+    : { base: 11, line: 1.5, title: 16, badge: 12.5, lbl: 10.5, val: 11, minH: 16, clinic: 460, gap: 4, sec: 9, logo: 46, qr: 90, qrCap: 8.5 };
 
   const lbl = { fontSize: s.lbl, fontWeight: 700, whiteSpace: "nowrap", color: "#111" };
   const val = { borderBottom: "1px solid #111", flex: 1, minHeight: s.minH, padding: "0 5px", fontWeight: 600, fontSize: s.val };
@@ -73,26 +74,45 @@ export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview
         </div>
         <div style={{ borderTop: "2px solid #111", margin: `${compact ? 6 : 9}px 0` }} />
 
-        <div style={rowGap}><Field label="Sent To:" value="" /></div>
-        <div style={rowGap}>
-          <Field label="District:" value={t.patient_district || settings?.clinicLocation || ""} />
-          <Field label="CRP. No.:" value={t.patient_ref || ""} placeholder={autoHint} />
+        {/* Patient details (left) beside a scannable Patient-ID card (right). The QR encodes the
+            patient's ID — scanning it on a later visit auto-loads them at any desk. Hidden for a
+            walk-in with no ID yet. */}
+        <div style={{ display: "flex", gap: 14, alignItems: "stretch" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={rowGap}><Field label="Sent To:" value="" /></div>
+            <div style={rowGap}>
+              <Field label="District:" value={t.patient_district || settings?.clinicLocation || ""} />
+              <Field label="CRP. No.:" value={t.patient_ref || ""} placeholder={autoHint} />
+            </div>
+            <div style={rowGap}><Field label="Facility Name:" value={settings?.clinicName || ""} /></div>
+            <div style={rowGap}>
+              <Field label="Name:" value={t.patient_name} w={2.2} />
+              <Field label="Age:" value={t.patient_age != null ? `${t.patient_age}` : ""} w={0.7} />
+              <Field label="Sex:" value={sex} w={0.8} />
+            </div>
+            <div style={rowGap}>
+              <Field label="Father's / Husband's Name:" value={t.patient_father} w={2} />
+              <Field label="CNIC:" value={t.patient_cnic || ""} w={1.4} />
+            </div>
+            <div style={{ ...rowGap, marginBottom: 0 }}>
+              <Field label="Monthly OPD Serial No.:" value={t.tokenNumber != null ? `${t.tokenNumber}` : ""} placeholder={autoHint} />
+              <Field label="Date:" value={dateStr} w={0.9} />
+            </div>
+          </div>
+          {t.patient_ref ? (
+            <div style={{
+              flexShrink: 0, width: s.qr + (compact ? 14 : 20), alignSelf: "stretch", background: "#fff",
+              border: "1.5px solid #111", borderRadius: 4, padding: compact ? "4px 5px" : "6px 8px",
+              display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3,
+            }}>
+              <div style={{ fontSize: s.qrCap, fontWeight: 800, letterSpacing: "0.1em" }}>PATIENT ID</div>
+              <QRCodeSVG value={`${t.patient_ref}`} size={s.qr} level="M" marginSize={1} />
+              <div style={{ fontSize: s.val, fontWeight: 800, letterSpacing: "0.02em" }}>{t.patient_ref}</div>
+              <div style={{ fontSize: s.qrCap, color: "#475569", fontWeight: 600 }}>Scan on next visit</div>
+            </div>
+          ) : null}
         </div>
-        <div style={rowGap}><Field label="Facility Name:" value={settings?.clinicName || ""} /></div>
-        <div style={rowGap}>
-          <Field label="Name:" value={t.patient_name} w={2.2} />
-          <Field label="Age:" value={t.patient_age != null ? `${t.patient_age}` : ""} w={0.7} />
-          <Field label="Sex:" value={sex} w={0.8} />
-        </div>
-        <div style={rowGap}>
-          <Field label="Father's / Husband's Name:" value={t.patient_father} w={2} />
-          <Field label="CNIC:" value={t.patient_cnic || ""} w={1.4} />
-        </div>
-        <div style={rowGap}>
-          <Field label="Monthly OPD Serial No.:" value={t.tokenNumber != null ? `${t.tokenNumber}` : ""} placeholder={autoHint} />
-          <Field label="Date:" value={dateStr} w={0.9} />
-        </div>
-        <div style={{ ...rowGap, marginBottom: 3 }}><Field label="Provisional Diagnosis:" value="" /></div>
+        <div style={{ ...rowGap, marginTop: s.gap, marginBottom: 3 }}><Field label="Provisional Diagnosis:" value="" /></div>
       </div>
 
       {/* ===== MIDDLE — clinical area grows to fill the remaining page ===== */}

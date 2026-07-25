@@ -27,6 +27,12 @@ export const patientApi = {
         return response.data;
     },
 
+    // Instant exact lookup by printed patient ID (P-000123) — one indexed hit, for QR/barcode scans.
+    getByRef: async (ref) => {
+        const response = await apiClient.get(`patients/by-ref/${encodeURIComponent(ref)}`);
+        return response.data;
+    },
+
     delete: async (patientId) => {
         const response = await apiClient.delete(`patient/${patientId}`);
         return response.data;
