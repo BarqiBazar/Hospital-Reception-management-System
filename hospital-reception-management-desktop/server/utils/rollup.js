@@ -22,12 +22,22 @@ const OUTCOMES = ["sent_home", "admitted", "referred", "expired"];
 const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
 const rid = (adminId, date) => `rollup:${adminId}:${date}`;
 
-// bump a {key -> {key,name,count,total,cash,digital,program}} aggregate map
-const bump = (map, key, name, amount, method) => {
-  if (!map[key]) map[key] = { key: `${key}`, name, count: 0, total: 0, cash: 0, digital: 0, program: 0 };
+// Bump this when the rollup's SHAPE changes: getDay() rebuilds any cached day stamped with an older
+// version, so a new field can't be silently missing from days that were rolled up before it existed.
+//   1 → original
+//   2 → added `paidCash` (see below), so the employee ledger can read cash-in-hand from the rollup
+//       instead of re-scanning every transaction in the period.
+const ROLLUP_VERSION = 2;
+
+// bump a {key -> {key,name,count,total,cash,digital,program,paidCash}} aggregate map.
+// `cash` is the cash-method BILLED total; `paidCash` is what was actually taken at the desk — they
+// differ only for unpaid/partial visits, and it is `paidCash` that a desk physically hands over.
+const bump = (map, key, name, amount, method, paidCash) => {
+  if (!map[key]) map[key] = { key: `${key}`, name, count: 0, total: 0, cash: 0, digital: 0, program: 0, paidCash: 0 };
   const r = map[key];
   r.count += 1; r.total += amount;
   if (method === "health_card") r.program += amount; else if (method === "cash") r.cash += amount; else r.digital += amount;
+  r.paidCash += num(paidCash);
 };
 
 // Compute a day's rollup from the date-scoped index (local-day window, ±1 day key pad for tz safety).
@@ -54,15 +64,17 @@ async function buildDay(adminId, date) {
   for (const t of txns) {
     const amount = num(t.grandTotal ?? t.fee?.total);
     const method = t.paymentMethod || "cash";
+    // Physical cash actually taken at the desk — the figure the employee ledger reconciles against.
+    const paidCash = method === "cash" ? num(t.paidAmount ?? t.grandTotal ?? t.fee?.total) : 0;
     if (method === "health_card") program += amount; else if (method === "cash") cash += amount; else digital += amount;
     if (method !== "health_card") revenue += amount;
 
     const deskCode = t.category?.code || "other";
-    bump(byCategory, t.category?.code || t.category?.name || "other", t.category?.name || "Other", amount, method);
-    bump(byDesk, deskCode, DESK_LABELS[deskCode] || t.category?.name || "Other", amount, method);
-    bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method);
-    bump(byReceptionist, t.createdByUser?._id || t.createdBy || "unknown", t.createdByUser?.name || "Unknown", amount, method);
-    bump(byMethod, method, method, amount, method);
+    bump(byCategory, t.category?.code || t.category?.name || "other", t.category?.name || "Other", amount, method, paidCash);
+    bump(byDesk, deskCode, DESK_LABELS[deskCode] || t.category?.name || "Other", amount, method, paidCash);
+    bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method, paidCash);
+    bump(byReceptionist, t.createdByUser?._id || t.createdBy || "unknown", t.createdByUser?.name || "Unknown", amount, method, paidCash);
+    bump(byMethod, method, method, amount, method, paidCash);
 
     if (deskCode === "emergency") {
       emergency.total += 1;
@@ -73,7 +85,7 @@ async function buildDay(adminId, date) {
   }
 
   const doc = {
-    _id: rid(adminId, date), type: "rollup", adminId, date,
+    _id: rid(adminId, date), type: "rollup", adminId, date, version: ROLLUP_VERSION,
     totals: { revenue, cash, digital, program, visits: txns.length },
     byCategory, byDesk, byOpd, byReceptionist, byMethod, emergency,
     builtAt: new Date().toISOString(),
@@ -89,7 +101,10 @@ async function buildDay(adminId, date) {
 async function getDay(adminId, date) {
   if (!isYmd(date)) return null;
   try {
-    return await dbRollups.get(rid(adminId, date));
+    const doc = await dbRollups.get(rid(adminId, date));
+    // A rollup built before a shape change is missing fields the callers now read — rebuild it once.
+    if (num(doc.version) !== ROLLUP_VERSION) return await buildDay(adminId, date);
+    return doc;
   } catch (e) {
     if (e.status === 404 || e.statusCode === 404) return await buildDay(adminId, date);
     throw e;
@@ -165,4 +180,4 @@ async function getRange(adminId, startDate, endDate) {
   };
 }
 
-module.exports = { buildDay, getDay, invalidateDay, getRange, localDay };
+module.exports = { buildDay, getDay, invalidateDay, getRange, localDay, eachDay, ROLLUP_VERSION };

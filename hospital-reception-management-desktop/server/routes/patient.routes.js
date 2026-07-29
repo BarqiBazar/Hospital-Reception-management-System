@@ -20,6 +20,7 @@ const {
     getAllPatients,
     getPatientById,
     getPatientByRef,
+    getPatientsByPhone,
     updatePatient,
     deletePatient,
 } = require("../controllers/patient.controller");
@@ -45,6 +46,13 @@ router.get("/patients", getAllPatients);
  * @access Private
  */
 router.get("/patients/by-ref/:ref", getPatientByRef);
+
+/**
+ * @route GET /patients/by-phone/:phone
+ * @description Every patient registered on one phone number — backs the "same phone?" prompt.
+ * @access Private
+ */
+router.get("/patients/by-phone/:phone", getPatientsByPhone);
 
 /**
  * @route GET /patient/:id

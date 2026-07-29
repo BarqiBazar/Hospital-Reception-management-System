@@ -10,6 +10,29 @@ let sessionExpiredHandled = false;
  * backend keeps only the last-issued token per account). Clear the session and bounce to login ONCE,
  * so the user re-authenticates instead of staring at broken screens / "Internal Server Error".
  */
+/**
+ * Is this 401 actually about the session we hold RIGHT NOW?
+ *
+ * Requests fired from the login screen carry no token (or the previous user's). They are still in
+ * flight when a sign-in succeeds, so their 401 arrives moments AFTER the new session is stored — and
+ * unconditionally clearing on it wipes a perfectly good login. That is the "login succeeded, then it
+ * bounced me straight back" report: the session lasted ~45ms.
+ *
+ * So only end the session when the token that FAILED is the token we are currently using.
+ */
+const failedTokenIsCurrent = async (error) => {
+    const sent = `${error?.config?.headers?.Authorization || ""}`.replace(/^Bearer\s+/i, "").trim();
+    if (!sent) return false;                    // request carried no token — nothing of ours expired
+    try {
+        const current = await getAuthData();
+        const held = `${current?.token || ""}`.trim();
+        if (!held) return false;                // we hold no session — nothing to clear
+        return sent === held;                   // stale token from a previous session → ignore
+    } catch (e) {
+        return false;
+    }
+};
+
 const handleSessionExpired = async () => {
     if (sessionExpiredHandled) return;
     sessionExpiredHandled = true;
@@ -63,11 +86,24 @@ export const createApiClient = async () => {
         // a cryptic error on every screen. Non-auth errors pass through unchanged.
         api.interceptors.response.use(
             (response) => response,
-            (error) => {
+            async (error) => {
                 const status = error?.response?.status;
                 const code = error?.response?.data?.code;
                 if (status === 401 || code === "SESSION_INVALID") {
-                    handleSessionExpired();
+                    const where = `${error?.config?.method?.toUpperCase?.() || "GET"} ${error?.config?.baseURL || ""}${error?.config?.url || ""}`;
+                    if (await failedTokenIsCurrent(error)) {
+                        // Our live token really was rejected — end the session.
+                        const detail = `session ended by 401: ${where} | code: ${code || "-"} | server: ${error?.response?.data?.message || "-"}`;
+                        console.error("[auth]", detail);
+                        try { window.electronAPI?.appLog?.("error", detail); } catch (e) { /* ignore */ }
+                        handleSessionExpired();
+                    } else {
+                        // A tokenless / superseded request failed. Let the caller handle it; the
+                        // current session is none of its business.
+                        const detail = `ignored 401 (outside current session): ${where}`;
+                        console.warn("[auth]", detail);
+                        try { window.electronAPI?.appLog?.("info", detail); } catch (e) { /* ignore */ }
+                    }
                 }
                 return Promise.reject(error);
             }
@@ -80,9 +116,30 @@ export const createApiClient = async () => {
     }
 };
 
-let apiClient;
-(async () => {
-    apiClient = await createApiClient();
-})();
+/**
+ * The real axios instance is created asynchronously (it has to resolve the server address first), so
+ * `apiClient` is a thin façade that awaits it. Previously this was a bare `let` filled in by a
+ * fire-and-forget IIFE — any request issued during that window blew up on `undefined.get`, which on a
+ * slow desk looked like a screen that never finished loading.
+ */
+let clientPromise = null;
+const getClient = () => {
+    if (!clientPromise) {
+        clientPromise = createApiClient().catch((err) => {
+            clientPromise = null; // let the next call retry rather than wedging the app
+            throw err;
+        });
+    }
+    return clientPromise;
+};
 
-export { apiClient };
+// Start resolving immediately so the first real request usually finds it ready.
+getClient().catch(() => { /* retried on first use */ });
+
+export const apiClient = {
+    get: async (...args) => (await getClient()).get(...args),
+    post: async (...args) => (await getClient()).post(...args),
+    put: async (...args) => (await getClient()).put(...args),
+    delete: async (...args) => (await getClient()).delete(...args),
+    request: async (...args) => (await getClient()).request(...args),
+};

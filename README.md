@@ -5,7 +5,7 @@ A Windows desktop **OPD & revenue management system for a government district ho
 OPD fees** (General / Emergency / Laboratory / Health Card), prints receipts, manages an **OPD patient
 queue**, books **appointments**, and the accountant reconciles cash — all over a hospital LAN.
 
-Built by **DoonKhav Pvt Ltd**, Islamabad (branch: Kotli). _Developed by Muhammad Sameer · msameer.vercel.app_
+Built by **DoonKhav Technologies**, Islamabad (branch: Kotli) · [doonkhav.com](https://doonkhav.com) · 0316-9284259
 
 ---
 
@@ -148,4 +148,4 @@ and the LAN server↔client setup guide.
 
 ---
 
-© 2026 **DoonKhav Pvt Ltd**, Islamabad · Branch: Kotli — _Developed by Muhammad Sameer · msameer.vercel.app_
+© 2026 **DoonKhav Technologies**, Islamabad · Branch: Kotli · [doonkhav.com](https://doonkhav.com) · 0316-9284259

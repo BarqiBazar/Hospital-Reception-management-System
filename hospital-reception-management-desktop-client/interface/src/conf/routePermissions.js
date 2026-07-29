@@ -1,5 +1,14 @@
+/**
+ * The single route → permission map shared by the route guard (components/guard/AuthLayout),
+ * the navbar and the post-login redirect, so all three always agree.
+ *
+ * NOTE: "/settings" is deliberately ABSENT. That screen is hospital identity / fees / appointment
+ * configuration, and the server only accepts writes from the Super Admin
+ * (settings.controller.js: "Only the Super Admin can change hospital settings"). The Super Admin
+ * bypasses this map entirely, so no staff account should ever resolve a route to it — a receptionist
+ * used to LAND on it, because it was the only permission they had been granted.
+ */
 export const routePermissions = {
-    "/": "dashboard.view",
     "/appointments": "appointments.view",
     "/appointment/create": "appointments.create",
     "/patients": "patients.view",
@@ -10,9 +19,7 @@ export const routePermissions = {
     "/doctor/create": "doctors.create",
     "/doctor-schedule": "dashboard.view",
     "/hospital-setup": "visitcategories.view",
-    "/printer": "dashboard.view",
     "/registration": "feecollection.create",
-    "/my-day": "dashboard.view",
     "/emergency-report": "financialreports.view",
     "/staff-overview": "staff.view",
     "/opds": "opds.view",
@@ -33,7 +40,6 @@ export const routePermissions = {
     "/dashboard": "financialreports.view",
     "/reconciliation": "reconciliation.create",
     "/ledger": "reconciliation.create",
-    "/my-ledger": "dashboard.view",
     "/system": "system.view",
     "/transactions": "transactions.view",
     "/queue": "transactions.view",
@@ -43,5 +49,69 @@ export const routePermissions = {
     "/expensecategory/create": "expensecategories.create",
     "/report/financial": "financialreports.view",
     "/report/salesummary": "salesummary.view",
-    "/settings": "settings.view",
 };
+
+/**
+ * Routes any SIGNED-IN user may open regardless of module permissions.
+ *
+ * "/" is the role-aware landing page — it renders the registration desk for a receptionist, an
+ * overview for an accountant, and so on — so gating it behind `dashboard.view` only bounced users
+ * away from the one screen already tailored to them.
+ *
+ * The rest are PERSONAL screens whose data the server already scopes to the signed-in user, so a
+ * module permission adds nothing: "/my-day" is that receptionist's own registrations for today,
+ * "/my-ledger" their own cash ledger, "/printer" this machine's printer preference. All three were
+ * gated behind `dashboard.view` while the navbar showed them to every receptionist — so the links
+ * were visible but bounced straight back, which is why "My Day" appeared to do nothing.
+ */
+export const OPEN_ROUTES = new Set(["/", "/my-day", "/my-ledger", "/printer"]);
+
+/** Does `permissions` satisfy a "module.action" key? */
+const allows = (permissions, permissionKey) => {
+    if (!permissionKey) return false;
+    const [module, action] = permissionKey.split(".");
+    return !!permissions?.[module]?.[action];
+};
+
+/** May this user open `path`? Unknown paths are denied; OPEN_ROUTES are always allowed. */
+export const canAccessRoute = (path, permissions) =>
+    OPEN_ROUTES.has(path) || allows(permissions, routePermissions[path]);
+
+/**
+ * Where a user should land after signing in.
+ *
+ * This used to be "whichever key appears first in the object literal above", which is not a decision
+ * at all: an account whose only permission happened to sort early was sent there — which is how a
+ * receptionist ended up staring at System Settings. Each role now has an explicit preference list,
+ * and "/" (the role-aware home) is the natural answer for everyone.
+ *
+ * @param {object} permissions  the account's permission map
+ * @param {string} [staffRole]  "receptionist" | "accountant" | "admin"
+ * @returns {string} a route this user can actually open
+ */
+export const resolveLandingRoute = (permissions, staffRole) => {
+    const preferred = {
+        receptionist: ["/", "/registration", "/queue", "/patients"],
+        accountant: ["/", "/reconciliation", "/transactions", "/dashboard", "/expenses"],
+        admin: ["/", "/registration", "/transactions", "/dashboard", "/patients"],
+    }[staffRole] || ["/"];
+
+    for (const route of preferred) {
+        if (canAccessRoute(route, permissions)) return route;
+    }
+    // Fall back to any route this account can actually open.
+    for (const [route, permissionKey] of Object.entries(routePermissions)) {
+        if (allows(permissions, permissionKey)) return route;
+    }
+    return "/";
+};
+
+// The modules this app actually routes on. Anything else in a stored permission map is legacy (e.g.
+// the retired "settings" flag) and must not count towards "this account has access".
+const LIVE_MODULES = new Set(Object.values(routePermissions).map((k) => k.split(".")[0]));
+
+/** True when the account has at least one usable module permission. */
+export const hasAnyPermission = (permissions) =>
+    Object.entries(permissions || {}).some(
+        ([module, actions]) => LIVE_MODULES.has(module) && Object.values(actions || {}).some(Boolean)
+    );

@@ -43,6 +43,8 @@ export const useLedger = () => {
     }
   };
 
+  const getHandovers = async (date) => ledgerApi.getHandovers(date);
+
   const postEntry = async (payload) => {
     try {
       setIsSaving(true);
@@ -61,5 +63,5 @@ export const useLedger = () => {
     }
   };
 
-  return { getSummary, getLedger, getStatement, getDaybook, postEntry, deleteEntry, isSaving };
+  return { getSummary, getLedger, getStatement, getDaybook, getHandovers, postEntry, deleteEntry, isSaving };
 };

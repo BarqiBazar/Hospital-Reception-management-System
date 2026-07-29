@@ -11,7 +11,8 @@ import { Column } from "primereact/column";
 import { ProgressLoader } from "@/components/common/ProgressLoader";
 import { feeCollectionApi } from "@/features/feecollection/api/feeCollectionApi";
 import { useSettings } from "@/hooks/useSettings";
-import { printElement } from "@/utils/printReceipt";
+import { printElement, printEscpos } from "@/utils/printReceipt";
+import { emergencyReportEscpos } from "../escposReports";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReportShell, FilterField } from "../shared/ReportShell";
 import { ReportSheet } from "../shared/ReportSheet";
@@ -142,7 +143,26 @@ export const EmergencyDailyReport = () => {
     URL.revokeObjectURL(url);
   };
 
-  const print = () => printElement(sheetRef.current, "Daily Progress Report — Emergency");
+  // Raw ESC/POS first — the report printer is the thermal receipt printer, which cannot render the
+  // A4 sheet. Falls back to the page for a desk with a graphical driver.
+  const print = async () => {
+    const levels = LEVEL_OPTS.map((o) => {
+      const inLevel = visible.filter((r) => (r.emergencyLevel || "") === o.value);
+      return {
+        level: o.value,
+        count: inLevel.length,
+        sent_home: inLevel.filter((r) => r.outcome === "sent_home").length,
+        admitted: inLevel.filter((r) => r.outcome === "admitted").length,
+        referred: inLevel.filter((r) => r.outcome === "referred").length,
+        expired: inLevel.filter((r) => r.outcome === "expired").length,
+      };
+    }).filter((l) => l.count);
+    try {
+      if (await printEscpos(emergencyReportEscpos(
+        { date: mode === "range" ? `${toISODate(rangeFrom)} to ${toISODate(rangeTo)}` : toISODate(date), levels, total: totals.count }, settings))) return;
+    } catch (e) { console.error("Emergency report ESC/POS failed:", e); }
+    printElement(sheetRef.current, "Daily Progress Report — Emergency");
+  };
 
   const fmtLong = (d) => d.toLocaleDateString("en-PK", { day: "2-digit", month: "long", year: "numeric" });
   const dateStr = mode === "range" ? `${fmtLong(rangeFrom)} – ${fmtLong(rangeTo)}` : fmtLong(date);

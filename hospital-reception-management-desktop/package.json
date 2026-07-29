@@ -18,7 +18,7 @@
   "build": {
     "appId": "com.logicexer.hospitalreceptionmanagementsystem",
     "productName": "Hospital Reception Management System",
-    "copyright": "Copyright © 2026 DoonKhav Pvt Ltd, Islamabad",
+    "copyright": "Copyright © 2026 DoonKhav Technologies, Islamabad",
     "directories": {
       "output": "dist"
     },
@@ -35,6 +35,7 @@
       "main.js",
       "preload.js",
       "logger.js",
+      "rawPrint.js",
       "server/**/*",
       "!server/undefined/**/*",
       "interface/dist/**/*"
@@ -91,10 +92,10 @@
   },
   "keywords": [],
   "author": {
-    "name": "DoonKhav Pvt Ltd",
-    "url": "https://msameer.vercel.app"
+    "name": "DoonKhav Technologies",
+    "url": "https://doonkhav.com"
   },
-  "homepage": "https://msameer.vercel.app",
+  "homepage": "https://doonkhav.com",
   "license": "ISC",
   "devDependencies": {
     "electron": "^32.3.3",

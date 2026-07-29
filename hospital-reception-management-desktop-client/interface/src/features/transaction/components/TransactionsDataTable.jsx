@@ -20,7 +20,9 @@ import { ReceiptModal } from "@/features/feecollection/components/ReceiptModal";
 import { OutDoorTicket } from "@/features/feecollection/components/OutDoorTicket";
 import { PatientHistorySheet } from "@/features/feecollection/components/PatientHistorySheet";
 import { LabTicket } from "@/features/feecollection/components/LabTicket";
-import { printElement } from "@/utils/printReceipt";
+import { printElement, printEscpos, escposLayout } from "@/utils/printReceipt";
+import { escposForTransaction } from "@/features/feecollection/escposSlips";
+import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useStaff } from "../../staff/hooks/useStaff";
@@ -31,11 +33,15 @@ const DESK_TONE = { general: "info", emergency: "danger", specialist: "warning",
 
 export const TransactionsDataTable = () => {
   const { showGlobalToast } = useContext(GlobalToastContext);
+  const { settings } = useSettings();
 
   // table data
   const [transactions, setTransactions] = useState([]);
   const [totalTransactions, setTotalTransactions] = useState(0);
   const [transactionsCount, setTransactionsCount] = useState(0);
+  // The server stops counting a very large filtered range once it has enough for the paginator (an
+  // exact count means re-reading the whole range). True = "at least this many" — rows stay exact.
+  const [countIsCapped, setCountIsCapped] = useState(false);
 
   // dialogs/state
   const [viewTransaction, setViewTransaction] = useState(null);
@@ -49,9 +55,13 @@ export const TransactionsDataTable = () => {
     const code = directPrint?.category?.code;
     const isEmergency = code === "emergency";
     const label = isEmergency ? "Patient History Sheet" : code === "laboratory" ? "Laboratory Receipt" : "Out-Door Patient Ticket";
-    const id = setTimeout(() => {
-      try { printElement(printRef.current, label); }
-      catch { showGlobalToast({ severity: "error", summary: "Print failed", detail: "Could not print the token." }); }
+    const id = setTimeout(async () => {
+      try {
+        // Raw ESC/POS first (see ReceiptModal for why); the offscreen HTML slip is the fallback.
+        if (!(await printEscpos(escposForTransaction(directPrint, settings, await escposLayout())))) {
+          printElement(printRef.current, label);
+        }
+      } catch { showGlobalToast({ severity: "error", summary: "Print failed", detail: "Could not print the token." }); }
       setDirectPrint(null);
     }, 60);
     return () => clearTimeout(id);
@@ -140,6 +150,7 @@ export const TransactionsDataTable = () => {
         });
         setTransactions(response?.transactions || []);
         setTransactionsCount(response?.totalTransactions || 0);
+        setCountIsCapped(false);
         setReportTotals(response?.reportTotals || null);
         setReportWindow(response?.window || null);
         return;
@@ -153,6 +164,7 @@ export const TransactionsDataTable = () => {
       setTransactions(response?.transactions || []);
       setTotalTransactions(response?.totalTransactions || 0);
       setTransactionsCount(response?.totalTransactions || 0);
+      setCountIsCapped(!!response?.totalIsCapped);
       setReportTotals(null);
       setReportWindow(null);
     } catch (error) {
@@ -338,7 +350,14 @@ export const TransactionsDataTable = () => {
     return (
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap gap-3 justify-between items-center">
-          <span className="m-0 text-lg font-semibold">Transactions({totalTransactions})</span>
+          <span className="m-0 text-lg font-semibold flex items-center gap-2">
+            Transactions({totalTransactions}{countIsCapped ? "+" : ""})
+            {countIsCapped && (
+              <span className="text-xs font-normal text-gray-500" title="Showing the most recent matches. Narrow the view with a date range or search to see an exact count.">
+                <i className="pi pi-info-circle mr-1" />most recent {totalTransactions}
+              </span>
+            )}
+          </span>
 
           <div className="flex items-center gap-3">
             {/* Status dropdown (disabled in report mode) */}

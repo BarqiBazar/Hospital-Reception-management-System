@@ -19,14 +19,19 @@ async function buildBase(hash, uuid, nowIso) {
   const records = [];
   const add = (base, doc) => records.push({ base, doc });
 
+  // ONE default password for every seeded account. A hospital that has to remember six different
+  // starter passwords writes them on a sticky note, which is worse than a single well-known one that
+  // the README shouts about changing. Every account is forced through a change on first use.
+  const DEFAULT_PASSWORD = "Admin@123";
+
   // ---- SUPER ADMIN (IT / DoonKhav) — top account; owns the data scope; manages users, permissions,
   // system config and hospital identity. role stays "admin" (backend scoping) + isSuperAdmin flag.
   const adminId = "superadmin";
   add("admin", {
     _id: adminId,
     name: "Super Admin (IT)",
-    email: "admin@hospital.test",
-    password: await hash("Admin@123"),
+    email: "admin@hospital.tec",
+    password: await hash(DEFAULT_PASSWORD),
     role: "admin",
     isSuperAdmin: true,
     createdAt: nowIso,
@@ -45,8 +50,10 @@ async function buildBase(hash, uuid, nowIso) {
   // ---- Medical Superintendent (hospital ops). Runs the hospital but does NOT manage users/system/identity
   // (that is the Super Admin). Full operational permissions.
   add("staff", {
-    _id: "staff-ms", adminId, name: "Medical Superintendent", cnic: "12345-0000000-1", contactNumber: "0300-0000000",
-    username: "ms", password: await hash("Ms@12345"),
+    // No CNIC or phone: those belong to a real person and are filled in by the hospital in User
+    // Management. Seeding invented ones puts fake identity data into a live medical system.
+    _id: "staff-ms", adminId, name: "Medical Superintendent", cnic: "", contactNumber: "",
+    username: "ms", password: await hash(DEFAULT_PASSWORD),
     staffRole: "admin", department: null,
     salary: 120000, lastLogin: "N/A", createdAt: nowIso,
     permissions: {
@@ -80,16 +87,18 @@ async function buildBase(hash, uuid, nowIso) {
     dashboard: { view: true },
     settings: { view: true },
   };
+  // Usernames follow ONE pattern — reception + desk — so a receptionist moved between desks knows the
+  // login without being told. No underscores: they are typed at a counter dozens of times a day.
   const RECEPTIONS = [
-    { id: "staff-reception-general", username: "reception_general", name: "Reception General", opdType: "general", cnic: "12345-1234567-1", phone: "0311-1111111" },
-    { id: "staff-reception-emergency", username: "reception_emergency", name: "Reception Emergency", opdType: "emergency", cnic: "12345-1234567-2", phone: "0311-2222222" },
-    { id: "staff-reception-specialist", username: "reception_specialist", name: "Reception Specialist", opdType: "specialist", cnic: "12345-1234567-3", phone: "0311-3333333" },
-    { id: "staff-reception-laboratory", username: "reception_laboratory", name: "Reception Laboratory", opdType: "laboratory", cnic: "12345-1234567-4", phone: "0311-4444444" },
+    { id: "staff-reception-general", username: "receptiongeneral", name: "Reception General", opdType: "general" },
+    { id: "staff-reception-emergency", username: "receptionemergency", name: "Reception Emergency", opdType: "emergency" },
+    { id: "staff-reception-specialist", username: "receptionspecialist", name: "Reception Specialist", opdType: "specialist" },
+    { id: "staff-reception-laboratory", username: "receptionlaboratory", name: "Reception Laboratory", opdType: "laboratory" },
   ];
   for (const r of RECEPTIONS) {
     add("staff", {
-      _id: r.id, adminId, name: r.name, cnic: r.cnic, contactNumber: r.phone,
-      username: r.username, password: await hash("Reception@123"),
+      _id: r.id, adminId, name: r.name, cnic: "", contactNumber: "",
+      username: r.username, password: await hash(DEFAULT_PASSWORD),
       staffRole: "receptionist", opdType: r.opdType,
       salary: 40000, lastLogin: "N/A", createdAt: nowIso, permissions: recPerms,
     });
@@ -97,8 +106,8 @@ async function buildBase(hash, uuid, nowIso) {
 
   // ---- Accountant — day-end reconciliation + financial reports.
   add("staff", {
-    _id: "staff-accountant", adminId, name: "Accountant One", cnic: "12345-7654321-9", contactNumber: "0322-2222222",
-    username: "accountant", password: await hash("Accounts@123"),
+    _id: "staff-accountant", adminId, name: "Accountant", cnic: "", contactNumber: "",
+    username: "accountant", password: await hash(DEFAULT_PASSWORD),
     staffRole: "accountant", department: null,
     salary: 55000, lastLogin: "N/A", createdAt: nowIso,
     permissions: {
@@ -115,11 +124,17 @@ async function buildBase(hash, uuid, nowIso) {
   add("settings", {
     _id: "settings-main", createdBy: adminId,
     clinicName: "District Headquarter Hospital",
+    // Location and phone numbers are hospital-specific and are set on first run (Settings). They are
+    // deliberately NOT invented here — a slip printed with someone else's district or phone number is
+    // worse than one printed with neither.
     clinicLocation: "",
     clinicContactNumber: "",
     clinicSecondContactNumber: "",
     logo: "",
-    receiptFooter: "Government of AJK - Health Department",
+    // Heads every printed slip, between the two government emblems.
+    receiptHeaderLine: "Government of AJK - Health Department",
+    slipLogos: true,
+    receiptFooter: "",
     hospitalFee: 20,
     opdFee: 20,
     // Default specialist OPD types + fees (editable in Hospital Setup). Auto-selected at the specialist desk.

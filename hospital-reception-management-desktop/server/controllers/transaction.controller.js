@@ -13,6 +13,8 @@ const rollup = require("../utils/rollup");
 // Drop the affected day's precomputed rollup so reports recompute it fresh on next read (fire-and-forget).
 const invalidateRollup = (adminId, createdAt) => {
   try { rollup.invalidateDay(adminId, rollup.localDay(createdAt)); } catch (e) { /* non-fatal */ }
+  try { countCache.clear(); } catch (e) { /* non-fatal */ }
+  try { windowCache.clear(); } catch (e) { /* non-fatal */ }
 };
 
 // Fee-only OPD transaction (government-hospital model, Phase 6). Replaces the pharmacy sale:
@@ -180,6 +182,187 @@ const createTransaction = async (req, res) => {
   }
 };
 
+// Ledger search never materialises more than this many transactions.
+const TX_SEARCH_CAP = 500;
+
+// Paginator totals are COUNTED, not reduced: PouchDB's leveldb adapter re-traverses a `_count` reduce
+// on every call (measured: 28s over 250k rows), while a keys-only scan of the same range costs ~0.1ms
+// per row. So the count is bounded — past COUNT_CAP rows the total is reported as capped and the UI
+// shows "N+". Every page itself stays index-exact, so paging is unaffected.
+const COUNT_CAP = 5000;
+const countCache = new Map(); // rangeKey -> { at, total, capped }
+const COUNT_TTL_MS = 20_000;
+
+// ---------------------------------------------------------------- Report window memo
+// The report + statistics endpoints aggregate a whole date window. Reading that window out of the
+// listByDate index is the expensive part (a month here is ~11k documents, ~1.5s) and it was repeated
+// in full on EVERY call — including each page change, each sort and each live-refresh tick, all of
+// which ask for the exact same window. The slice is memoised briefly and dropped the moment any
+// transaction changes (see invalidateRollup), so paging a report is now free after the first page.
+const WINDOW_TTL_MS = 60_000;
+const WINDOW_MAX_ROWS = 60_000; // don't hold a huge multi-year window in memory
+const windowCache = new Map();
+
+const readTxWindow = async (adminId, loKey, hiKey) => {
+  const key = `${adminId}|${loKey}|${hiKey}`;
+  const hit = windowCache.get(key);
+  if (hit && Date.now() - hit.at < WINDOW_TTL_MS) return hit.rows;
+
+  const resp = await dbTransactions.query("transactions/listByDate", {
+    startkey: [adminId, loKey], endkey: [adminId, hiKey], reduce: false,
+  });
+  const rows = resp.rows.map((r) => r.value).filter(Boolean);
+  if (rows.length <= WINDOW_MAX_ROWS) {
+    if (windowCache.size > 8) windowCache.clear();
+    windowCache.set(key, { at: Date.now(), rows });
+  }
+  return rows;
+};
+
+const countFacetRange = async (startkey, endkey) => {
+  const cacheKey = JSON.stringify([startkey, endkey]);
+  const hit = countCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit;
+
+  const resp = await dbTransactions.query("transactions/facets", {
+    startkey, endkey, reduce: false, limit: COUNT_CAP + 1,
+  });
+  const capped = resp.rows.length > COUNT_CAP;
+  const entry = { at: Date.now(), total: capped ? COUNT_CAP : resp.rows.length, capped };
+  countCache.set(cacheKey, entry);
+  // Bound the cache: a handful of facet ranges are live at a time.
+  if (countCache.size > 200) countCache.clear();
+  return entry;
+};
+
+/**
+ * Serve ONE page of a facet key-range straight from the `transactions/facets` index.
+ *
+ * The range is [adminId, facet, lo] … [adminId, facet, hi], so skip/limit page it DB-side and only the
+ * requested rows are turned into documents (measured: ~11-32ms for a page, at any table size).
+ */
+const sendFacetPage = async (res, { adminId, facet, page, rows, sortField, sortOrder, date, startDate, endDate }) => {
+  const lo = date || startDate || "";
+  const hi = date ? date + "￿" : (endDate ? endDate + "￿" : "￿");
+  const startkey = [adminId, facet, lo];
+  const endkey = [adminId, facet, hi];
+  const descending = sortOrder === -1;
+
+  const [count, pageResp] = await Promise.all([
+    countFacetRange(startkey, endkey),
+    dbTransactions.query("transactions/facets", {
+      reduce: false,
+      include_docs: true,
+      startkey: descending ? endkey : startkey,
+      endkey: descending ? startkey : endkey,
+      descending,
+      skip: page * rows,
+      limit: rows,
+    }),
+  ]);
+
+  const transactions = pageResp.rows.map((r) => r.doc).filter(Boolean);
+  return res.status(200).json({
+    transactions,
+    totalTransactions: count.total,
+    totalIsCapped: count.capped,
+    pageInfo: { page, rows, sortField, sortOrder },
+  });
+};
+
+/**
+ * Walk a facet key-range in chunks, applying an in-memory predicate, and STOP as soon as enough rows
+ * for the requested page exist. Used where two narrowings are combined (e.g. a receptionist's own
+ * collections *and* the handover tab) and no single index range expresses both: the narrower facet
+ * drives the walk, the other is a predicate, and nothing beyond the current page is ever read.
+ *
+ * @returns {{rows: object[], complete: boolean}} complete=false means the walk hit its scan budget,
+ *          so the caller should report the total as capped rather than final.
+ */
+const scanFacetRange = async (startkey, endkey, { descending, predicate, need, scanCap = 20000 }) => {
+  const CHUNK = 500;
+  const out = [];
+  let skip = 0;
+  let scanned = 0;
+  let exhausted = false;
+
+  while (out.length < need && scanned < scanCap && !exhausted) {
+    const resp = await dbTransactions.query("transactions/facets", {
+      reduce: false,
+      include_docs: true,
+      startkey: descending ? endkey : startkey,
+      endkey: descending ? startkey : endkey,
+      descending,
+      skip,
+      limit: CHUNK,
+    });
+    if (resp.rows.length < CHUNK) exhausted = true;
+    skip += resp.rows.length;
+    scanned += resp.rows.length;
+    for (const r of resp.rows) if (r.doc && predicate(r.doc)) out.push(r.doc);
+  }
+  return { rows: out, complete: exhausted };
+};
+
+/**
+ * Resolve ledger search text to a bounded set of transactions, using indexes rather than a scan.
+ *
+ * Two indexed routes are unioned:
+ *   1. receipt / order / token number  → the "r:" facet (exact match on what is printed on the slip)
+ *   2. patient name / ID / phone / CNIC → the `patients/search` token index, then each matched
+ *      patient's `transactions/byPatient` range
+ *
+ * Between them these cover how the ledger is actually searched, and neither reads the whole table.
+ *
+ * @returns {Promise<object[]>} matching transaction rows (light values from the indexes)
+ */
+const searchTransactions = async (adminId, filter) => {
+  const q = filter.trim();
+  if (!q) return [];
+  const out = new Map();
+
+  // 1. Receipt / order / token number — exact facet hit.
+  const refResp = await dbTransactions.query("transactions/facets", {
+    startkey: [adminId, `r:${q}`],
+    endkey: [adminId, `r:${q}`, {}],
+    reduce: false,
+    include_docs: true,
+  });
+  for (const r of refResp.rows) if (r.doc) out.set(r.doc._id, r.doc);
+
+  // 2. Patients matching the text, then their visits. The patient index is small and already fast, so
+  // this turns "find every visit by Ahmed" into a handful of tiny key-range reads.
+  const terms = q.split(/\s+/).filter(Boolean);
+  const seek = [...terms].sort((a, b) => b.length - a.length)[0];
+  const pResp = await dbPatients.query("patients/search", {
+    startkey: [adminId, seek],
+    endkey: [adminId, seek + "￿"],
+    reduce: false,
+    limit: 400,
+    include_docs: true,
+  });
+  const refs = [...new Set(
+    pResp.rows.map((r) => r.doc).filter(Boolean)
+      .filter((p) => {
+        if (terms.length < 2) return true;
+        const hay = [p.name, p.fatherHusbandName, p.patient_id, p.phone, p.cnic]
+          .filter(Boolean).join(" ").toLowerCase();
+        return terms.every((t) => hay.includes(t));
+      })
+      .map((p) => p.patient_id).filter(Boolean)
+  )].slice(0, 50);
+
+  for (const ref of refs) {
+    if (out.size >= TX_SEARCH_CAP) break;
+    const tResp = await dbTransactions.query("transactions/byPatient", {
+      startkey: [adminId, ref], endkey: [adminId, ref, {}], reduce: false,
+    });
+    for (const r of tResp.rows) if (r.value) out.set(r.value._id, r.value);
+  }
+
+  return [...out.values()];
+};
+
 const getAllTransactions = async (req, res) => {
   try {
     const adminId = req.user.role === "admin" ? req.user._id : req.user.adminId;
@@ -199,10 +382,25 @@ const getAllTransactions = async (req, res) => {
     const sortOrder = req.query.sortOrder === "1" ? 1 : -1;
     const filter = (req.query.filter || "").toLowerCase();
     const handover = (req.query.handover || "").toLowerCase(); // "" | "received" | "pending"
+    const category = (req.query.category || "").trim(); // e.g. "emergency" — read only that category
 
     const V = "transactions/listByDate";
     const rangeStart = [adminId];
     const rangeEnd = [adminId, {}];
+
+    // FACET FAST PATH: a single non-date narrowing (own collections, a status tab, or a handover tab)
+    // sorted by date → page DB-side off the `transactions/facets` index. This is what a receptionist
+    // hits on EVERY ledger page view: `ownOnly` used to disqualify the fast path below and fall through
+    // to the in-memory branch, which read all 250k transactions (~39s) to show 10 rows.
+    const facet = ownOnly ? `c:${ownOnly}`
+      : handover === "received" ? "h:1"
+        : handover === "pending" ? "h:0"
+          : null;
+    // Only when this facet is the ONLY narrowing left — a category filter or a second facet still
+    // needs the general path below, or it would be silently ignored.
+    if (facet && !filter && !patientId && !category && sortField === "createdAt" && !(ownOnly && handover)) {
+      return await sendFacetPage(res, { adminId, facet, page, rows, sortField, sortOrder, date, startDate, endDate });
+    }
 
     // FAST PATH: default view (sorted by createdAt), no search/handover filter → page DB-side.
     // Only the requested page of LIGHT rows is materialised, and the total comes from the reduce.
@@ -232,8 +430,36 @@ const getAllTransactions = async (req, res) => {
     // FILTERED PATH: pick the NARROWEST DB-side range first (by patient or by date), so we never load
     // the whole ledger into memory just to throw most of it away. Only the remaining light filters
     // (ownOnly / handover / text search) run in memory, over the already-small result set.
-    const category = (req.query.category || "").trim(); // e.g. "emergency" — read only that category
     let rangeResp;
+    if (filter && !patientId && !category) {
+      // TEXT SEARCH: resolved through the receipt-number facet + the patient search index, never by
+      // reading the ledger. Any remaining narrowing (own collections, handover, a date window) is
+      // applied below over this already-small result set.
+      let list = await searchTransactions(adminId, filter);
+
+      if (ownOnly) list = list.filter((t) => (t.createdBy || t.createdByUser?._id) === ownOnly);
+      if (handover === "received") list = list.filter((t) => !!t.handedOver);
+      else if (handover === "pending") list = list.filter((t) => !t.handedOver && (t.status || "") !== "delete");
+      if (date) list = list.filter((t) => (t.createdAt || "").slice(0, 10) === date);
+      if (startDate) list = list.filter((t) => (t.createdAt || "").slice(0, 10) >= startDate);
+      if (endDate) list = list.filter((t) => (t.createdAt || "").slice(0, 10) <= endDate);
+
+      list.sort((a, b) => {
+        let aVal, bVal;
+        if (sortField === "createdAt") { aVal = new Date(a?.createdAt || 0).getTime(); bVal = new Date(b?.createdAt || 0).getTime(); }
+        else { aVal = (a?.[sortField] ?? "").toString().toLowerCase(); bVal = (b?.[sortField] ?? "").toString().toLowerCase(); }
+        if (aVal < bVal) return -1 * sortOrder;
+        if (aVal > bVal) return 1 * sortOrder;
+        return 0;
+      });
+      if (list.length > TX_SEARCH_CAP) list = list.slice(0, TX_SEARCH_CAP);
+
+      return res.status(200).json({
+        transactions: list.slice(page * rows, (page + 1) * rows),
+        totalTransactions: list.length,
+        pageInfo: { page, rows, sortField, sortOrder },
+      });
+    }
     if (patientId) {
       // One patient's whole history — a tiny key range on the byPatient index.
       rangeResp = await dbTransactions.query("transactions/byPatient", {
@@ -256,10 +482,44 @@ const getAllTransactions = async (req, res) => {
       rangeResp = await dbTransactions.query(V, {
         startkey: [adminId, startDate || ""], endkey: [adminId, (endDate || "9999-12-31") + "￿"], reduce: false,
       });
+    } else if (ownOnly && handover) {
+      // Own collections AND the handover tab. No single index range expresses both, so walk whichever
+      // facet is narrower and test the other in memory, stopping at the end of the requested page.
+      const wantReceived = handover === "received";
+      const cRange = [[adminId, `c:${ownOnly}`], [adminId, `c:${ownOnly}`, {}]];
+      const hRange = [[adminId, wantReceived ? "h:1" : "h:0"], [adminId, wantReceived ? "h:1" : "h:0", {}]];
+      const [cN, hN] = await Promise.all([countFacetRange(...cRange), countFacetRange(...hRange)]);
+
+      const useHandoverRange = hN.total < cN.total;
+      const [sk, ek] = useHandoverRange ? hRange : cRange;
+      const predicate = useHandoverRange
+        ? (t) => (t.createdBy || t.createdByUser?._id) === ownOnly
+        : (t) => (wantReceived ? !!t.handedOver : (!t.handedOver && (t.status || "") !== "delete"));
+
+      const need = page * rows + rows;
+      const { rows: hits, complete } = await scanFacetRange(sk, ek, {
+        descending: sortOrder === -1, predicate, need,
+      });
+      return res.status(200).json({
+        transactions: hits.slice(page * rows, (page + 1) * rows),
+        totalTransactions: hits.length,
+        totalIsCapped: !complete,
+        pageInfo: { page, rows, sortField, sortOrder },
+      });
+    } else if (ownOnly) {
+      // Own collections under a narrowing the fast path above doesn't cover (e.g. a non-date sort):
+      // still only this staff member's slice of the facet index, never the whole ledger.
+      const lo = date || startDate || "";
+      const hi = date ? date + "￿" : (endDate ? endDate + "￿" : "￿");
+      rangeResp = await dbTransactions.query("transactions/facets", {
+        startkey: [adminId, `c:${ownOnly}`, lo], endkey: [adminId, `c:${ownOnly}`, hi],
+        reduce: false, include_docs: true,
+      });
     } else {
       rangeResp = await dbTransactions.query(V, { startkey: rangeStart, endkey: rangeEnd, reduce: false });
     }
-    let list = rangeResp.rows.map((r) => r.value);
+    // facets emits a null value + include_docs; the other views emit the document as the value.
+    let list = rangeResp.rows.map((r) => r.value || r.doc).filter(Boolean);
 
     // patient / date already applied at the DB level above.
     if (ownOnly) list = list.filter((t) => (t.createdBy || t.createdByUser?._id) === ownOnly);
@@ -406,32 +666,23 @@ const getTransactionsByStatus = async (req, res) => {
     const sortOrder = req.query.sortOrder === "1" ? 1 : -1;
     const filter = (req.query.filter || "").toLowerCase();
 
-    // --- Read via the primary [adminId, createdAt] index (listByDate). This avoids building/maintaining
-    // a SECOND full-doc index (byAdminOrStaff) over every transaction. Optional date window bounds it.
     const sd = (req.query.startDate || "").trim();
     const ed = (req.query.endDate || "").trim();
-    const txResp = await dbTransactions.query("transactions/listByDate", {
-      startkey: [adminId, sd || ""],
-      endkey: [adminId, (ed || "9999-12-31") + "￿"],
-      reduce: false,
-    });
 
-    // --- Filter by status first ---
-    let transactions = txResp.rows
-      .map(r => r.value)
-      .filter(tx => (tx.status || "").toLowerCase() === rawStatus);
-
-    // --- Apply filter (search term) ---
-    if (filter) {
-      const norm = v => (v ?? "").toString().toLowerCase();
-      transactions = transactions.filter(t =>
-        norm(t.orderNumber).includes(filter) ||
-        norm(t.patient_name).includes(filter) ||
-        norm(t.patient_phone).includes(filter) ||
-        norm(t.patient_ref).includes(filter) ||
-        norm(t._id).includes(filter)
-      );
+    // --- No search term: the status tab IS the key range, so page it DB-side off the facet index.
+    // (This used to read every transaction in the window and filter in memory — ~39s at 250k rows.)
+    if (!filter) {
+      return await sendFacetPage(res, {
+        adminId, facet: `s:${rawStatus}`, page, rows, sortField, sortOrder,
+        date: "", startDate: sd, endDate: ed,
+      });
     }
+
+    // --- With a search term: resolve it through the indexes, then keep only this status.
+    let transactions = (await searchTransactions(adminId, filter))
+      .filter(tx => (tx.status || "").toLowerCase() === rawStatus);
+    if (sd) transactions = transactions.filter(t => (t.createdAt || "").slice(0, 10) >= sd);
+    if (ed) transactions = transactions.filter(t => (t.createdAt || "").slice(0, 10) <= ed);
 
     // --- Sort ---
     transactions.sort((a, b) => {
@@ -909,19 +1160,17 @@ const getTransactionsReport = async (req, res) => {
     const startMs = start.getTime();
     const endMs = end.getTime();
 
-    // ---- DATE-SCOPED via the [adminId, createdAt] index — only the window is read, never a full scan.
+    // ---- DATE-SCOPED via the [adminId, createdAt] index — only the window is read, never a full scan,
+    // and the slice is memoised so paging/sorting the report doesn't re-read it every time.
     const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
-    const txResp = await dbTransactions.query("transactions/listByDate", {
-      startkey: [adminId, dayKey(startMs - 86400000)],
-      endkey: [adminId, dayKey(endMs + 86400000) + "￿"],
-      reduce: false,
-    });
+    const windowRows = await readTxWindow(
+      adminId, dayKey(startMs - 86400000), dayKey(endMs + 86400000) + "￿"
+    );
 
     const allowedStatuses = new Set(["paid", "refund"]);
 
     // ---- Filter by status + date ----
-    let transactions = txResp.rows
-      .map(r => r.value)
+    let transactions = windowRows
       .filter(t => {
         const st = (t?.status || "").toLowerCase();
         if (!allowedStatuses.has(st)) return false;
@@ -1225,16 +1474,14 @@ const calculateTransactionStatistics = async (req, res) => {
     // Admin scope
     const scopeId = req.user.role === "admin" ? req.user._id : req.user.adminId;
 
-    // ---- DATE-SCOPED via the [adminId, createdAt] index — only the window is read, never a full scan.
+    // ---- DATE-SCOPED via the [adminId, createdAt] index — only the window is read, never a full scan,
+    // and the slice is shared with the report endpoint through the same short-lived memo.
     const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
-    const txResp = await dbTransactions.query("transactions/listByDate", {
-      startkey: [scopeId, dayKey(startMs - 86400000)],
-      endkey: [scopeId, dayKey(endMs + 86400000) + "￿"],
-      reduce: false,
-    });
+    const windowRows = await readTxWindow(
+      scopeId, dayKey(startMs - 86400000), dayKey(endMs + 86400000) + "￿"
+    );
 
-    const transactions = (txResp.rows || [])
-      .map(r => r.value)
+    const transactions = windowRows
       .filter(tx => {
         const st = (tx?.status || "").toLowerCase();
         if (st === "delete" || st === "void") return false;

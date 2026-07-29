@@ -1,3 +1,4 @@
+import { DOONKHAV_NAME, DOONKHAV_PHONE, DOONKHAV_URL } from "@/components/common/SlipBrandFooter";
 import { useState, useEffect, useContext, useMemo } from "react";
 import { InputText } from "primereact/inputtext";
 import { Dropdown } from "primereact/dropdown";
@@ -8,7 +9,8 @@ import axios from "axios";
 
 import { AuthShell } from "@/components/auth/AuthShell";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
-import { routePermissions } from "@/conf/routePermissions";
+import { resolveLandingRoute, hasAnyPermission } from "@/conf/routePermissions";
+import { clearAuthCache } from "@/utils/auth/authStore";
 
 // One login form — the role comes from the credentials, not a selector:
 //   • an email  → Super Admin        → /admin/login (localhost)
@@ -21,15 +23,6 @@ const normalizeServer = (raw) => {
   if (!s) return "";
   if (!/^https?:\/\//i.test(s)) s = "http://" + s;
   return s.replace(/\/+$/g, "");
-};
-
-const getDefaultRoute = (permissions) => {
-  for (const [path, permissionKey] of Object.entries(routePermissions)) {
-    if (!permissionKey) continue;
-    const [module, action] = permissionKey.split(".");
-    if (permissions?.[module]?.[action]) return path;
-  }
-  return null;
 };
 
 export default function Login() {
@@ -224,6 +217,7 @@ export default function Login() {
           email: d.email || id || "",
           token: d.token || "",
         });
+        clearAuthCache();
         showGlobalToast({ severity: "success", summary: "Welcome", detail: d.message || "Login successful" });
         navigate("/");
         return;
@@ -255,11 +249,24 @@ export default function Login() {
         defaultCategory: d.defaultCategory || null,
       };
       await window.electronAPI?.saveUserData?.(userData);
+      // The API client caches the signed-in identity for 5 minutes. Without this the NEXT request
+      // still carries the PREVIOUS session's token, the server answers 401, and the 401 handler wipes
+      // the session and bounces straight back to this screen — a successful login that "doesn't stick".
+      clearAuthCache();
       showGlobalToast({ severity: "success", summary: "Welcome", detail: d.message || "Login successful" });
 
-      const defaultRoute = getDefaultRoute(userData.permissions);
-      if (defaultRoute) navigate(defaultRoute);
-      else throw new Error("This account has no accessible screens. Ask the Super Admin to grant permissions.");
+      // An account with no permissions at all still lands on its role's home (a receptionist gets the
+      // registration desk), but say so plainly — actions will be refused by the server until an
+      // administrator grants access, and silently showing an inert screen is worse than a warning.
+      if (!hasAnyPermission(userData.permissions)) {
+        showGlobalToast({
+          severity: "warn",
+          summary: "No permissions granted",
+          detail: "This account has no module access yet. Ask the Super Admin to grant permissions.",
+          life: 6000,
+        });
+      }
+      navigate(resolveLandingRoute(userData.permissions, userData.staffRole));
     } catch (error) {
       const status = error?.response?.status;
       // Locked out after too many failed attempts — offer passkey-unlock + a countdown.
@@ -411,20 +418,24 @@ export default function Login() {
         />
       </form>
 
+      {/* The vendor, not the individual who wrote it: this is the screen a hospital sees every
+          morning, and the name on it should be the company they hold a contract with. */}
       <div className="mt-6 text-center leading-tight">
-        <span className="text-xs font-semibold" style={{ color: "#475569" }}>DoonKhav Pvt Ltd</span>
+        <div className="text-xs" style={{ color: "#64748b" }}>Powered by</div>
         <button
           type="button"
-          onClick={() => window.electronAPI?.openExternal?.("https://msameer.vercel.app")}
-          className="ml-2 inline-flex items-center justify-center transition-colors align-middle"
-          style={{ fontSize: "12px", fontWeight: 700, fontFamily: "monospace", color: "#94a3b8", letterSpacing: "0.05em" }}
+          onClick={() => window.electronAPI?.openExternal?.(DOONKHAV_URL)}
+          className="inline-flex items-center gap-1 transition-colors"
+          style={{ fontSize: "0.8rem", fontWeight: 700, color: "#475569" }}
           onMouseEnter={(e) => (e.currentTarget.style.color = "#2563eb")}
-          onMouseLeave={(e) => (e.currentTarget.style.color = "#94a3b8")}
-          title="Open msameer.vercel.app"
-          aria-label="Developer website"
+          onMouseLeave={(e) => (e.currentTarget.style.color = "#475569")}
+          title="Open doonkhav.com"
+          aria-label="DoonKhav Technologies website"
         >
-          &lt;/&gt;
+          {DOONKHAV_NAME}
+          <i className="pi pi-external-link" style={{ fontSize: "0.65rem" }} />
         </button>
+        <div className="text-[11px]" style={{ color: "#94a3b8" }}>{DOONKHAV_PHONE} · doonkhav.com</div>
       </div>
     </AuthShell>
   );

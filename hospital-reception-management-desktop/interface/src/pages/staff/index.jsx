@@ -2,7 +2,7 @@ import { StaffDataTable } from "../../features/staff/components/StaffDataTable";
 
 const StaffIndex = () => {
     return (
-        <div className="max-w-7xl mx-auto">
+        <div className="w-full">
             <StaffDataTable />
         </div>
     );

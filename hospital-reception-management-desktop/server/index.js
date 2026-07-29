@@ -187,12 +187,47 @@ async function warmViews() {
       db.dbTransactions.query('transactions/byCategoryDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/byPatient', { limit: 1, reduce: false }),
       db.dbPatients.query('patients/byPatientRef', { limit: 1, reduce: false }),
+      db.dbPatients.query('patients/search', { limit: 1, reduce: false }),
+      db.dbPatients.query('patients/byPhoneDigits', { limit: 1, reduce: false }),
+      db.dbTransactions.query('transactions/facets', { limit: 1, reduce: false }),
       db.dbLedger && db.dbLedger.query('ledger/byStaff', { limit: 1 }),
       db.dbStaff.query('staff/byAdminId', { limit: 1, reduce: false }),
     ].filter(Boolean));
     console.log(`[Warm] heavy views warmed in ${((Date.now() - t) / 1000).toFixed(1)}s`);
   } catch (e) {
     console.error('[Warm] view warm-up failed (non-fatal):', e.message);
+  }
+  warmRollups();
+}
+
+// Daily rollups back the revenue dashboard, the fee reports AND the employee ledger. Each is a small
+// cached doc built on first read — but building a month of them on demand is a visible wait, so the
+// recent window is built here in the background instead. Sequential and best-effort on purpose: this
+// must never compete with a live request. Days already cached at the current version return instantly.
+async function warmRollups() {
+  const DAYS = 62; // ~2 months: covers "this month" and "last month" on the ledger / revenue screens
+  try {
+    const db = requireFromBase('./db/config');
+    const rollup = requireFromBase('./utils/rollup');
+    const admins = (await db.dbAdmin.allDocs({ include_docs: true })).rows
+      .map((r) => r.doc)
+      .filter((d) => d && !String(d._id).startsWith('_design'))
+      .map((d) => d._id);
+    if (!admins.length) return;
+
+    const t = Date.now();
+    let built = 0;
+    for (const adminId of admins) {
+      for (let i = 0; i < DAYS; i++) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        try { if (await rollup.getDay(adminId, rollup.localDay(d.toISOString()))) built += 1; }
+        catch (e) { /* one bad day must not stop the warm-up */ }
+      }
+    }
+    console.log(`[Warm] ${built} daily rollups ready in ${((Date.now() - t) / 1000).toFixed(1)}s`);
+  } catch (e) {
+    console.error('[Warm] rollup warm-up failed (non-fatal):', e.message);
   }
 }
 

@@ -1,6 +1,8 @@
-const { dbLedger, dbClosings, dbTransactions, dbStaff } = require("../db/config");
+const { dbLedger, dbClosings, dbStaff } = require("../db/config");
 const { logError } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
+const rollup = require("../utils/rollup");
+const { deltaFor, affectsBalance, handoversByStaff, handoversByStaffDay, rollUpDays, notSubmitted } = require("../utils/ledgerMath");
 
 /**
  * Per-employee cash LEDGER (accountant). An append-style stream of entries per receptionist that yields
@@ -9,6 +11,7 @@ const eventBus = require("../utils/eventBus");
  * is carried forward until the accountant settles it.
  *
  * Each entry carries a signed `delta` (the single source of truth for the balance):
+ *   • handover               delta = -amount   (cash physically received from the employee — ANY time)
  *   • shortfall (unsettled)  delta = +amount   (employee owes this)
  *   • shortfall (settled same day)  delta = 0   (recovered on the spot — kept for history)
  *   • excess                 delta = -amount   (over-remitted → credit)
@@ -74,34 +77,27 @@ const loadEntries = async (adminId, staffId) => {
     .filter((d) => d && d.type === "ledgerEntry" && (!staffId || d.staffId === staffId));
 };
 
-// Local YYYY-MM-DD (matches how the closings store their date — the hospital PC's local day).
-const localYMD = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
-
-// Live CASH collected per receptionist per local date over [startDate, endDate], straight from the
-// transactions (so "collected" is current, not only what a closed day snapshotted). Cash only — that is
-// the physical money a desk hands over.
+// Live CASH collected per receptionist per local date over [startDate, endDate], read from the DAILY
+// ROLLUPS (`rollup:<admin>:<date>`, one cached doc per day, already maintained + invalidated on every
+// write). Cash only — that is the physical money a desk hands over.
+//
+// This used to read every transaction in the period and aggregate in memory: a one-month view over a
+// busy year meant ~11k full documents on EVERY call (measured ~1.5s, and it never got cheaper because
+// nothing was cached). Now it is one small doc per day, so a month costs ~31 key lookups.
 const cashByStaffDate = async (adminId, startDate, endDate) => {
-  const loISO = new Date(new Date(`${startDate}T00:00:00`).getTime() - 86400000).toISOString();
-  const hiISO = new Date(new Date(`${endDate}T23:59:59`).getTime() + 86400000).toISOString();
-  let rows = [];
-  try {
-    const resp = await dbTransactions.query("transactions/listByDate", {
-      startkey: [adminId, loISO], endkey: [adminId, hiISO], reduce: false,
-    });
-    rows = resp.rows.map((r) => r.value);
-  } catch (e) { rows = []; }
   const map = {};
   const names = {}; // staff id -> name snapshotted on the transaction (survives staff deletion)
-  for (const t of rows) {
-    if (!t || !t.category || t.status === "delete" || t.status === "void") continue;
-    if ((t.paymentMethod || "cash") !== "cash") continue; // only physical cash is handed over
-    const day = localYMD(new Date(t.createdAt || 0));
-    if (day < startDate || day > endDate) continue;
-    const staff = `${t.createdByUser?._id || t.createdBy || "unknown"}`;
-    const nm = t.createdByUser?.name;
-    if (nm && !names[staff]) names[staff] = nm;
-    const amount = num(t.paidAmount ?? t.grandTotal ?? t.fee?.total ?? 0);
-    (map[staff] || (map[staff] = {}))[day] = num(map[staff][day]) + amount;
+  for (const date of rollup.eachDay(startDate, endDate)) {
+    let day = null;
+    try { day = await rollup.getDay(adminId, date); } catch (e) { continue; }
+    const byStaff = day?.byReceptionist || {};
+    for (const staff of Object.keys(byStaff)) {
+      const s = byStaff[staff] || {};
+      if (s.name && s.name !== "Unknown" && !names[staff]) names[staff] = s.name;
+      const amount = num(s.paidCash);
+      if (!amount) continue;
+      (map[staff] || (map[staff] = {}))[date] = num(map[staff][date]) + amount;
+    }
   }
   return { cash: map, names };
 };
@@ -143,7 +139,9 @@ const summarise = (entries) => {
     const id = e.staffId || "unknown";
     if (!map[id]) map[id] = { staffId: id, staffName: e.staffName || "Unknown", outstanding: 0, entries: 0, lastEntryAt: "" };
     const row = map[id];
-    row.outstanding += num(e.delta);
+    // Handovers never move the balance — and the check is on the KIND, so entries written before that
+    // rule existed (which carry a negative delta on disk) do not revive the phantom credit.
+    if (affectsBalance(e)) row.outstanding += num(e.delta);
     row.entries += 1;
     if (e.staffName) row.staffName = e.staffName;
     if ((e.createdAt || "") > row.lastEntryAt) row.lastEntryAt = e.createdAt || "";
@@ -205,6 +203,27 @@ const reconcileClosingLedger = async (adminId, date, lines, actor) => {
   }
 };
 
+/**
+ * GET /reports/ledger/handovers?date=
+ *
+ * Cash each employee handed in DIRECTLY on a given day, keyed by staff id.
+ *
+ * The daily closing needs this. A desk that handed Rs 8,960 to the accountant at lunchtime is not
+ * holding it at 6pm — counting the till against everything they collected would report them Rs 8,960
+ * short and write that fiction into their ledger as a debt.
+ */
+const getHandovers = async (req, res) => {
+  try {
+    const adminId = scopeKey(req);
+    const date = isoDate(req.query.date) || new Date().toISOString().slice(0, 10);
+    const byStaff = handoversByStaff(await loadEntries(adminId), date, date);
+    res.status(200).json({ date, byStaff });
+  } catch (err) {
+    logError("LEDGER CONTROLLER - HANDOVERS: ", err.message);
+    res.status(500).json({ message: "Error reading handovers", error: err.message });
+  }
+};
+
 // GET /reports/ledger?staff=&startDate=&endDate=
 // Returns the staff's entries (or all), the per-staff summary, and (when a staff is given) their balance.
 const getLedger = async (req, res) => {
@@ -221,8 +240,11 @@ const getLedger = async (req, res) => {
     }
     const effectiveStaff = canManage(req) ? staffId : self;
 
-    const all = await loadEntries(adminId, effectiveStaff);
-    const summary = summarise(await loadEntries(adminId)); // full-hospital summary (for the overview table)
+    // One read of the hospital's entries serves both the summary and this staff member's slice — the
+    // staff-scoped read was previously a second pass over the same data.
+    const everyEntry = await loadEntries(adminId);
+    const summary = summarise(everyEntry); // full-hospital summary (for the overview table)
+    const all = effectiveStaff ? everyEntry.filter((e) => e.staffId === effectiveStaff) : everyEntry;
 
     let entries = all;
     if (startDate) entries = entries.filter((e) => (e.date || "") >= startDate);
@@ -272,41 +294,58 @@ const getStatement = async (req, res) => {
     const dbNames = await staffNameMap(adminId);
     const nameOf = (staff) => dbNames[staff] || snapNames[staff] || "Unknown";
 
+    // Cash handed in outside a closing counts as handed over too, and it must be matched DAY BY DAY:
+    // a lump handed in on one date does not clear the cash sitting in every earlier day.
+    const allEntries = await loadEntries(adminId);
+    const handovers = handoversByStaff(allEntries, startDate, endDate);
+    const handoverDays = handoversByStaffDay(allEntries, startDate, endDate);
+
     const map = {};
-    for (const staff of Object.keys(dayData)) {
+    const staffIds = new Set([...Object.keys(dayData), ...Object.keys(handoverDays)]);
+    for (const staff of staffIds) {
       if (staffFilter && staff !== staffFilter) continue;
-      const row = map[staff] || (map[staff] = { staffId: staff, staffName: nameOf(staff), collected: 0, handedOver: 0, variance: 0, days: 0 });
-      for (const date of Object.keys(dayData[staff])) {
-        const d = dayData[staff][date];
-        row.collected += num(d.collected);
-        row.handedOver += num(d.handedOver);
-        row.variance += num(d.variance);
-        row.days += 1;
-      }
+      const byDate = dayData[staff] || {};
+      const hoByDate = handoverDays[staff] || {};
+      // Union of the dates: a handover can land on a day with no collections of its own.
+      const dates = new Set([...Object.keys(byDate), ...Object.keys(hoByDate)]);
+      const days = [...dates].map((date) => {
+        const d = byDate[date] || {};
+        return { collected: num(d.collected), handedOver: num(d.handedOver) + num(hoByDate[date]) };
+      });
+      const totals = rollUpDays(days);
+      map[staff] = {
+        staffId: staff,
+        staffName: nameOf(staff),
+        collected: totals.collected,
+        handedOver: totals.handedOver,
+        notSubmitted: totals.notSubmitted,
+        variance: [...dates].reduce((n, date) => n + num((byDate[date] || {}).variance), 0),
+        days: dates.size,
+        lastHandoverAt: handovers[staff]?.lastAt || "",
+      };
     }
 
     // Merge each staff's CURRENT (cumulative) outstanding balance from the ledger. Only borrow the
     // ledger's name when we still don't have a better one (staff record / snapshot win).
     const balances = {};
-    summarise(await loadEntries(adminId)).forEach((s) => {
+    summarise(allEntries).forEach((s) => {
       balances[s.staffId] = s.outstanding;
       const row = map[s.staffId];
       if (row && (!row.staffName || row.staffName === "Unknown") && s.staffName && s.staffName !== "Unknown") row.staffName = s.staffName;
     });
     const rows = Object.values(map).map((r) => ({
       ...r,
-      collected: Math.round(r.collected * 100) / 100,
-      handedOver: Math.round(r.handedOver * 100) / 100,
       variance: Math.round(r.variance * 100) / 100,
       outstanding: Math.round((balances[r.staffId] || 0) * 100) / 100,
-    })).sort((a, b) => b.collected - a.collected);
+    })).sort((a, b) => b.notSubmitted - a.notSubmitted || b.collected - a.collected);
 
     const totals = rows.reduce((t, r) => ({
       collected: t.collected + r.collected,
       handedOver: t.handedOver + r.handedOver,
+      notSubmitted: t.notSubmitted + r.notSubmitted,
       variance: t.variance + r.variance,
       outstanding: t.outstanding + r.outstanding,
-    }), { collected: 0, handedOver: 0, variance: 0, outstanding: 0 });
+    }), { collected: 0, handedOver: 0, notSubmitted: 0, variance: 0, outstanding: 0 });
 
     res.status(200).json({ window: { startDate, endDate }, rows, totals, staffId: staffFilter || null });
   } catch (err) {
@@ -341,11 +380,11 @@ const getDaybook = async (req, res) => {
     if (staffName === "Employee") entries.forEach((e) => { if (e.staffName && e.staffName !== "Unknown") staffName = e.staffName; });
 
     // Brought forward: the balance built up from entries dated BEFORE this window.
-    const opening = entries.filter((e) => (e.date || "") < startDate).reduce((s, e) => s + num(e.delta), 0);
+    const opening = entries.filter((e) => (e.date || "") < startDate && affectsBalance(e)).reduce((s, e) => s + num(e.delta), 0);
 
     // Build one bucket per active date inside the window.
     const days = {};
-    const ensure = (d) => (days[d] || (days[d] = { date: d, collected: 0, handedOver: 0, variance: 0, shortfall: 0, excess: 0, settlement: 0, adjustment: 0, movement: 0, unsettled: false }));
+    const ensure = (d) => (days[d] || (days[d] = { date: d, collected: 0, handedOver: 0, handover: 0, variance: 0, shortfall: 0, excess: 0, settlement: 0, adjustment: 0, movement: 0, unsettled: false }));
 
     // Collected (live on open days / closing snapshot on closed days) + handed over + the day's variance.
     for (const date of Object.keys(mine)) {
@@ -359,10 +398,13 @@ const getDaybook = async (req, res) => {
       const date = e.date || "";
       if (date < startDate || date > endDate) continue;
       const d = ensure(date);
-      d.movement += num(e.delta);
+      if (affectsBalance(e)) d.movement += num(e.delta);
       if (e.kind === "shortfall") { d.shortfall += num(e.amount); if (!e.settled) d.unsettled = true; }
       else if (e.kind === "excess") d.excess += num(e.amount);
       else if (e.kind === "settlement") d.settlement += num(e.amount);
+      // A direct handover IS money handed over — it belongs in that column, not in a separate one, or
+      // the day would read as though the desk never submitted the cash.
+      else if (e.kind === "handover") { d.handedOver += num(e.amount); d.handover += num(e.amount); }
       else if (e.kind === "adjustment") d.adjustment += num(e.delta);
     }
 
@@ -371,6 +413,9 @@ const getDaybook = async (req, res) => {
       if (d.variance <= -0.5 && d.unsettled) return "short";
       if (d.variance >= 0.5) return "excess";
       if (d.settlement > 0.5) return "settled";
+      // A day whose cash is still in the desk is NOT "cleared" — it is pending collection, and saying
+      // otherwise is what let a day sit unnoticed with money still in the drawer.
+      if (notSubmitted(d.collected, d.handedOver) > 0.5) return "pending";
       if (d.collected > 0.5 || d.handedOver > 0.5) return "cleared";
       if (Math.abs(d.movement) >= 0.5) return "adjusted";
       return "none";
@@ -386,6 +431,10 @@ const getDaybook = async (req, res) => {
           date: d.date,
           collected: round(d.collected),
           handedOver: round(d.handedOver),
+          // What is still in the desk FOR THAT DAY, so the accountant can collect one day at a time
+          // instead of only a lump sum across the period.
+          notSubmitted: notSubmitted(d.collected, d.handedOver),
+          handover: round(d.handover),
           variance: round(d.variance),
           shortfall: round(d.shortfall),
           excess: round(d.excess),
@@ -453,13 +502,19 @@ const postEntry = async (req, res) => {
     const staffId = `${req.body?.staffId || ""}`.trim();
     if (!staffId) return res.status(400).json({ message: "staffId is required" });
 
-    const kind = req.body?.kind === "adjustment" ? "adjustment" : "settlement";
+    // `handover` is cash taken off a receptionist DURING the day. The desk does not wait for a day-end
+    // closing to hand money in, so the ledger must be able to record it whenever it actually happens.
+    // shortfall / excess are here so the ledger can record a counted difference itself. Collecting a
+    // day's cash asks the same questions the daily closing asks, and must produce the same entries.
+    const KINDS = ["settlement", "adjustment", "handover", "shortfall", "excess"];
+    const kind = KINDS.includes(req.body?.kind) ? req.body.kind : "settlement";
+    // A shortfall the accountant settled on the spot is history, not a debt.
+    const settled = kind === "shortfall" ? !!req.body?.settled : true;
     const amount = Math.round(Math.abs(num(req.body?.amount)) * 100) / 100;
     if (!(amount > 0)) return res.status(400).json({ message: "A positive amount is required" });
 
-    // settlement always reduces what's owed; an adjustment may raise (increase) or lower (decrease) it.
     const direction = req.body?.direction === "increase" ? "increase" : "decrease";
-    const delta = kind === "settlement" ? -amount : (direction === "increase" ? amount : -amount);
+    const delta = deltaFor(kind, amount, direction, settled);
 
     const now = new Date().toISOString();
     const date = isoDate(req.body?.date) || now.slice(0, 10);
@@ -476,7 +531,8 @@ const postEntry = async (req, res) => {
       kind,
       amount,
       delta,
-      settled: true,
+      settled,
+      reasonCode: `${req.body?.reasonCode || ""}`.slice(0, 40),
       note: `${req.body?.note || ""}`.slice(0, 500),
       source: "manual",
       createdBy: actor,
@@ -513,4 +569,4 @@ const deleteEntry = async (req, res) => {
   }
 };
 
-module.exports = { getLedger, getLedgerSummary, getStatement, getDaybook, postEntry, deleteEntry, reconcileClosingLedger };
+module.exports = { getLedger, getLedgerSummary, getStatement, getDaybook, getHandovers, postEntry, deleteEntry, reconcileClosingLedger };

@@ -55,10 +55,10 @@ export const useExpense = () => {
     /**
      * Get all expenses
      */
-    const getAllExpenses = async (filter, startDate = null, endDate = null) => {
+    const getAllExpenses = async (filter, startDate = null, endDate = null, opts = {}) => {
         try {
             setIsLoading(true);
-            const response = await expenseApi.getAll(filter, startDate, endDate);
+            const response = await expenseApi.getAll(filter, startDate, endDate, opts);
             return response;
         } catch (error) {
             console.log(error)

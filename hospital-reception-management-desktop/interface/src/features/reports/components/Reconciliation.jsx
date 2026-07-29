@@ -12,10 +12,14 @@ import { Column } from "primereact/column";
 import { useFeeReport } from "../hooks/useFeeReport";
 import { useClosing } from "../hooks/useClosing";
 import { useLedger } from "../hooks/useLedger";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+// Shared with the Employee Ledger: the same event must be classified the same way on both screens.
+import { REASONS, reasonByCode, HAS_VAR } from "../cashVariance";
 import { ReportSheet, sheetStyles } from "../shared/ReportSheet";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
-import { printElement } from "@/utils/printReceipt";
+import { printElement, printEscpos } from "@/utils/printReceipt";
+import { closingReportEscpos } from "../escposReports";
 
 const pkr = (n) =>
   new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR", maximumFractionDigits: 0 }).format(
@@ -29,18 +33,8 @@ const toISODate = (d) => {
 const fmtWhen = (iso) => { if (!iso) return ""; try { return new Date(iso).toLocaleString(); } catch { return iso; } };
 // "HH:mm" (24h, how it's stored) -> friendly "6:00 PM" for display.
 const to12h = (hm) => { const [h, m] = `${hm || "18:00"}`.split(":").map(Number); const H = ((h || 0) % 12) || 12; return `${H}:${`${m || 0}`.padStart(2, "0")} ${(h || 0) < 12 ? "AM" : "PM"}`; };
-const HAS_VAR = (v) => Math.abs(v) >= 0.5;
 
-/** Why the desk cash differs from the system. */
-const REASONS = [
-  { code: "deposited", label: "Handed over / deposited", severity: "info",      settledDefault: true,  hint: "Cash taken from the desk and given to the admin or bank — explains a lower count." },
-  { code: "expense",   label: "Paid a desk expense",     severity: "info",      settledDefault: true,  hint: "Petty cash spent from the desk." },
-  { code: "shortage",  label: "Shortage — to recover",   severity: "danger",    settledDefault: false, hint: "Cash missing; to be recovered from the receptionist." },
-  { code: "waived",    label: "Shortage — waived",       severity: "warning",   settledDefault: true,  hint: "Missing cash approved as a write-off." },
-  { code: "excess",    label: "Excess / extra cash",     severity: "warning",   settledDefault: true,  hint: "More cash counted than the system recorded." },
-  { code: "other",     label: "Other (see note)",        severity: "secondary", settledDefault: false, hint: "Describe in the note." },
-];
-const reasonByCode = (c) => REASONS.find((r) => r.code === c);
+
 
 const downloadCsv = (filename, rows) => {
   const csv = rows.map((r) => r.map((c) => `"${`${c ?? ""}`.replace(/"/g, '""')}"`).join(",")).join("\n");
@@ -60,7 +54,7 @@ const downloadCsv = (filename, rows) => {
 export const Reconciliation = () => {
   const { getFeeReport, isLoading } = useFeeReport();
   const { getClosing, saveClosing, isSaving } = useClosing();
-  const { getSummary, postEntry, isSaving: ledgerSaving } = useLedger();
+  const { getSummary, getHandovers, postEntry, isSaving: ledgerSaving } = useLedger();
   const { settings } = useSettings();
   const { showGlobalToast } = useContext(GlobalToastContext);
 
@@ -79,6 +73,11 @@ export const Reconciliation = () => {
   const [deskKey, setDeskKey] = useState(null);    // the desk currently open in the close dialog
   const [settleAmt, setSettleAmt] = useState(null); // amount to settle against the desk's outstanding
   const closingRef = useRef(null); // printable closing document (logo'd)
+  // Cash each desk already handed to the accountant TODAY, outside this closing.
+  const [handedEarly, setHandedEarly] = useState({});
+  // Desks the user has typed into but not yet saved. A live refresh must not overwrite those, or a
+  // count being entered would vanish under the accountant's fingers when another desk takes a fee.
+  const dirtyRef = useRef(new Set());
 
   const refreshBalances = async () => {
     const s = await getSummary();
@@ -87,30 +86,63 @@ export const Reconciliation = () => {
     setBalances(m);
   };
 
-  const load = async () => {
+  /**
+   * @param {boolean} keepEdits  true for a live refresh — figures update, half-typed counts survive.
+   */
+  const load = async (keepEdits = false) => {
     const iso = toISODate(date || new Date());
-    const [data, closing] = await Promise.all([getFeeReport(iso, iso), getClosing(iso)]);
+    const [data, closing, hand] = await Promise.all([
+      getFeeReport(iso, iso), getClosing(iso), getHandovers(iso).catch(() => ({})),
+    ]);
     setReport(data);
+    setHandedEarly(hand || {});
     const cmap = {}, mmap = {}, fmap = {};
     (closing?.lines || []).forEach((l) => {
       cmap[l.key] = l.countedCash;
       mmap[l.key] = { reasonCode: l.reasonCode || "", reasonNote: l.reasonNote || "", settled: l.settled ?? true };
       fmap[l.key] = !!l.confirmed;
     });
-    setCounted(cmap); setMeta(mmap); setConfirmed(fmap);
-    setNotes(closing?.notes || "");
+    const merge = (next, prev) => {
+      if (!keepEdits) return next;
+      const out = { ...next };
+      dirtyRef.current.forEach((k) => { if (k in prev) out[k] = prev[k]; });
+      return out;
+    };
+    setCounted((prev) => merge(cmap, prev));
+    setMeta((prev) => merge(mmap, prev));
+    setConfirmed((prev) => merge(fmap, prev));
+    if (!keepEdits || !dirtyRef.current.size) setNotes(closing?.notes || "");
     setSaved(closing || null);
     refreshBalances();
   };
 
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
+  /**
+   * Live. A fee taken at any desk changes the expected cash here, and cash handed to the accountant
+   * changes it too. Reloading the page to see either was the wrong answer: this is the screen where a
+   * stale expectation gets written into somebody's ledger as a debt.
+   */
+  useLiveRefresh(["transactions", "closings", "ledger"], () => { load(true); });
+
   const rows = report?.byReceptionist || [];
   const t = report?.totals || { cash: 0, digital: 0, program: 0, revenue: 0, visits: 0 };
 
-  const varianceOf = (r) => (Number(counted[r.key]) || 0) - (Number(r.cash) || 0);
+  /**
+   * What the desk should physically be holding: everything they collected in cash, MINUS anything they
+   * already handed to the accountant today.
+   *
+   * Without the subtraction a desk that handed in Rs 8,960 at lunchtime counts Rs 8,960 short at 6pm —
+   * and the closing writes that fiction into their ledger as a debt they have to pay back.
+   */
+  const earlyOf = (r) => Number(handedEarly[r.key]?.amount) || 0;
+  const expectedOf = (r) => (Number(r.cash) || 0) - earlyOf(r);
+
+  const varianceOf = (r) => (Number(counted[r.key]) || 0) - expectedOf(r);
   const totalCounted = rows.reduce((s, r) => s + (Number(counted[r.key]) || 0), 0);
-  const totalVariance = totalCounted - (Number(t.cash) || 0);
+  const totalEarly = rows.reduce((s, r) => s + earlyOf(r), 0);
+  const totalExpected = rows.reduce((s, r) => s + expectedOf(r), 0);
+  const totalVariance = totalCounted - totalExpected;
   const balanced = !HAS_VAR(totalVariance);
 
   const shortTotal = rows.reduce((s, r) => { const v = varianceOf(r); return s + (v < 0 ? -v : 0); }, 0);
@@ -131,9 +163,13 @@ export const Reconciliation = () => {
   const nowHM = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
   const beforeOfficial = isToday && nowHM() < closeHM;
 
+  // Any edit claims the desk: a live refresh leaves claimed desks alone until they are saved.
+  const claim = (key) => { dirtyRef.current.add(key); };
+  const release = (keys) => { (keys || []).forEach((k) => dirtyRef.current.delete(k)); };
+
   const setMetaFor = (key, patch) =>
     setMeta((prev) => ({ ...prev, [key]: { reasonCode: "", reasonNote: "", settled: false, ...prev[key], ...patch } }));
-  const fillRow = (r) => setCounted((prev) => ({ ...prev, [r.key]: Number(r.cash) || 0 }));
+  const fillRow = (r) => { claim(r.key); setCounted((prev) => ({ ...prev, [r.key]: expectedOf(r) })); };
 
   // Persist the whole day (used by every per-desk save and by close/reopen).
   const persist = async ({ close = false, reopen = false, earlyClose = false, earlyReasonText = "", confirmedMap = confirmed } = {}) => {
@@ -144,7 +180,11 @@ export const Reconciliation = () => {
         const m = meta[r.key] || {};
         return {
           key: r.key, name: r.name, visits: r.count,
-          systemCash: Number(r.cash) || 0,
+          // systemCash is what the closing RECONCILES — the cash that should be in the drawer, which
+          // is not the same as everything collected once part of it has already been handed in.
+          systemCash: expectedOf(r),
+          collectedCash: Number(r.cash) || 0,
+          handedOverEarly: earlyOf(r),
           countedCash: Number(counted[r.key]) || 0,
           reasonCode: HAS_VAR(v) ? m.reasonCode || "" : "",
           reasonNote: m.reasonNote || "",
@@ -157,6 +197,8 @@ export const Reconciliation = () => {
     };
     const res = await saveClosing(payload);
     setSaved(res?.closing || null);
+    // Saved — the server is now the truth for these desks, so live refreshes may update them again.
+    release(rows.map((r) => r.key));
     refreshBalances();
     return res;
   };
@@ -251,7 +293,20 @@ export const Reconciliation = () => {
     downloadCsv(`daily-closing-${iso}.csv`, [header, ...body, ["TOTAL", t.visits, t.cash, totalCounted, totalVariance, "", "", "", ""]]);
   };
 
-  const printClosing = () => printElement(closingRef.current, `Daily Closing ${iso}`);
+  const printClosing = async () => {
+    try {
+      const lines = rows.map((r) => ({
+        name: r.name,
+        systemCash: expectedOf(r),
+        collectedCash: Number(r.cash) || 0,
+        handedOverEarly: earlyOf(r),
+        countedCash: Number(counted[r.key]) || 0,
+        variance: (Number(counted[r.key]) || 0) - (Number(r.cash) || 0),
+      }));
+      if (await printEscpos(closingReportEscpos({ date: iso, lines }, settings))) return;
+    } catch (e) { console.error("Closing report ESC/POS failed:", e); }
+    printElement(closingRef.current, `Daily Closing ${iso}`);
+  };
 
   // The printable closing document — same logo'd government-form frame as the other reports.
   const closingDoc = (compact) => {
@@ -370,7 +425,7 @@ export const Reconciliation = () => {
             <label className="text-sm font-medium text-gray-600">Counted cash</label>
             <div className="flex items-center gap-2 mt-1">
               <InputNumber value={counted[r.key] ?? null}
-                onValueChange={(e) => setCounted((prev) => ({ ...prev, [r.key]: e.value ?? 0 }))}
+                onValueChange={(e) => { claim(r.key); setCounted((prev) => ({ ...prev, [r.key]: e.value ?? 0 })); }}
                 mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK"
                 minFractionDigits={0} maxFractionDigits={0} inputStyle={{ width: "11rem" }} placeholder="Enter counted"
                 disabled={isClosed} autoFocus />
@@ -388,7 +443,7 @@ export const Reconciliation = () => {
                 <label className="block text-xs font-semibold text-gray-600 mb-1">Reason for the difference</label>
                 <Dropdown value={m.reasonCode || null} options={REASONS} optionLabel="label" optionValue="code"
                   placeholder="Why is it different?" className="w-full" disabled={isClosed}
-                  onChange={(e) => { const rc = reasonByCode(e.value); setMetaFor(r.key, { reasonCode: e.value, settled: rc ? rc.settledDefault : false }); }} />
+                  onChange={(e) => { claim(r.key); const rc = reasonByCode(e.value); setMetaFor(r.key, { reasonCode: e.value, settled: rc ? rc.settledDefault : false }); }} />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs text-gray-500 flex-1">{reasonByCode(m.reasonCode)?.hint || ""}</div>
@@ -398,7 +453,7 @@ export const Reconciliation = () => {
                     : <Tag value="Owed — carried" severity="danger" icon="pi pi-arrow-right" />
                 ) : null}
               </div>
-              <InputTextarea value={m.reasonNote || ""} onChange={(e) => setMetaFor(r.key, { reasonNote: e.target.value })}
+              <InputTextarea value={m.reasonNote || ""} onChange={(e) => { claim(r.key); setMetaFor(r.key, { reasonNote: e.target.value }); }}
                 rows={1} autoResize className="w-full" placeholder="Note (who / when / recovery plan)…" disabled={isClosed} />
               <div className="text-[11px] text-gray-500">
                 A <b>shortage</b> is carried to {r.name}&apos;s ledger as an amount owed until settled; “deposited”, “expense” and “waived” are treated as accounted for. To clear an owed amount, use <b>Record payment</b> below.
@@ -485,7 +540,8 @@ export const Reconciliation = () => {
 
       {/* Summary strip */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <Kpi label="Expected cash" value={pkr(t.cash)} tone="#2563eb" />
+        <Kpi label="Expected cash" value={pkr(totalExpected)} tone="#2563eb"
+          hint={totalEarly > 0.5 ? `${pkr(t.cash)} collected less ${pkr(totalEarly)} already handed in` : undefined} />
         <Kpi label="Counted cash" value={pkr(totalCounted)} tone="#0891b2" />
         <Kpi label="Difference" value={pkr(totalVariance)} tone={balanced ? "#16a34a" : totalVariance < 0 ? "#dc2626" : "#b45309"} hint={balanced ? "balanced" : totalVariance < 0 ? "short" : "extra cash"} />
         <Kpi label="Short to recover" value={pkr(shortTotal)} tone={shortTotal > 0.5 ? "#dc2626" : "#16a34a"} />
@@ -499,7 +555,12 @@ export const Reconciliation = () => {
           <Column header="#" body={(r, o) => o.rowIndex + 1} style={{ width: "3rem" }} />
           <Column field="name" header="Staff" body={(r) => <span className="font-medium">{r.name}</span>} style={{ minWidth: "11rem" }} />
           <Column field="count" header="Visits" style={{ width: "5rem" }} />
-          <Column header="Expected" body={(r) => pkr(r.cash)} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
+          <Column header="Collected" body={(r) => pkr(r.cash)} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
+          <Column header="Handed in earlier" style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }}
+            body={(r) => (earlyOf(r) > 0.5
+              ? <span className="text-green-600">{pkr(earlyOf(r))}</span>
+              : <span className="text-gray-300">—</span>)} />
+          <Column header="Expected in hand" body={(r) => <span className="font-semibold">{pkr(expectedOf(r))}</span>} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
           <Column header="Counted" body={(r) => counted[r.key] == null ? <span className="text-gray-300">—</span> : pkr(Number(counted[r.key]) || 0)} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
           <Column header="Difference" body={varianceBody} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
           <Column header="Owes" body={balanceBody} style={{ minWidth: "8rem" }} />

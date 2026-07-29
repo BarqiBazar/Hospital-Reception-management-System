@@ -4,8 +4,8 @@
   "private": true,
   "description": "Root orchestration for the Hospital Reception Management System — installs, builds, tests, runs and packages both the server/admin app and the reception-desk client from a single place.",
   "author": {
-    "name": "DoonKhav Pvt Ltd",
-    "url": "https://msameer.vercel.app"
+    "name": "DoonKhav Technologies",
+    "url": "https://doonkhav.com"
   },
   "license": "ISC",
   "scripts": {

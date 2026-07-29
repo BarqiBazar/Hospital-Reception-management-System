@@ -23,8 +23,10 @@ export const feeCollectionApi = {
     return response.data;
   },
   // Patients registered under the same phone number (for the "same phone?" dialog at registration).
+  // Uses the indexed by-phone lookup — the old text-search route scanned every patient (~13s at 30k),
+  // which is what made "Register / Update & Print" sit on its spinner.
   findByPhone: async (phone) => {
-    const response = await apiClient.get(`patients?page=0&rows=25&sortField=patient_id&sortOrder=-1&filter=${encodeURIComponent(phone)}`);
+    const response = await apiClient.get(`patients/by-phone/${encodeURIComponent(phone)}`);
     return response.data;
   },
   // Mark the collection as received / handed over (after the receipt is printed and Done is clicked).

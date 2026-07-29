@@ -17,10 +17,12 @@ import { useStaff } from "@/features/staff/hooks/useStaff";
 import { useAuth } from "@/hooks/useAuth";
 import { useSettings } from "@/hooks/useSettings";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { REASONS, reasonByCode, HAS_VAR, allocateOldestFirst } from "../cashVariance";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { BrandedLoader } from "@/components";
 import { ProgressLoader } from "@/components/common/ProgressLoader";
-import { printElement } from "@/utils/printReceipt";
+import { printElement, printEscpos } from "@/utils/printReceipt";
+import { daybookEscpos, settlementReceiptEscpos } from "../escposReports";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 import { SettlementReceipt } from "./SettlementReceipt";
 
@@ -34,6 +36,7 @@ const KIND = {
   shortfall:  { label: "Shortfall",  severity: "danger" },
   excess:     { label: "Excess",     severity: "warning" },
   settlement: { label: "Settlement", severity: "success" },
+  handover: { label: "Cash handed in", severity: "success" },
   adjustment: { label: "Adjustment", severity: "info" },
 };
 
@@ -121,6 +124,7 @@ const balText = (n) => {
 
 const STATUS_TAG = {
   short:    { label: "Short — carried", severity: "danger" },
+  pending:  { label: "Cash in desk",    severity: "warning" },
   excess:   { label: "Excess",          severity: "warning" },
   settled:  { label: "Settled",         severity: "success" },
   cleared:  { label: "Handed over",     severity: "success" },
@@ -128,7 +132,7 @@ const STATUS_TAG = {
   none:     { label: "—",               severity: "secondary" },
 };
 
-const STATUS_LABEL = { short: "Short — carried", excess: "Excess", settled: "Settled", cleared: "Handed over", adjusted: "Adjusted", none: "—" };
+const STATUS_LABEL = { short: "Short — carried", pending: "Cash in desk", excess: "Excess", settled: "Settled", cleared: "Handed over", adjusted: "Adjusted", none: "—" };
 const csvEscape = (c) => `"${`${c ?? ""}`.replace(/"/g, '""')}"`;
 const downloadCsv = (filename, matrix) => {
   const csv = matrix.map((r) => r.map(csvEscape).join(",")).join("\n");
@@ -182,18 +186,40 @@ const DaybookPrintable = ({ data, title, subtitle, settings }) => {
   );
 };
 
-// The passbook: one row per date, with the previous day's balance carried into the next. CSV + Print.
-const Daybook = ({ data, title, subtitle }) => {
+/**
+ * The passbook: one row per date, with the previous day's balance carried into the next.
+ *
+ * It is also where cash is COLLECTED. The accountant does not always take a whole period's takings in
+ * one go — they collect Monday's on Monday evening and Tuesday's two days later. So each day carries
+ * its own "still in desk" figure and its own Collect button, and several days can be ticked and taken
+ * in one movement, the same way the daily closing confirms several desks at once.
+ *
+ * `onCollect(dates, amount)` is omitted in the read-only (receptionist) view, which hides the column.
+ */
+const Daybook = ({ data, title, subtitle, onCollect, busy = false }) => {
   const { settings } = useSettings();
   const printRef = useRef(null);
   const rows = data?.rows || [];
+  const [picked, setPicked] = useState([]);
+  // Only days that still hold cash can be collected; ticking a settled day would post a zero entry.
+  const collectable = rows.filter((r) => (Number(r.notSubmitted) || 0) > 0.5);
+  const pickedTotal = picked.reduce((n, r) => n + (Number(r.notSubmitted) || 0), 0);
+  const pendingTotal = collectable.reduce((n, r) => n + (Number(r.notSubmitted) || 0), 0);
   const statusBody = (r) => { const t = STATUS_TAG[r.status] || STATUS_TAG.none; return <Tag value={t.label} severity={t.severity} rounded />; };
   const exportCsv = () => {
-    const header = ["Date", "Collected", "Handed over", "Difference", "Carried in", "Balance c/f", "Status"];
-    const body = rows.map((r) => [r.date, r.collected, r.handedOver, r.variance, r.opening, r.closing, STATUS_LABEL[r.status] || "—"]);
+    const header = ["Date", "Collected", "Handed over", "Still in desk", "Difference", "Carried in", "Balance c/f", "Status"];
+    const body = rows.map((r) => [r.date, r.collected, r.handedOver, r.notSubmitted ?? 0, r.variance, r.opening, r.closing, STATUS_LABEL[r.status] || "—"]);
     downloadCsv(`ledger-${(title || "employee").replace(/\s+/g, "-").toLowerCase()}.csv`, [header, ...body]);
   };
-  const print = () => printElement(printRef.current, `Ledger ${title || ""}`);
+  const print = async () => {
+    try {
+      if (await printEscpos(daybookEscpos({
+        staffName: title || "", window: data?.window || {},
+        opening: data?.opening, closing: data?.closing, rows: data?.rows || [],
+      }, settings))) return;
+    } catch (e) { console.error("Daybook ESC/POS failed:", e); }
+    printElement(printRef.current, `Ledger ${title || ""}`);
+  };
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
@@ -201,20 +227,44 @@ const Daybook = ({ data, title, subtitle }) => {
           <span className="text-gray-600">Brought forward: {balText(data?.opening || 0)}</span>
           <span className="text-gray-600">Carried forward: {balText(data?.closing || 0)}</span>
         </div>
-        <div className="flex gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          {onCollect && pendingTotal > 0.5 ? (
+            <span className="text-xs mr-1" style={{ color: "#b45309" }}>
+              {pkr(pendingTotal)} still in desk over {collectable.length} day{collectable.length === 1 ? "" : "s"}
+            </span>
+          ) : null}
+          {onCollect && picked.length ? (
+            <Button label={`Collect ${picked.length} day${picked.length === 1 ? "" : "s"} · ${pkr(pickedTotal)}`}
+              icon="pi pi-download" size="small" severity="success" loading={busy}
+              onClick={async () => { await onCollect(picked.map((r) => r.date), pickedTotal); setPicked([]); }} />
+          ) : null}
           <Button label="CSV" icon="pi pi-download" size="small" text onClick={exportCsv} disabled={!rows.length} />
           <Button label="Print" icon="pi pi-print" size="small" text onClick={print} disabled={!rows.length} />
         </div>
       </div>
       <DataTable value={rows} dataKey="date" size="small" showGridlines stripedRows rowHover paginator={rows.length > 15} rows={15}
+        selection={picked} onSelectionChange={(e) => setPicked(e.value)}
+        isDataSelectable={(e) => (Number(e.data?.notSubmitted) || 0) > 0.5}
         emptyMessage="No activity in this period.">
+        {onCollect ? <Column selectionMode="multiple" headerStyle={{ width: "3rem" }} /> : null}
         <Column header="Date" body={(r) => fmtDate(r.date)} style={{ minWidth: "7rem" }} />
         <Column header="Collected" body={(r) => pkr(r.collected)} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
         <Column header="Handed over" body={(r) => pkr(r.handedOver)} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
+        <Column header="Still in desk" style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }}
+          body={(r) => ((Number(r.notSubmitted) || 0) > 0.5
+            ? <span className="font-semibold text-amber-600">{pkr(r.notSubmitted)}</span>
+            : <span className="text-green-600">Clear</span>)} />
         <Column header="Difference" body={(r) => { const v = r.variance; const c = Math.abs(v) < 0.5 ? "text-green-600" : v < 0 ? "text-red-600" : "text-amber-600"; return <span className={`font-semibold ${c}`}>{pkr(v)}</span>; }} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
         <Column header="Carried in" body={(r) => balText(r.opening)} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
         <Column header="Balance c/f" body={(r) => balText(r.closing)} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
         <Column header="Status" body={statusBody} style={{ minWidth: "9rem" }} />
+        {onCollect ? (
+          <Column header="" style={{ width: "7rem", textAlign: "center" }} headerStyle={{ textAlign: "center" }}
+            body={(r) => ((Number(r.notSubmitted) || 0) > 0.5
+              ? <Button label="Collect" icon="pi pi-download" size="small" outlined severity="success" loading={busy}
+                  onClick={() => onCollect([r.date], Number(r.notSubmitted) || 0)} />
+              : null)} />
+        ) : null}
       </DataTable>
       <div style={{ position: "absolute", left: "-99999px", top: 0, width: "190mm" }} aria-hidden="true">
         <div ref={printRef}><DaybookPrintable data={data} title={title} subtitle={subtitle} settings={settings} /></div>
@@ -261,6 +311,12 @@ export const LedgerBook = ({ selfMode = false }) => {
   const [empDaybook, setEmpDaybook] = useState({ rows: [], opening: 0, closing: 0 });
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [form, setForm] = useState({ kind: "settlement", amount: null, direction: "decrease", note: "" });
+  const [collecting, setCollecting] = useState(false);
+  const [collect, setCollect] = useState(null);     // { staff, days:[{date,notSubmitted}], expected }
+  const [collectAmt, setCollectAmt] = useState(null);
+  const [collectReason, setCollectReason] = useState("");
+  const [collectNote, setCollectNote] = useState("");
+  const [collectSettled, setCollectSettled] = useState(false);
   const [showAddEntry, setShowAddEntry] = useState(false);
 
   // settlement acknowledgement receipt
@@ -309,12 +365,18 @@ export const LedgerBook = ({ selfMode = false }) => {
 
   // Silent refresh (no full-page loader) — used right after a settlement so the table shows real data.
   const refresh = async () => {
+    // Drop the per-employee daybook cache too. It is keyed by staff and never expired, so an expanded
+    // row kept showing the day exactly as it was before the cash was handed in.
+    setExpData({});
     if (selfMode) { await loadSelf(); return; }
     await Promise.all([loadSummary(), loadStatement()]);
   };
 
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [selfMode, period.startDate, period.endDate]);
-  useLiveRefresh(["ledger", "closings"], () => { if (selfMode) loadSelf(); else { loadSummary(); loadStatement(); if (openStaff) openEmployee(openStaff); } });
+  // "transactions" matters as much as the other two: COLLECTED is live cash read from the day's
+  // rollups, so without it the figure the accountant is walking the floor with went stale the moment a
+  // desk took another fee.
+  useLiveRefresh(["ledger", "closings", "transactions"], () => { if (selfMode) loadSelf(); else { loadSummary(); loadStatement(); if (openStaff) openEmployee(openStaff); } });
 
   const balances = useMemo(() => { const m = {}; summary.forEach((s) => { m[s.staffId] = s.outstanding; }); return m; }, [summary]);
   const stmtByStaff = useMemo(() => { const m = {}; (statement.rows || []).forEach((r) => { m[r.staffId] = r; }); return m; }, [statement]);
@@ -324,7 +386,13 @@ export const LedgerBook = ({ selfMode = false }) => {
     if (selfMode) return [];
     const byId = {};
     const put = (id, name) => { if (!byId[id]) byId[id] = { staffId: id, staffName: name || "Unknown", collected: 0, handedOver: 0, variance: 0, outstanding: 0 }; return byId[id]; };
-    (statement.rows || []).forEach((r) => { const row = put(r.staffId, r.staffName); row.collected = r.collected; row.handedOver = r.handedOver; row.variance = r.variance; });
+    (statement.rows || []).forEach((r) => {
+      const row = put(r.staffId, r.staffName);
+      row.collected = r.collected; row.handedOver = r.handedOver; row.variance = r.variance;
+      // Cash the employee is still holding right now — the number the accountant walks the desk with.
+      row.notSubmitted = r.notSubmitted ?? Math.max(0, (r.collected || 0) - (r.handedOver || 0));
+      row.lastHandoverAt = r.lastHandoverAt || "";
+    });
     summary.forEach((s) => { put(s.staffId, s.staffName); });
     staffList.forEach((u) => { if (u.staffRole && u.staffRole !== "receptionist") return; const row = put(u._id, u.name || u.username || "Unknown"); if (u.name) row.staffName = u.name; });
     const byIdSum = {}; summary.forEach((s) => { byIdSum[s.staffId] = s; });
@@ -373,7 +441,11 @@ export const LedgerBook = ({ selfMode = false }) => {
   const recordAndReceipt = async ({ staffId, staffName, amount, kind = "settlement", direction = "decrease", note = "" }) => {
     const before = Number(balances[staffId]) || 0;
     const res = await postEntry({ staffId, staffName, kind, amount, direction, note });
-    const delta = kind === "settlement" ? -amount : (direction === "increase" ? amount : -amount);
+    // Mirrors deltaFor() on the server. A HANDOVER moves the balance by nothing: handing in the day's
+    // takings is not repaying a debt, so the receipt must not claim the balance changed.
+    const delta = kind === "handover" ? 0
+      : kind === "settlement" ? -amount
+        : (direction === "increase" ? amount : -amount);
     const after = Math.round((before + delta) * 100) / 100;
     await refresh();
     setReceipt({ staffName, amount, balanceBefore: before, balanceAfter: after, note, receivedBy: res?.entry?.createdBy?.name || "", date: new Date().toISOString(), kind });
@@ -447,10 +519,12 @@ export const LedgerBook = ({ selfMode = false }) => {
 
   // Export the whole employee-ledger summary to CSV.
   const exportSummaryCsv = () => {
-    const header = ["Employee", "Collected", "Handed over", "Difference", "Overdue (days)", "Remaining owed", "Entries", "Last activity"];
+    const header = ["Employee", "Collected", "Handed over", "Not submitted", "Last collected", "Difference", "Overdue (days)", "Remaining owed", "Entries", "Last activity"];
     const esc = (c) => `"${`${c ?? ""}`.replace(/"/g, '""')}"`;
     const body = filteredRows.map((r) => [
-      r.staffName, r.collected, r.handedOver, r.variance, r.outstanding > 0.5 ? r.agingDays : 0,
+      r.staffName, r.collected, r.handedOver, r.notSubmitted ?? 0,
+      r.lastHandoverAt ? new Date(r.lastHandoverAt).toLocaleString() : "never",
+      r.variance, r.outstanding > 0.5 ? r.agingDays : 0,
       r.outstanding > 0.5 ? r.outstanding : (r.outstanding < -0.5 ? `-${Math.abs(r.outstanding)} (credit)` : 0),
       r.entriesCount || 0, r.lastEntryAt ? new Date(r.lastEntryAt).toLocaleString() : "",
     ]);
@@ -458,6 +532,105 @@ export const LedgerBook = ({ selfMode = false }) => {
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
     const a = document.createElement("a"); a.href = url; a.download = `employee-ledger-${period.startDate}_to_${period.endDate}.csv`; a.click();
     URL.revokeObjectURL(url);
+  };
+
+  /**
+   * Collect from the employee row.
+   *
+   * This used to post ONE handover dated today for the whole outstanding amount. The money then landed
+   * entirely on today's row, so the period total said "all handed over" while every earlier day in the
+   * passbook still showed its cash sitting in the desk — the two views disagreed, and the passbook was
+   * the honest one.
+   *
+   * It now loads that employee's days and opens the same count-and-collect dialog the passbook uses, so
+   * the cash is allocated across the days it actually belongs to.
+   */
+  const openHandover = async (r) => {
+    setCollecting(true);
+    try {
+      const book = await getDaybook({ staff: r.staffId, startDate: period.startDate, endDate: period.endDate });
+      const dates = (book?.rows || []).filter((d) => (Number(d.notSubmitted) || 0) > 0.5).map((d) => d.date);
+      if (!dates.length) {
+        showGlobalToast({ severity: "info", summary: "Nothing to collect", detail: `${r.staffName} is holding no cash in this period.`, life: 2500 });
+        return;
+      }
+      openCollect(r, book, "whole period")(dates);
+    } catch (e) {
+      showGlobalToast({ severity: "error", summary: "Failed", detail: "Could not load their days.", life: 3000 });
+    } finally { setCollecting(false); }
+  };
+  /**
+   * Step 1 - open the count dialog for a set of days.
+   *
+   * Collecting used to post the expected amount straight away. That assumed the desk always hands over
+   * exactly what the system says, which is the one thing a cash count exists to check. This asks the
+   * same questions the daily closing asks: how much was actually received, and if short, why.
+   *
+   * `scope` is only a label: "whole period" from the employee row, "selected days" from the passbook.
+   */
+  const openCollect = (staff, book, scope = "selected days") => (dates) => {
+    const days = (book?.rows || [])
+      .filter((r) => dates.includes(r.date) && (Number(r.notSubmitted) || 0) > 0.5)
+      .map((r) => ({ date: r.date, notSubmitted: Number(r.notSubmitted) || 0 }))
+      .sort((a, b) => (a.date < b.date ? -1 : 1));
+    if (!days.length) return;
+    const expected = days.reduce((n, d) => n + d.notSubmitted, 0);
+    setCollect({ staff, days, expected, scope });
+    setCollectAmt(expected);       // the normal case is that it all comes in
+    setCollectReason("");
+    setCollectNote("");
+    setCollectSettled(false);
+  };
+
+  /**
+   * Step 2 - record what was actually counted.
+   *
+   * The received amount is spread across the days OLDEST FIRST, and one entry is posted per date
+   * rather than a single lump: the passbook is a day-by-day record, so a lump dated today would leave
+   * Monday looking uncollected while today showed money that was never taken today. That mismatch is
+   * exactly what made the employee row and the passbook disagree.
+   *
+   * A difference becomes a shortfall or excess carrying the same reason codes the closing uses, so the
+   * same event is classified the same way whichever screen recorded it.
+   */
+  const submitCollect = async () => {
+    if (!collect) return;
+    const received = Number(collectAmt) || 0;
+    if (received < 0) return;
+    const { perDay, excess, shortfall } = allocateOldestFirst(collect.days, received);
+    const diff = received - collect.expected;
+    if (HAS_VAR(diff) && !collectReason) {
+      showGlobalToast({ severity: "warn", summary: "Reason needed", detail: "Say why the cash differs from the system.", life: 3000 });
+      return;
+    }
+    setCollecting(true);
+    try {
+      const staff = collect.staff;
+      const base = { staffId: staff.staffId, staffName: staff.staffName };
+      for (const [date, amount] of Object.entries(perDay)) {
+        if (amount <= 0.005) continue;
+        await postEntry({ ...base, kind: "handover", amount, date, note: `Cash collected for ${date}` });
+      }
+      const lastDate = collect.days[collect.days.length - 1]?.date;
+      if (shortfall > 0.5) {
+        await postEntry({
+          ...base, kind: "shortfall", amount: shortfall, date: lastDate,
+          reasonCode: collectReason, note: collectNote, settled: collectSettled,
+        });
+      } else if (excess > 0.5) {
+        await postEntry({ ...base, kind: "excess", amount: excess, date: lastDate, reasonCode: collectReason, note: collectNote });
+      }
+      await refresh();
+      if (openStaff) await openEmployee(openStaff);
+      setCollect(null);
+      showGlobalToast({
+        severity: "success", summary: "Cash collected",
+        detail: `${pkr(received)} from ${staff.staffName}${HAS_VAR(diff) ? ` - ${pkr(Math.abs(diff))} ${diff < 0 ? "short" : "excess"}` : ""}.`,
+        life: 3000,
+      });
+    } catch (e) {
+      showGlobalToast({ severity: "error", summary: "Failed", detail: e?.response?.data?.message || "Could not collect", life: 3500 });
+    } finally { setCollecting(false); }
   };
 
   // Quick partial/full payment dialog.
@@ -529,7 +702,11 @@ export const LedgerBook = ({ selfMode = false }) => {
   }
 
   // -------- Management view --------
-  const totals = statement.totals || { collected: 0, handedOver: 0, variance: 0, outstanding: 0 };
+  const totals = statement.totals || { collected: 0, handedOver: 0, notSubmitted: 0, variance: 0, outstanding: 0 };
+  // Derived from the rows, not the totals: a row the user has filtered out should not be counted as
+  // cash they still have to go and collect.
+  const notSubmitted = filteredRows.reduce((n, r) => n + (Number(r.notSubmitted) || 0), 0);
+  const holdingCount = filteredRows.filter((r) => (Number(r.notSubmitted) || 0) > 0.5).length;
   const owingCount = rows.filter((r) => r.outstanding > 0.5).length;
   const duesOwed = rows.reduce((s, r) => s + Math.max(0, r.outstanding), 0);   // what staff owe the hospital
   const creditTotal = rows.reduce((s, r) => s + Math.max(0, -r.outstanding), 0); // what the hospital holds for staff
@@ -550,6 +727,11 @@ export const LedgerBook = ({ selfMode = false }) => {
   const overdueBody = (r) => { if (!(r.outstanding > 0.5) || !r.agingDays) return <span className="text-gray-300">—</span>; const sev = r.agingDays > 30 ? "danger" : r.agingDays > 7 ? "warning" : "info"; return <Tag value={`${r.agingDays}d`} severity={sev} rounded />; };
   const actionBody = (r) => (
     <div className="flex justify-center gap-1">
+      {canManage && (
+        <Button icon="pi pi-download" rounded text size="small" severity="success"
+          tooltip={r.notSubmitted > 0.5 ? `Receive ${pkr(r.notSubmitted)}` : "Receive cash"}
+          tooltipOptions={{ position: "top" }} onClick={() => openHandover(r)} />
+      )}
       <Button icon="pi pi-eye" rounded text size="small" tooltip="Details" tooltipOptions={{ position: "top" }} onClick={() => openEmployee(r)} />
       {canManage && r.outstanding > 0.5 && <Button icon="pi pi-wallet" rounded text size="small" severity="warning" tooltip="Record payment" tooltipOptions={{ position: "top" }} onClick={() => openPay(r)} />}
       {canManage && r.outstanding > 0.5 && <Button icon="pi pi-check-circle" rounded text size="small" severity="success" tooltip="Mark fully collected" tooltipOptions={{ position: "top" }} onClick={() => quickSettle(r)} />}
@@ -590,11 +772,14 @@ export const LedgerBook = ({ selfMode = false }) => {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat label="Collected" value={pkr(totals.collected)} tone="#2563eb" hint={periodLabel} />
-        <Stat label="Handed over" value={pkr(totals.handedOver)} tone="#16a34a" hint="received at closings" />
+        <Stat label="Handed over" value={pkr(totals.handedOver)} tone="#16a34a" hint="closings + direct handovers" />
+        {/* The live figure: cash sitting in the desks right now. This is what the accountant walks the
+            floor to collect, so it leads — the period variance is a review number, not an action. */}
+        <Stat label="Not submitted (in hand)" value={notSubmitted > 0.5 ? pkr(notSubmitted) : "All collected"}
+          tone={notSubmitted > 0.5 ? "#b45309" : "#16a34a"}
+          hint={notSubmitted > 0.5 ? `${holdingCount} employee(s) holding cash` : "every desk is clear"} />
         <Stat label="Owed to hospital" value={duesOwed > 0.5 ? pkr(duesOwed) : "All clear"} tone={duesOwed > 0.5 ? "#dc2626" : "#16a34a"}
           hint={duesOwed > 0.5 ? `${owingCount} employee(s) owing` : (creditTotal > 0.5 ? `${pkr(creditTotal)} held in credit` : "nobody owes")} />
-        <Stat label="Difference (period)" value={pkr(totals.variance)} tone={totals.variance < -0.5 ? "#dc2626" : totals.variance > 0.5 ? "#b45309" : "#16a34a"}
-          hint={totals.variance < -0.5 ? "short" : totals.variance > 0.5 ? "extra" : "balanced"} />
       </div>
 
       <div className="card">
@@ -618,7 +803,9 @@ export const LedgerBook = ({ selfMode = false }) => {
           rowExpansionTemplate={(r) => (
             <div className="p-3" style={{ background: "#f8fafc" }}>
               <div className="text-xs font-semibold text-gray-500 mb-2">Daily ledger · {periodLabel}</div>
-              <Daybook data={expData[r.staffId] || { rows: [], opening: 0, closing: 0 }} title={r.staffName} subtitle={periodLabel} />
+              <Daybook data={expData[r.staffId] || { rows: [], opening: 0, closing: 0 }} title={r.staffName} subtitle={periodLabel}
+                busy={collecting}
+                onCollect={canManage ? openCollect(r, expData[r.staffId]) : undefined} />
             </div>
           )}
           emptyMessage="No employees found."
@@ -629,9 +816,18 @@ export const LedgerBook = ({ selfMode = false }) => {
           <Column field="staffName" header="Employee" body={employeeBody} sortable style={{ minWidth: "13rem" }} />
           <Column field="collected" header="Collected" body={(r) => pkr(r.collected)} sortable style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
           <Column field="handedOver" header="Handed over" body={(r) => pkr(r.handedOver)} sortable style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
+          <Column field="notSubmitted" header="Not submitted" sortable
+            body={(r) => (r.notSubmitted > 0.5
+              ? <span className="font-semibold text-amber-600">{pkr(r.notSubmitted)}</span>
+              : <span className="text-green-600">Clear</span>)}
+            style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
           <Column field="variance" header="Difference" body={diffBody} sortable style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
           <Column field="agingDays" header="Overdue" body={overdueBody} sortable style={{ width: "6rem" }} />
           <Column field="entriesCount" header="Entries" body={(r) => <span className="text-sm">{r.entriesCount || 0}</span>} sortable style={{ width: "5.5rem", textAlign: "center" }} headerStyle={{ textAlign: "center" }} />
+          <Column header="Last collected" style={{ minWidth: "10rem" }}
+            body={(r) => (r.lastHandoverAt
+              ? <span className="text-xs text-green-700">{fmtWhen(r.lastHandoverAt)}</span>
+              : <span className="text-xs text-gray-400">never</span>)} />
           <Column header="Last activity" body={(r) => <span className="text-xs text-gray-500">{r.lastEntryAt ? fmtWhen(r.lastEntryAt) : "—"}</span>} style={{ minWidth: "9rem" }} />
           <Column field="outstanding" header="Remaining owed" body={(r) => balanceTag(r.outstanding)} sortable style={{ minWidth: "9rem" }} />
           <Column header="Actions" body={actionBody} style={{ width: "8rem", textAlign: "center" }} headerStyle={{ textAlign: "center" }} />
@@ -704,7 +900,9 @@ export const LedgerBook = ({ selfMode = false }) => {
         {entriesLoading ? <BrandedLoader label="Loading entries…" /> : (
           <TabView>
             <TabPanel header="Daily ledger" leftIcon="pi pi-calendar mr-2">
-              <Daybook data={empDaybook} title={openStaff?.staffName} subtitle={periodLabel} />
+              <Daybook data={empDaybook} title={openStaff?.staffName} subtitle={periodLabel}
+                busy={collecting}
+                onCollect={canManage && openStaff ? openCollect(openStaff, empDaybook) : undefined} />
             </TabPanel>
             <TabPanel header={`All movements (${entries.length})`} leftIcon="pi pi-list mr-2">
               <EntriesTable entries={entries} canDelete={canManage} onDelete={removeEntry} />
@@ -713,11 +911,118 @@ export const LedgerBook = ({ selfMode = false }) => {
         )}
       </Dialog>
 
+      {/* COUNT AND COLLECT — the same conversation the Daily Closing has with a desk: here is what the
+          system says you are holding, how much are you actually handing over, and if they differ, why.
+          Selecting days and taking the expected figure on trust would skip the only check that matters. */}
+      <Dialog
+        header={<span className="flex items-center gap-2"><i className="pi pi-download" style={{ color: "#16a34a" }} /> Collect cash from {collect?.staff?.staffName}</span>}
+        visible={!!collect} onHide={() => setCollect(null)} style={{ width: "30rem", maxWidth: "96vw" }} modal>
+        {collect ? (() => {
+          const received = Number(collectAmt) || 0;
+          const diff = received - collect.expected;
+          const short = diff < 0;
+          const rc = reasonByCode(collectReason);
+          return (
+            <div className="space-y-3">
+              {/* What is being collected. A whole month is stated as a RANGE with its total — listing
+                  21 dates tells the accountant nothing they need at the moment of taking the cash.
+                  The day-by-day breakdown belongs in the passbook, which is where it lives. */}
+              <div className="rounded-lg border" style={{ borderColor: "#e5e7eb" }}>
+                <div className="text-xs font-semibold text-gray-500 px-3 pt-2">
+                  {collect.days.length === 1
+                    ? fmtDate(collect.days[0].date)
+                    : `${collect.days.length} days · ${fmtDate(collect.days[0].date)} → ${fmtDate(collect.days[collect.days.length - 1].date)}`}
+                  {collect.scope === "whole period" ? " · whole period" : ""}
+                </div>
+                {collect.days.length <= 6 ? (
+                  <div className="px-3 pb-2 max-h-32 overflow-auto">
+                    {collect.days.map((d) => (
+                      <div key={d.date} className="flex justify-between text-sm py-0.5">
+                        <span className="text-gray-600">{fmtDate(d.date)}</span>
+                        <span className="font-medium">{pkr(d.notSubmitted)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-3 pb-2 text-xs text-gray-400">
+                    Spread across these days oldest first — see the daily ledger for the breakdown.
+                  </div>
+                )}
+                <div className="flex justify-between px-3 py-2 text-sm" style={{ borderTop: "1px solid #e5e7eb", background: "#f8fafc" }}>
+                  <span className="font-medium">Expected</span>
+                  <span className="font-bold">{pkr(collect.expected)}</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Cash actually handed over</label>
+                <div className="flex gap-2">
+                  <InputNumber value={collectAmt} onValueChange={(e) => setCollectAmt(e.value)} autoFocus
+                    mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK"
+                    minFractionDigits={0} maxFractionDigits={0} className="flex-1" inputClassName="w-full" />
+                  <Button label="All" size="small" outlined onClick={() => setCollectAmt(collect.expected)} />
+                </div>
+              </div>
+
+              {HAS_VAR(diff) ? (
+                <div className="rounded-lg p-3 space-y-2" style={{ background: short ? "#fef2f2" : "#fffbeb", border: `1px solid ${short ? "#fecaca" : "#fde68a"}` }}>
+                  <div className="flex justify-between text-sm">
+                    <span className="font-medium">{short ? "Short by" : "Extra"}</span>
+                    <span className="font-bold" style={{ color: short ? "#dc2626" : "#b45309" }}>{pkr(Math.abs(diff))}</span>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 mb-1">Reason</label>
+                    <Dropdown value={collectReason} options={REASONS} optionLabel="label" optionValue="code"
+                      placeholder="Why does it differ?" className="w-full"
+                      onChange={(e) => {
+                        setCollectReason(e.value);
+                        // Follow the reason's own default, exactly as the closing does: cash that was
+                        // deposited or spent is accounted for; missing cash carries until recovered.
+                        const r = reasonByCode(e.value);
+                        setCollectSettled(r ? r.settledDefault : false);
+                      }} />
+                    {rc?.hint ? <div className="text-[11px] text-gray-400 mt-1">{rc.hint}</div> : null}
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 mb-1">Note</label>
+                    <InputText value={collectNote} onChange={(e) => setCollectNote(e.target.value)} className="w-full" placeholder="Optional detail" />
+                  </div>
+                  {short ? (
+                    <div className="flex items-center gap-2">
+                      <InputSwitch checked={collectSettled} onChange={(e) => setCollectSettled(e.value)} />
+                      <span className="text-xs text-gray-600">
+                        {collectSettled
+                          ? "Settled now — nothing carries to their balance."
+                          : `Carry ${pkr(Math.abs(diff))} to their balance until recovered.`}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="flex justify-end gap-2">
+                <Button label="Cancel" size="small" text severity="secondary" onClick={() => setCollect(null)} />
+                <Button label="Record collection" icon="pi pi-check" size="small" loading={collecting} onClick={submitCollect} />
+              </div>
+            </div>
+          );
+        })() : null}
+      </Dialog>
+
       {/* Settlement acknowledgement receipt */}
       <Dialog header={<span className="flex items-center gap-2" style={{ color: "#16a34a" }}><i className="pi pi-check-circle" /> Payment recorded</span>}
         visible={!!receipt} onHide={() => setReceipt(null)} style={{ width: "26rem", maxWidth: "95vw" }} modal>
         <div className="flex items-center gap-2 mb-2">
-          <Button label="Print receipt" icon="pi pi-print" size="small" onClick={() => printElement(receiptRef.current, "Settlement Receipt")} autoFocus />
+          <Button label="Print receipt" icon="pi pi-print" size="small" autoFocus
+            onClick={async () => {
+              try {
+                if (await printEscpos(settlementReceiptEscpos({
+                  staffName: receipt?.staffName, kind: receipt?.kind, amount: receipt?.amount,
+                  note: receipt?.note, date: receipt?.date, balanceAfter: receipt?.balanceAfter,
+                }, settings))) return;
+              } catch (e) { console.error("Settlement receipt ESC/POS failed:", e); }
+              printElement(receiptRef.current, "Settlement Receipt");
+            }} />
           <Button label="Close" icon="pi pi-times" size="small" text severity="secondary" onClick={() => setReceipt(null)} />
         </div>
         <div className="rounded-lg" style={{ background: "#eef2f6", padding: 12 }}>

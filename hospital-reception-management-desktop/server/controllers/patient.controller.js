@@ -4,6 +4,49 @@ const { generatePatientId } = require("../utils/helpers");
 const { logError } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
 
+// A search never returns more than this many patients, and never reads more than SCAN_CAP index rows
+// to find them. Reception searches are for locating ONE person, so a very broad term ("a") is
+// truncated rather than allowed to drag the whole table into memory.
+const SEARCH_CAP = 200;
+const SCAN_CAP = 4000;
+
+// Everything a patient can be found by, as one lower-cased haystack — used to refine a multi-word
+// query in memory (substring, so "hme" still narrows "Ahmed" once the first word has seeked).
+const haystack = (p) =>
+  [p?.name, p?.fatherHusbandName, p?.patient_id, p?.phone, p?.cnic, p?.cardNumber, p?.location?.district]
+    .filter(Boolean).join(" ").toLowerCase();
+
+/**
+ * Resolve a free-text patient search to a list of document ids.
+ *
+ * The most selective (longest) word of the query drives an indexed PREFIX seek on `patients/search`
+ * ([owner, token] … [owner, token + "￿"]), bounded by SCAN_CAP rows — so cost is capped no matter how
+ * broad the term is. Any remaining words then refine that candidate set in memory. Nothing here scans
+ * the patient table.
+ *
+ * @param {string} owner  admin id (multi-tenant scope)
+ * @param {string} filter raw, already lower-cased search text
+ * @returns {Promise<string[]>} candidate patient doc ids (refined further by the caller)
+ */
+const searchPatientIds = async (owner, filter) => {
+  // Split on whitespace only: "P-000123", "0300-1234567" and a CNIC keep their punctuation, which the
+  // index emits whole, so they prefix-match exactly as printed.
+  const terms = filter.split(/\s+/).map((t) => t.trim()).filter(Boolean);
+  if (!terms.length) return [];
+
+  const seek = [...terms].sort((a, b) => b.length - a.length)[0];
+  // A single-word query needs no in-memory refinement, so there is no reason to read more index rows
+  // than we can return — this is what keeps a 1-character query (typed on the way to a real one)
+  // snappy. Multi-word queries read a wider candidate set so the remaining words can narrow it.
+  const resp = await dbPatients.query("patients/search", {
+    startkey: [owner, seek],
+    endkey: [owner, seek + "￿"],
+    reduce: false,
+    limit: terms.length > 1 ? SCAN_CAP : SEARCH_CAP * 3,
+  });
+  return [...new Set(resp.rows.map((r) => r.id))];
+};
+
 const createPatient = async (req, res) => {
   const patientUUID = uuidv4();
   let key = req.user._id;
@@ -78,10 +121,11 @@ const getAllPatients = async (req, res) => {
     const sortOrder = req.query.sortOrder === "1" ? 1 : -1; // 1 for ascending, -1 for descending
     const filter = req.query.filter?.toLowerCase() || ""; // Global filter value
 
-    // FAST PATH: default list (sorted by patient_id, no search) → page DB-side via the [adminId,
-    // patient_id] index. Only the requested page of docs is materialised; total comes from doc_count.
-    // Never loads the whole patient table into memory (the old byAdminOrStaff + slice pattern).
-    if (!filter && sortField === "patient_id") {
+    // FAST PATH: unfiltered list → page DB-side via the [adminId, patient_id] index. Only the requested
+    // page of docs is materialised; the total comes from doc_count. Never loads the whole patient table
+    // into memory (the old byAdminOrStaff + slice pattern). patient_id is the only sortable column, so
+    // this covers every unfiltered list the UI can ask for.
+    if (!filter) {
       const descending = sortOrder === -1; // default: newest (highest P-number) first
       const info = await dbPatients.info();
       const patientsCount = Math.max(0, (info.doc_count || 0) - 1); // minus the single design doc
@@ -98,50 +142,44 @@ const getAllPatients = async (req, res) => {
       return res.status(200).json({ patients, patientsCount });
     }
 
-    // FILTERED / other-sort PATH: falls back to an in-memory pass (kept for search + non-default sorts).
-    const response = await dbPatients.query("patients/byAdminOrStaff", {
-      key: key,
-      include_docs: true,
-    });
+    // SEARCH PATH: an indexed prefix seek on the `patients/search` token index, NOT a scan of every
+    // patient. (The old byAdminOrStaff + in-memory filter took ~13s over 30k patients, which is what
+    // made search — and the same-phone check behind "Register & Print" — feel frozen.)
+    const ids = await searchPatientIds(key, filter);
 
-    let patients = response.rows
-      .map((row) => row.doc)
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const docsResp = ids.length
+      ? await dbPatients.allDocs({ keys: ids, include_docs: true })
+      : { rows: [] };
+    let patients = docsResp.rows.map((r) => r.doc).filter(Boolean);
 
-    // Apply global filter
-    if (filter) {
-      patients = patients.filter(
-        (patient) =>
-          patient?.name.toLowerCase().includes(filter) ||
-          patient?.patient_id.toLowerCase().includes(filter) ||
-          patient?.phone.toString().includes(filter)
-      );
+    // Refine: every word of the query must appear somewhere in the patient's searchable text. Only the
+    // seek term was matched DB-side, so this is what makes "ahmed 0300" narrow properly.
+    const terms = filter.split(/\s+/).filter(Boolean);
+    if (terms.length > 1) {
+      patients = patients.filter((p) => {
+        const hay = haystack(p);
+        return terms.every((t) => hay.includes(t));
+      });
     }
-
-    patients = patients.sort((a, b) => {
-      // For patient_id fields, use numeric sorting
+    patients.sort((a, b) => {
       if (sortField === "patient_id") {
-        // Extract the numeric part after the "p-" prefix
-        const getNumericPart = (id) => {
-          const match = id.match(/p-(\d+)/i);
-          return match ? parseInt(match[1], 10) : 0;
+        // Numeric order on the padded P-###### ref.
+        const num = (id) => {
+          const m = (id || "").match(/p-(\d+)/i);
+          return m ? parseInt(m[1], 10) : 0;
         };
-
-        const aNum = getNumericPart(a[sortField] || "");
-        const bNum = getNumericPart(b[sortField] || "");
-
-        return (aNum - bNum) * sortOrder;
+        return (num(a.patient_id) - num(b.patient_id)) * sortOrder;
       }
-      // For other fields, keep the existing string comparison
-      else {
-        const aValue = a[sortField]?.toString().toLowerCase() || "";
-        const bValue = b[sortField]?.toString().toLowerCase() || "";
-
-        if (aValue < bValue) return -1 * sortOrder;
-        if (aValue > bValue) return 1 * sortOrder;
-        return 0;
-      }
+      const aValue = a[sortField]?.toString().toLowerCase() || "";
+      const bValue = b[sortField]?.toString().toLowerCase() || "";
+      if (aValue < bValue) return -1 * sortOrder;
+      if (aValue > bValue) return 1 * sortOrder;
+      return 0;
     });
+
+    // Cap AFTER sorting, so a very broad term keeps the most relevant end of the range (newest
+    // patients by default) rather than an arbitrary slice of the index.
+    if (patients.length > SEARCH_CAP) patients = patients.slice(0, SEARCH_CAP);
 
     const paginatedPatients = patients.slice(page * rows, (page + 1) * rows);
 
@@ -202,6 +240,27 @@ const getPatientByRef = async (req, res) => {
     res.status(500).json({ message: "Error looking up patient", error: err.message });
   }
 };
+// GET /patients/by-phone/:phone — every patient registered on one number, via the [owner, digits]
+// index. Backs the "same phone number found?" prompt at registration. Comparing on digits only means
+// 0300-1234567 and 03001234567 are the same key, so the caller needs no normalisation.
+const getPatientsByPhone = async (req, res) => {
+  try {
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const digits = `${req.params.phone || ""}`.replace(/\D/g, "");
+    if (!digits) return res.status(200).json({ patients: [] });
+
+    const result = await dbPatients.query("patients/byPhoneDigits", {
+      key: [key, digits],
+      include_docs: true,
+    });
+    const patients = result.rows.map((r) => r.doc).filter(Boolean);
+    res.status(200).json({ patients, patientsCount: patients.length });
+  } catch (err) {
+    logError("PATIENT CONTROLLER - GET BY PHONE: ", err);
+    res.status(500).json({ message: "Error looking up patients by phone", error: err.message });
+  }
+};
+
 const updatePatient = async (req, res) => {
   try {
     const { id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber, cardHolderName, cardHolderRelation, cnic } =
@@ -350,6 +409,7 @@ module.exports = {
   getAllPatients,
   getPatientById,
   getPatientByRef,
+  getPatientsByPhone,
   updatePatient,
   deletePatient,
 };

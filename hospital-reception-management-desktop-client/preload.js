@@ -23,6 +23,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getServerUrl: () => ipcRenderer.invoke("get-server-url"),
     getPrinters: () => ipcRenderer.invoke("get-printers"),
     printHTML: (payload) => ipcRenderer.invoke("print-html", payload),
+    // Raw ESC/POS straight to the print queue. The receipt printer runs on the Generic / Text Only
+    // driver, which discards every graphic and has no cutter support, so slips are sent as printer
+    // commands instead of HTML — the QR is drawn by the printer and the cut is a real command.
+    printRaw: (payload) => ipcRenderer.invoke("print-raw", payload),
+    // Renderer -> main log line. The renderer console is invisible on a deployed desk, so anything
+    // that silently ends a session must be recorded in the app log file instead.
+    appLog: (level, message) => ipcRenderer.invoke("app-log", { level, message }),
     discoverServer: () => ipcRenderer.invoke("discover-server"),
     discoverServers: () => ipcRenderer.invoke("discover-servers"),
     openExternal: (url) => ipcRenderer.invoke("open-external", url),

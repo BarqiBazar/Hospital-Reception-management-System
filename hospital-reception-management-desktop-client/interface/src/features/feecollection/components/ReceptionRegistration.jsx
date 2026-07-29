@@ -1,4 +1,5 @@
-import { useState, useEffect, useContext, useRef } from "react";
+import { useState, useEffect, useContext, useRef, useMemo } from "react";
+import { useScannerCapture } from "@/hooks/useScannerCapture";
 import { InputText } from "primereact/inputtext";
 import { InputNumber } from "primereact/inputnumber";
 import { Dropdown } from "primereact/dropdown";
@@ -16,6 +17,7 @@ import { usePatient } from "@/features/patients/hooks/usePatient";
 import { useOpd } from "@/features/opds/hooks/useOpd";
 import { useFeeCollection } from "../hooks/useFeeCollection";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useFillViewport } from "@/hooks/useFillViewport";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReceiptModal } from "./ReceiptModal";
 import { OutDoorTicket } from "./OutDoorTicket";
@@ -116,14 +118,18 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const formRef = useRef(null);
   const submitRef = useRef(null);
   const scanRef = useRef(null);
+  const screenRef = useRef(null);
+  // The desk fills the viewport: everything lays out inside this height, so registering a patient
+  // never means scrolling the page.
+  // gap covers the Layout's own bottom padding (pb-8), so the page itself never gains a scrollbar.
+  const screenHeight = useFillViewport(screenRef, { gap: 40 });
   const focusName = () => setTimeout(() => nameRef.current?.focus?.(), 50);
 
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
 
   useEffect(() => { focusName(); }, []); // start typing the patient name immediately
 
-  // F2 jumps focus to the QR scan box, so a receptionist can scan a returning patient's ticket
-  // without reaching for the mouse.
+  // F2 still jumps to the scan box — it is the way to type a code by hand, or to check what was read.
   useEffect(() => {
     const onKey = (e) => { if (e.key === "F2") { e.preventDefault(); scanRef.current?.focus?.(); scanRef.current?.select?.(); } };
     window.addEventListener("keydown", onKey);
@@ -284,6 +290,14 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     }
   };
 
+  /**
+   * Scanning needs no aiming at all: point the scanner and pull the trigger, wherever the cursor
+   * happens to be. The hook tells a scanner from a person by the SPEED of the keystrokes, so a code
+   * read halfway through typing a patient's name is still picked up — and the name is left intact.
+   * (Declared here, after scanPatient: it is a `const`, so referencing it above would be a TDZ error.)
+   */
+  useScannerCapture(scanPatient, { skipWhenFocused: () => scanRef.current });
+
   const buildCategory = () => ({
     id: null, code: desk.code, billingType: isLaboratory ? "tests" : "flat",
     name: isSpecialist ? (form.specialtyName || "Specialist OPD") : desk.opdName,
@@ -329,7 +343,21 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const handleSubmit = async () => {
     if (!canSubmit) return;
     try {
-      if (existing) { await updatePatient(existing._id, buildPatientPayload()); await collectFor(existing._id); return; }
+      if (existing) {
+        // A rejected detail update (e.g. the server's phone-uniqueness rule) must not block the desk —
+        // the fee record is what matters. Warn, then still collect.
+        try {
+          await updatePatient(existing._id, buildPatientPayload());
+        } catch (e) {
+          showGlobalToast({
+            severity: "warn", summary: "Details not updated",
+            detail: `${e?.response?.data?.message || "Could not update the patient's details."} The visit was still recorded.`,
+            life: 4000,
+          });
+        }
+        await collectFor(existing._id);
+        return;
+      }
       const phone = form.phone.trim();
       if (phone) {
         const digits = phone.replace(/\D/g, "");
@@ -353,23 +381,29 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
 
   const patientOptions = results.map((p) => ({ label: `${p.name}${p.patient_id ? ` — ${p.patient_id}` : ""}${p.phone ? ` — ${p.phone}` : ""}`, value: p._id, _p: p }));
 
-  const previewTxn = {
-    patient_name: form.name, patient_father: form.father, patient_cnic: form.cnic, patient_gender: form.gender,
-    patient_age: shownAge, patient_district: form.district, patient_type: form.patientType,
-    patient_card: needsCard ? form.cardNumber : "",
-    patient_card_holder: needsCard ? form.cardHolderName : "",
-    patient_card_relation: needsCard ? form.cardHolderRelation : "",
+  // The live slip is a whole document (two logos, a QR, dozens of nodes). Rebuilding it on every
+  // keystroke is what made typing feel heavy, so it follows the form on a short delay and is memoised
+  // — the fields themselves stay instant.
+  const pForm = useDebounce(form, 180);
+  const previewTxn = useMemo(() => ({
+    patient_name: pForm.name, patient_father: pForm.father, patient_cnic: pForm.cnic, patient_gender: pForm.gender,
+    patient_age: ageMode === "dob" ? ageFromDob(pForm.dob) : pForm.age,
+    patient_district: pForm.district, patient_type: pForm.patientType,
+    patient_card: needsCard ? pForm.cardNumber : "",
+    patient_card_holder: needsCard ? pForm.cardHolderName : "",
+    patient_card_relation: needsCard ? pForm.cardHolderRelation : "",
     patient_ref: existing?.patient_id || "", tokenNumber: null,
     category: buildCategory(), opd: { name: deskOpd?.name || desk.opdName },
-    doctor: isSpecialist && form.doctorName ? { name: form.doctorName } : null,
-    emergencyLevel: isEmergency ? form.level : null,
+    doctor: isSpecialist && pForm.doctorName ? { name: pForm.doctorName } : null,
+    emergencyLevel: isEmergency ? pForm.level : null,
     fee: { base: isLaboratory ? 0 : fee, tests: isLaboratory ? selectedTests : [], discount: 0, total: fee },
     ...(isEmergency ? {
-      arrivalMode: form.arrivalMode, broughtByName: form.broughtName, broughtByRelation: form.broughtRelation,
-      isMLC: form.mlc, mlcStation: form.mlcStation, mlcRef: form.mlcRef,
+      arrivalMode: pForm.arrivalMode, broughtByName: pForm.broughtName, broughtByRelation: pForm.broughtRelation,
+      isMLC: pForm.mlc, mlcStation: pForm.mlcStation, mlcRef: pForm.mlcRef,
     } : {}),
     grandTotal: fee, createdAt: new Date().toISOString(),
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [pForm, ageMode, needsCard, existing, deskOpd, desk, isSpecialist, isEmergency, isLaboratory, fee, testsTotal]);
   const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
   const submitLabel = (searchOnly ? "Collect & Print " : (existing ? "Update & Print " : "Register & Print "))
     + (isEmergency ? "Sheet" : isLaboratory ? "Lab Receipt" : "Ticket");
@@ -394,53 +428,57 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   ) : null;
 
   const accent = isEmergency ? "#b4413c" : isLaboratory ? "#0891b2" : "#2563eb";
-  const label = "text-sm font-semibold text-gray-700";
-  // Slightly larger, roomier inputs across the form.
-  const bigInput = { padding: "0.62rem 0.8rem", fontSize: "0.95rem" };
+  const label = "text-xs font-semibold text-gray-600";
+  // Compact but comfortable — the whole desk has to fit one screen without scrolling.
+  const bigInput = { padding: "0.42rem 0.65rem", fontSize: "0.9rem" };
 
-  // The side column opens when the slip preview is toggled on OR a patient's record is loaded. With it
-  // open the form is 2 columns; otherwise a clean full-width 4-column dense grid.
+  // The side column opens when the slip preview is toggled on OR a patient's record is loaded. The
+  // form grid uses the FULL width either way — 3 columns beside the preview, 4 when it is hidden —
+  // so fields spread sideways instead of stacking into a scrolling page.
   const sideOpen = showPreview || !!existing; // the slip receipt, plus the concise patient box when one is loaded
-  const gridCls = `grid gap-x-4 gap-y-4 mt-4 ${sideOpen ? "grid-cols-2" : "grid-cols-4 grid-flow-dense"}`;
-  const fFull = sideOpen ? "col-span-2" : "col-span-4"; // whole row (Patient Type, MLC, card number)
-  const fWide = sideOpen ? "col-span-2" : "col-span-2"; // full when narrow, half when wide (Name, Sex, Age)
-  const fHalf = "col-span-1";                               // half when narrow, quarter when wide (District, Phone, …)
+  const gridCls = `grid gap-x-3 gap-y-2.5 mt-3 ${sideOpen ? "grid-cols-3" : "grid-cols-4"} grid-flow-dense`;
+  const fFull = sideOpen ? "col-span-3" : "col-span-4"; // whole row (Patient Type, MLC, card number)
+  const fWide = "col-span-1";  // one cell — the grid is wide, so a single cell is a comfortable field
+  const fPair = "col-span-2";  // two cells, for controls with several side-by-side options
 
   return (
-    <div className="w-full max-w-[94rem] mx-auto">
-      <div className="mb-4 flex items-center gap-3">
-        <span className="flex items-center justify-center h-11 w-11 rounded-xl shrink-0" style={{ background: accent, color: "#fff" }}>
-          <i className={`pi ${isEmergency ? "pi-bolt" : isSpecialist ? "pi-user-plus" : isLaboratory ? "pi-flask" : "pi-id-card"}`} style={{ fontSize: "1.25rem" }} />
+    <div ref={screenRef} className="w-full flex flex-col" style={{ height: screenHeight }}>
+      {/* ===== HEADER — title, scan bar and the preview toggle share ONE row to save vertical space.
+          The scanner "types" the patient ID printed on a ticket + Enter; it sits outside the form so
+          that Enter isn't hijacked by the field-to-field navigation. ===== */}
+      <div className="flex items-center gap-3 shrink-0 mb-2.5">
+        <span className="flex items-center justify-center h-9 w-9 rounded-lg shrink-0" style={{ background: accent, color: "#fff" }}>
+          <i className={`pi ${isEmergency ? "pi-bolt" : isSpecialist ? "pi-user-plus" : isLaboratory ? "pi-flask" : "pi-id-card"}`} style={{ fontSize: "1.05rem" }} />
         </span>
-        <div className="leading-tight">
-          <div className="text-2xl font-bold">{searchOnly ? "Fee Collection" : "Patient Registration"} — {desk.title}</div>
-          <div className="text-xs text-gray-500">{isEmergency ? "Free · Patient History Sheet" : isLaboratory ? "Laboratory Test Slip" : "Out-Door Patient Ticket"} · <b>Enter</b> / <b>↓</b> next field, <b>↑</b> back</div>
+        <div className="leading-tight shrink-0">
+          <div className="text-lg font-bold whitespace-nowrap">{searchOnly ? "Fee Collection" : "Patient Registration"} — {desk.title}</div>
+          <div className="text-[11px] text-gray-500 whitespace-nowrap">{isEmergency ? "Free · Patient History Sheet" : isLaboratory ? "Laboratory Test Slip" : "Out-Door Patient Ticket"} · <b>Enter</b>/<b>↓</b> next, <b>↑</b> back</div>
         </div>
-        <Button className="ml-auto" size="small" outlined
+
+        <div className="flex-1 min-w-0 rounded-lg border px-2 py-1 flex items-center gap-2" style={{ borderColor: "#bfdbfe", background: "#f0f9ff" }}>
+          <i className={`pi ${scanning ? "pi-spin pi-spinner" : "pi-qrcode"}`} style={{ color: accent, fontSize: "1rem" }} />
+          <InputText ref={scanRef} value={scanCode}
+            onChange={(e) => setScanCode(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); scanPatient(e.currentTarget.value); } }}
+            placeholder={scanning ? "Looking up patient…" : "Just scan a patient's ticket QR anywhere on this screen  ·  or press F2 to type a code"}
+            className="flex-1" style={{ padding: "0.3rem 0.55rem", fontSize: "0.85rem" }} />
+          {scanning
+            ? <span className="text-xs font-medium text-blue-600 flex items-center gap-1.5 pr-1 shrink-0"><i className="pi pi-spin pi-spinner" /> Looking up…</span>
+            : scanCode ? <Button label="Find" icon="pi pi-search" size="small" onClick={() => scanPatient(scanCode)} /> : null}
+        </div>
+
+        <Button className="shrink-0" size="small" outlined
           icon={showPreview ? "pi pi-eye-slash" : "pi pi-eye"}
           label={showPreview ? "Hide preview" : "Show preview"}
           onClick={() => setShowPreview((v) => !v)} />
       </div>
 
-      {/* QR scan bar — a USB scanner "types" the patient ID printed on their ticket + Enter, which
-          instantly loads that patient here. Kept OUTSIDE the form so its Enter isn't hijacked by the
-          field-to-field navigation. */}
-      <div className="mb-4 rounded-lg border p-2.5 flex items-center gap-2" style={{ borderColor: "#bfdbfe", background: "#f0f9ff" }}>
-        <i className={`pi ${scanning ? "pi-spin pi-spinner" : "pi-qrcode"}`} style={{ color: accent, fontSize: "1.15rem" }} />
-        <InputText ref={scanRef} value={scanCode}
-          onChange={(e) => setScanCode(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); scanPatient(e.currentTarget.value); } }}
-          placeholder={scanning ? "Looking up patient…" : "Scan the QR on a patient's ticket to load them  ·  or press F2, then scan"}
-          className="flex-1" />
-        {scanning
-          ? <span className="text-xs font-medium text-blue-600 flex items-center gap-1.5 pr-1 shrink-0"><i className="pi pi-spin pi-spinner" /> Looking up…</span>
-          : scanCode ? <Button label="Find" icon="pi pi-search" size="small" onClick={() => scanPatient(scanCode)} /> : null}
-      </div>
-
-      <div className={`grid grid-cols-1 gap-6 items-start ${sideOpen ? "xl:grid-cols-[1.4fr_1fr]" : ""}`}>
+      {/* ===== BODY — fills whatever height is left; only this area may scroll, and only if a desk's
+          field set genuinely cannot fit. ===== */}
+      <div className={`flex-1 min-h-0 grid grid-cols-1 gap-4 items-stretch ${sideOpen ? "xl:grid-cols-[1.5fr_1fr]" : ""}`}>
         {/* ===== LEFT — the form (full width when the preview is hidden) ===== */}
-        <div ref={formRef} onKeyDown={handleKey}>
-          <div className="card p-6">
+        <div ref={formRef} onKeyDown={handleKey} className="min-h-0 flex flex-col">
+          <div className="card p-4 flex-1 min-h-0 overflow-y-auto">
             {/* Patient search — a fixed scrollable box with a top search bar for the search-only desks;
                 a compact dropdown for the register desks (where a new patient is usually being added). */}
             {searchOnly ? (
@@ -546,7 +584,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                 {form.phone.trim() && !isValidPkPhone(form.phone) ? <small className="text-red-500">Enter an 11-digit mobile, e.g. 0300-1234567</small> : null}
               </div>
 
-              <div className={`flex flex-col gap-1.5 ${fWide}`}>
+              <div className={`flex flex-col gap-1.5 ${fPair}`}>
                 <div className="flex items-center justify-between">
                   <label className={label}>Age</label>
                   <SelectButton value={ageMode} options={AGE_MODES} onChange={(e) => e.value && setAgeMode(e.value)} allowEmpty={false} pt={{ button: { className: "py-1 px-3 text-xs" } }} />
@@ -595,7 +633,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               </>)}
               {isSpecialist && (
                 <>
-                  <div className={`flex flex-col gap-1.5 ${fWide}`}>
+                  <div className={`flex flex-col gap-1.5 ${fPair}`}>
                     <label className={label}>Specialty *</label>
                     {/* Fixed scrollable box: top search + a selectable list of specialties (with fees). */}
                     <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
@@ -681,13 +719,13 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               )}
               {isEmergency && (
                 <>
-                  {/* Full-width when the preview is shown; they pair up only in the wide hidden mode. */}
-                  <div className={`flex flex-col gap-1.5 ${fWide}`}>
+                  {/* Both hold several side-by-side options, so they get two grid cells. */}
+                  <div className={`flex flex-col gap-1.5 ${fPair}`}>
                     <label className={label}>Triage Level *</label>
                     <SelectButton value={form.level} options={LEVELS} onChange={(e) => e.value && set({ level: e.value })}
                       pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5 px-1 whitespace-nowrap" } }} />
                   </div>
-                  <div className={`flex flex-col gap-1.5 ${fWide}`}>
+                  <div className={`flex flex-col gap-1.5 ${fPair}`}>
                     <label className={label}>Mode of Arrival</label>
                     <SelectButton value={form.arrivalMode} options={ARRIVAL_MODES} onChange={(e) => set({ arrivalMode: e.value })}
                       pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5 px-1 text-sm whitespace-nowrap" } }} />
@@ -723,23 +761,25 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               )}
             </div>
 
-            {/* When the preview is hidden, the action lives at the bottom of the (full-width) form */}
-            {!showPreview && (
-              <div className="mt-5 pt-4 border-t flex flex-col sm:flex-row sm:items-center gap-3">
-                {amountNode && <div className="sm:flex-1">{amountNode}</div>}
-                <div className={amountNode ? "sm:w-auto sm:min-w-[18rem]" : "sm:max-w-md sm:ml-auto w-full"}>
-                  <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full"
-                    loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
-                  {missingHint}
-                </div>
-              </div>
-            )}
           </div>
+
+          {/* When the preview is hidden, the action bar is pinned under the (full-width) form so it is
+              always on screen — never something to scroll down to. */}
+          {!showPreview && (
+            <div className="shrink-0 mt-2.5 flex flex-col sm:flex-row sm:items-center gap-3">
+              {amountNode && <div className="sm:flex-1">{amountNode}</div>}
+              <div className={amountNode ? "sm:w-auto sm:min-w-[18rem]" : "sm:max-w-md sm:ml-auto w-full"}>
+                <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full"
+                  loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
+                {missingHint}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ===== RIGHT — concise "has a record?" box (when a patient is loaded) + the slip receipt ===== */}
         {sideOpen && (
-          <div className="xl:sticky xl:top-3 space-y-3">
+          <div className="min-h-0 flex flex-col gap-2.5">
             {existing && (
               <div className="rounded-xl border bg-white p-3 flex items-center gap-3" style={{ borderColor: "#bfdbfe" }}>
                 <span className="flex items-center justify-center h-10 w-10 rounded-full shrink-0" style={{ background: "#dbeafe", color: "#1e40af" }}><i className="pi pi-user" /></span>
@@ -757,21 +797,26 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               </div>
             )}
             {showPreview && (
-              <div>
-                <div className="flex items-center gap-2 mb-2 text-sm text-gray-500">
+              // Column layout: the slip takes the space that is left and scrolls inside its own frame
+              // if the sheet is taller than the screen, while the amount + action stay pinned below it.
+              <div className="flex-1 min-h-0 flex flex-col">
+                <div className="flex items-center gap-2 mb-1.5 text-xs text-gray-500 shrink-0">
                   <i className="pi pi-eye" /> Live preview
-                  <span className="ml-auto text-xs text-gray-400">Serial No. auto-assigned</span>
+                  <span className="ml-auto text-gray-400">Serial No. auto-assigned</span>
                 </div>
-                <div className="rounded-xl" style={{ background: "#eef2f6", padding: "16px" }}>
-                  <div className="doc-sheet" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 8, padding: "20px 24px" }}>
+                {/* The slip is an 80mm thermal receipt — preview it at roll width, centred, so the desk
+                    sees exactly what the printer will produce. */}
+                <div className="rounded-xl flex-1 min-h-0 overflow-y-auto flex justify-center" style={{ background: "#eef2f6", padding: "12px" }}>
+                  <div className="doc-sheet self-start" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 6, padding: "14px 12px", width: "100%", maxWidth: 330 }}>
                     <Slip transaction={previewTxn} preview compact />
                   </div>
-                  {amountNode && <div className="mt-3">{amountNode}</div>}
-                  <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full mt-3"
+                </div>
+                <div className="shrink-0 mt-2.5">
+                  {amountNode}
+                  <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full mt-2"
                     loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
                   {missingHint}
                 </div>
-                <div className="text-center text-xs text-gray-400 mt-2">The printed copy is full-size with a large area for the doctor.</div>
               </div>
             )}
           </div>

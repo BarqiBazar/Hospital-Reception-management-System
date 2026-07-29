@@ -18,7 +18,7 @@ export const SettlementReceipt = ({ data, settings: settingsOverride }) => {
   const { staffName, amount, balanceBefore, balanceAfter, note, receivedBy, date, kind } = data;
   const when = date ? new Date(date) : new Date();
   const dateStr = when.toLocaleString("en-PK", { day: "numeric", month: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
-  const title = kind === "adjustment" ? "LEDGER ADJUSTMENT" : "CASH SETTLEMENT RECEIPT";
+  const title = kind === "adjustment" ? "LEDGER ADJUSTMENT" : kind === "handover" ? "CASH HANDOVER RECEIPT" : "CASH SETTLEMENT RECEIPT";
 
   const Row = ({ label, value, bold }) => (
     <div style={{ display: "flex", justifyContent: "space-between", gap: 10, fontWeight: bold ? 800 : 400, fontSize: bold ? 12 : 11, margin: "2px 0" }}>

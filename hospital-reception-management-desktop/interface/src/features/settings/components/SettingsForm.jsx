@@ -2,6 +2,7 @@ import { useEffect, useState, useContext } from "react";
 import { InputText } from "primereact/inputtext";
 import { InputNumber } from "primereact/inputnumber";
 import { Button } from "primereact/button";
+import { InputSwitch } from "primereact/inputswitch";
 
 import { useSetting } from "../hooks/useSetting";
 import { useMacAddress } from "@/hooks/useMacAddress";
@@ -25,11 +26,15 @@ export const SettingsForm = ({ initialData, onSuccess, onCancel }) => {
     logo: initialData?.logo || "",
     hospitalFee: initialData?.hospitalFee ?? 0,
     receiptFooter: initialData?.receiptFooter || "",
+    receiptHeaderLine: initialData?.receiptHeaderLine || "",
+    slipLogos: initialData?.slipLogos !== false,
   });
 
   const [previewImage, setPreviewImage] = useState(formData.logo || "");
   const { createSetting, isLoading } = useSetting();
   const [isFormValid, setIsFormValid] = useState(false);
+  // Which required fields are still empty — shown next to Save so a disabled button explains itself.
+  const [missingFields, setMissingFields] = useState([]);
 
   useEffect(() => {
     loadSettings();
@@ -37,8 +42,7 @@ export const SettingsForm = ({ initialData, onSuccess, onCancel }) => {
 
   const loadSettings = async () => {
     try {
-      setFormData((prevData) => ({
-        ...prevData,
+      const loaded = {
         clinicName: settings?.clinicName || "",
         clinicLocation: settings?.clinicLocation || "",
         clinicContactNumber: settings?.clinicContactNumber || "",
@@ -49,7 +53,15 @@ export const SettingsForm = ({ initialData, onSuccess, onCancel }) => {
         logo: settings?.logo || "",
         hospitalFee: settings?.hospitalFee ?? 0,
         receiptFooter: settings?.receiptFooter || "",
-      }));
+        receiptHeaderLine: settings?.receiptHeaderLine || "",
+        slipLogos: settings?.slipLogos !== false,
+      };
+      setFormData((prevData) => ({ ...prevData, ...loaded }));
+      // Validate what was just loaded. Without this `isFormValid` stayed false after every load, so
+      // Save was dead until the user retyped one of the required text fields — and toggling a switch
+      // or editing an optional field could never wake it up.
+      validateForm({ ...formData, ...loaded });
+      validateTime(loaded.appointmentStartTime, loaded.appointmentEndTime);
       setPreviewImage(settings?.logo || "");
     } catch (error) {
       console.error("Error loading settings", error);
@@ -68,19 +80,29 @@ export const SettingsForm = ({ initialData, onSuccess, onCancel }) => {
     setIsValidTime(isValid);
   };
 
-  const validateForm = (data) => {
-    const requiredFields = [
-      "clinicName",
-      "clinicLocation",
-      "clinicContactNumber",
-      "appointmentStartTime",
-      "appointmentEndTime",
-    ];
+  const REQUIRED = [
+    { field: "clinicName", label: "Hospital Name" },
+    { field: "clinicLocation", label: "Hospital Location" },
+    { field: "clinicContactNumber", label: "Hospital Contact Number" },
+    { field: "appointmentStartTime", label: "Appointment Start Time" },
+    { field: "appointmentEndTime", label: "Appointment End Time" },
+  ];
 
-    const isValid = requiredFields.every(
-      (field) => data[field]?.trim().length > 0
-    );
-    setIsFormValid(isValid);
+  const validateForm = (data) => {
+    const missing = REQUIRED.filter((r) => !`${data[r.field] ?? ""}`.trim().length);
+    setMissingFields(missing.map((r) => r.label));
+    setIsFormValid(missing.length === 0);
+  };
+
+  /**
+   * Set one field from a control that is not a text input (a switch, a picker).
+   *
+   * It re-validates for the same reason `handleChange` does: validity is recomputed from the whole
+   * form on every edit, so a control that skips it leaves the Save button stale.
+   */
+  const setField = (name, value) => {
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    validateForm({ ...formData, [name]: value });
   };
 
   const handleChange = (e) => {
@@ -149,6 +171,7 @@ export const SettingsForm = ({ initialData, onSuccess, onCancel }) => {
       ...formData,
       clinicName: formData.clinicName.trim(),
       clinicLocation: formData.clinicLocation.trim(),
+      receiptHeaderLine: (formData.receiptHeaderLine || "").trim(),
       clinicContactNumber: formData.clinicContactNumber.trim(),
       clinicSecondContactNumber: formData.clinicSecondContactNumber.trim(),
       appointmentStartTime: formData.appointmentStartTime.trim(),
@@ -253,6 +276,39 @@ export const SettingsForm = ({ initialData, onSuccess, onCancel }) => {
                   className=".p-inputtext-sm"
                 />
               </div>
+              {/* What heads every printed slip. Split from the footer line because they answer
+                  different questions: the header states the ISSUING AUTHORITY, the footer is a
+                  closing note. Printing the same sentence in both places wasted a line on a slip
+                  where lines are the scarce thing. */}
+              <div className="w-full sm:col-span-2">
+                <label htmlFor="receiptHeaderLine">Receipt Header Line (authority)</label>
+                <InputText
+                  id="receiptHeaderLine"
+                  name="receiptHeaderLine"
+                  value={formData.receiptHeaderLine}
+                  placeholder="e.g. Government of AJK - Health Department"
+                  onChange={handleChange}
+                  className=".p-inputtext-sm"
+                />
+                <small className="text-gray-500">
+                  Printed full width under the hospital name, between the two government emblems.
+                  Leave blank to reuse the footer line.
+                </small>
+              </div>
+              {/* Government emblems on slips */}
+              <div className="w-full sm:col-span-2 flex items-start gap-3">
+                <InputSwitch
+                  checked={!!formData.slipLogos}
+                  onChange={(e) => setField("slipLogos", e.value)}
+                />
+                <div>
+                  <label className="block">Government emblems on slips</label>
+                  <small className="text-gray-500">
+                    The two emblems print either side of the hospital name. Turn off for a plain
+                    text letterhead — slightly faster to print and a little less ink.
+                  </small>
+                </div>
+              </div>
               {/* Receipt footer line */}
               <div className="w-full sm:col-span-2">
                 <label htmlFor="receiptFooter">Receipt Footer Line</label>
@@ -260,7 +316,7 @@ export const SettingsForm = ({ initialData, onSuccess, onCancel }) => {
                   id="receiptFooter"
                   name="receiptFooter"
                   value={formData.receiptFooter}
-                  placeholder="e.g. Government of AJK — Health Department"
+                  placeholder="e.g. Retain this slip for your next visit"
                   onChange={handleChange}
                   className=".p-inputtext-sm"
                 />
@@ -393,13 +449,29 @@ export const SettingsForm = ({ initialData, onSuccess, onCancel }) => {
             </div>
           </fieldset>
 
-          <Button
-            type="submit"
-            label={isLoading ? "Saving..." : "Save"}
-            className="p-mt-2 p-button-primary"
-            disabled={isLoading || !isValidTime || !isFormValid}
-            loading={isLoading}
-          />
+          {/* A disabled Save with no explanation is indistinguishable from a broken one. Say exactly
+              what is missing, and where. */}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="submit"
+              label={isLoading ? "Saving..." : "Save"}
+              className="p-mt-2 p-button-primary"
+              disabled={isLoading || !isValidTime || !isFormValid}
+              loading={isLoading}
+            />
+            {missingFields.length ? (
+              <span className="text-sm" style={{ color: "#b45309" }}>
+                <i className="pi pi-exclamation-circle mr-1" />
+                Fill in {missingFields.join(", ")} to save.
+              </span>
+            ) : null}
+            {!isValidTime ? (
+              <span className="text-sm" style={{ color: "#dc2626" }}>
+                <i className="pi pi-exclamation-circle mr-1" />
+                Appointment end time must be after the start time.
+              </span>
+            ) : null}
+          </div>
         </form>
       </div>
     </div>

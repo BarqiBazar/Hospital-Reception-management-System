@@ -34,6 +34,8 @@ const createSettings = async (req, res) => {
     appointmentEndTime,
     hospitalFee,
     receiptFooter,
+    receiptHeaderLine,
+    slipLogos,
     hospitalType,
     consultationFee,
     registrationFee,
@@ -116,6 +118,11 @@ const createSettings = async (req, res) => {
       hospitalFee: hospitalFee ?? existingDoc?.hospitalFee ?? 0,
       // Configurable receipt footer line (e.g. "Government of AJK — District Headquarter Hospital, Bagh").
       receiptFooter: receiptFooter ?? existingDoc?.receiptFooter ?? "",
+      // The authority line that heads every printed slip, and whether the two government emblems
+      // print either side of the hospital name.
+      receiptHeaderLine: receiptHeaderLine ?? existingDoc?.receiptHeaderLine ?? "",
+      // `!== false` so an existing hospital that never set it still gets the emblems.
+      slipLogos: slipLogos === undefined ? (existingDoc?.slipLogos !== false) : !!slipLogos,
       // Hospital niche + private-hospital extras (managed via the dedicated niche endpoint; preserved here).
       hospitalType: hospitalType ?? existingDoc?.hospitalType ?? "government",
       consultationFee: consultationFee ?? existingDoc?.consultationFee ?? 0,
@@ -165,6 +172,8 @@ const getSettings = async (req, res) => {
           logo: "",
           hospitalFee: 0,
           receiptFooter: "",
+          receiptHeaderLine: "",
+          slipLogos: true,
           hospitalType: "government",
           consultationFee: 0,
           registrationFee: 0,
@@ -239,7 +248,7 @@ const updatePrintSettings = async (req, res) => {
     if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
       return res.status(403).json({ message: "Not allowed to edit print settings." });
     }
-    const { receiptFooter, invoiceFooter, slipFooter, emergencyText, signatureLabel } = req.body;
+    const { receiptFooter, receiptHeaderLine, slipLogos, invoiceFooter, slipFooter, emergencyText, signatureLabel } = req.body;
     const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
 
     const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
@@ -247,6 +256,8 @@ const updatePrintSettings = async (req, res) => {
 
     const clip = (v) => `${v ?? ""}`.slice(0, 600);
     if (receiptFooter !== undefined) doc.receiptFooter = clip(receiptFooter);
+    if (receiptHeaderLine !== undefined) doc.receiptHeaderLine = clip(receiptHeaderLine);
+    if (slipLogos !== undefined) doc.slipLogos = !!slipLogos;
     if (invoiceFooter !== undefined) doc.invoiceFooter = clip(invoiceFooter);
     if (slipFooter !== undefined) doc.slipFooter = clip(slipFooter);
     if (emergencyText !== undefined) doc.emergencyText = clip(emergencyText);

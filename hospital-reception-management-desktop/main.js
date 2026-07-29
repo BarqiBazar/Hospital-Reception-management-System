@@ -11,6 +11,7 @@ const os = require("os");
 const http = require("http");
 const net = require("net");
 const { logInfo, logError, getLogPath } = require("./logger");
+const { printRaw } = require("./rawPrint");
 
 // -------------------------------
 // App-scoped state
@@ -737,6 +738,39 @@ ipcMain.handle("get-printers", async () => {
   }
 });
 
+// Raw ESC/POS to the selected queue — the path receipt printers actually use here (see rawPrint.js).
+ipcMain.handle("print-raw", async (_evt, payload) => {
+  const { data, deviceName } = payload || {};
+  try {
+    const bytes = Buffer.from(data && data.length ? data : []);
+    const res = await printRaw(deviceName, bytes);
+    if (!res.success) logError(`Raw print failed (${deviceName}): ${res.reason}`);
+    return res;
+  } catch (e) {
+    logError(`Raw print threw: ${e.message}`);
+    return { success: false, reason: e.message };
+  }
+});
+
+ipcMain.handle("app-log", async (_evt, payload) => {
+  const msg = `[ui] ${payload?.message || ""}`;
+  if (payload?.level === "error") logError(msg); else logInfo(msg);
+  return true;
+});
+
+// Thermal roll geometry. 80mm stock, ~2mm of unprintable edge each side. ROLL_MAX_H_MM is the render
+// canvas (tall enough that no slip reflows) and the ceiling for a runaway document; the printed page is
+// cut down to the measured content height.
+const ROLL_W_MM = 80;
+const ROLL_MARGIN_MM = 2;
+const ROLL_MIN_H_MM = 60;
+const ROLL_MAX_H_MM = 1200;
+// Trailing FEED. On a thermal printer the cutter sits ~10-15mm PAST the print head, so a page that
+// ends exactly at the last line leaves that line still inside the mechanism — the slip looks cut short
+// and the tail never emerges. This blank tail is part of the printed page, so the paper advances far
+// enough for the cutter to land on empty roll below the content.
+const ROLL_FEED_MM = 16;
+
 // Print the given (inline-styled) HTML silently to a chosen printer (no OS dialog). The receipt/slip
 // documents use inline styles, so an offscreen window renders them correctly without the app CSS.
 ipcMain.handle("print-html", async (_evt, payload) => {
@@ -751,12 +785,52 @@ ipcMain.handle("print-html", async (_evt, payload) => {
     } catch (e) {
       return resolve({ success: false, reason: e.message });
     }
-    const doc = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:12mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}html,body{height:100%}body{margin:0;font-family:Arial,Helvetica,sans-serif}.page-break-after{page-break-after:always;break-after:page}</style></head><body>${html}</body></html>`;
+    // Slips print on an 80mm THERMAL ROLL. The page box is set in TWO steps because CSS `@page` has no
+    // "as tall as the content" option:
+    //   1. render at roll WIDTH with a generous height so nothing is clipped or reflowed,
+    //   2. measure what was actually laid out, then restate `@page` at exactly that height.
+    // An exact-height page is what makes the driver stop and cut right after the last line instead of
+    // feeding a whole sheet. (`size: 80mm auto` looks right but is invalid CSS — a length may not be
+    // mixed with the `auto` keyword — so the browser drops the whole declaration and silently falls
+    // back to the default paper, which prints an almost-blank 80mm strip off an A4-wide layout.)
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><style id="hms-page-box">` +
+      `@page{size:${ROLL_W_MM}mm ${ROLL_MAX_H_MM}mm;margin:${ROLL_MARGIN_MM}mm}` +
+      `*{-webkit-print-color-adjust:exact;print-color-adjust:exact}` +
+      `body{margin:0;font-family:Arial,Helvetica,sans-serif;width:${ROLL_W_MM - ROLL_MARGIN_MM * 2}mm}` +
+      `.page-break-after{page-break-after:always;break-after:page}` +
+      `</style></head><body>${html}<div style="height:${ROLL_FEED_MM}mm"></div></body></html>`;
     win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(doc)).catch(() => finish({ success: false, reason: "load-failed" }));
-    win.webContents.once("did-finish-load", () => {
-      const opts = { silent: true, printBackground: true };
-      if (deviceName) opts.deviceName = deviceName;
+    win.webContents.once("did-finish-load", async () => {
       try {
+        // Wait for fonts AND images (the hospital logo is a data-URI <img>) before measuring or
+        // printing — `did-finish-load` only means the document parsed, and printing an unpainted page
+        // is a classic cause of a blank receipt.
+        const heightMm = await win.webContents.executeJavaScript(`(async () => {
+          try { await document.fonts.ready; } catch (e) {}
+          await Promise.all([...document.images].map((img) => img.complete
+            ? Promise.resolve()
+            : new Promise((r) => { img.onload = img.onerror = r; })));
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const b = document.body;
+          const px = Math.max(b.scrollHeight, b.getBoundingClientRect().height);
+          return px * 25.4 / 96;   // CSS px -> mm at 96dpi
+        })()`);
+
+        // Restate the page box at the measured height (plus the margins and a hair of slack).
+        //
+        // This rewrites the document's OWN <style>. webContents.insertCSS() looks like the natural
+        // tool but does NOT work here: an injected stylesheet takes no part in page-box resolution, so
+        // the page silently stayed at the render height and the printer fed a metre of blank roll and
+        // never reached a cut. Verified by printing to PDF and reading /MediaBox.
+        const h = Math.min(ROLL_MAX_H_MM, Math.max(ROLL_MIN_H_MM, Math.ceil(Number(heightMm) || 0) + ROLL_MARGIN_MM * 2 + 2));
+        await win.webContents.executeJavaScript(
+          `document.getElementById('hms-page-box').firstChild.data =` +
+          ` document.getElementById('hms-page-box').firstChild.data.replace(` +
+          ` /@page\\{[^}]*\\}/, '@page{size:${ROLL_W_MM}mm ${h}mm;margin:${ROLL_MARGIN_MM}mm}'), true`
+        );
+
+        const opts = { silent: true, printBackground: true, margins: { marginType: "none" } };
+        if (deviceName) opts.deviceName = deviceName;
         win.webContents.print(opts, (success, reason) => finish({ success, reason: reason || null }));
       } catch (e) {
         finish({ success: false, reason: e.message });

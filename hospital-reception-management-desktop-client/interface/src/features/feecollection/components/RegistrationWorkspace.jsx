@@ -25,7 +25,7 @@ export const RegistrationWorkspace = () => {
   return (
     <div className="w-full">
       {list.length > 1 && (
-        <div className="max-w-[94rem] mx-auto mb-3 flex flex-wrap items-center gap-2">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold text-gray-500">Working desk:</span>
           <SelectButton
             value={active}

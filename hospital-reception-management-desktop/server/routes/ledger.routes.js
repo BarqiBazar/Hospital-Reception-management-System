@@ -11,11 +11,12 @@
 const express = require("express");
 const router = express.Router();
 
-const { getLedger, getLedgerSummary, getStatement, getDaybook, postEntry, deleteEntry } = require("../controllers/ledger.controller");
+const { getLedger, getLedgerSummary, getStatement, getDaybook, getHandovers, postEntry, deleteEntry } = require("../controllers/ledger.controller");
 
 router.get("/reports/ledger/summary", getLedgerSummary);
 router.get("/reports/ledger/statement", getStatement);
 router.get("/reports/ledger/daybook", getDaybook);
+router.get("/reports/ledger/handovers", getHandovers);
 router.get("/reports/ledger", getLedger);
 router.post("/reports/ledger/entry", postEntry);
 router.delete("/reports/ledger/entry/:id", deleteEntry);

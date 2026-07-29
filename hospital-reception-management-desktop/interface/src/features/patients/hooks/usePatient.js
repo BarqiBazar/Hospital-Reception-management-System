@@ -25,14 +25,16 @@ export const usePatient = () => {
     /**
    * Create a new patient's data
    */
+    /**
+     * Update a patient. Throws on failure — callers decide what a failed update means for their flow
+     * (it used to be swallowed here, so a rejected update looked like a successful save).
+     */
     const updatePatient = async (id, formData) => {
         try {
             setIsLoading(true);
-            const response = await patientApi.update(id, formData);
-            return response;
-            return;
+            return await patientApi.update(id, formData);
         } catch (error) {
-            console.error("Error while updating patient: ", error)
+            throw error;
         } finally {
             setIsLoading(false);
         }

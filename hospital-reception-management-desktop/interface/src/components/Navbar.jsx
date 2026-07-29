@@ -1,3 +1,4 @@
+import { DOONKHAV_NAME, DOONKHAV_PHONE, DOONKHAV_URL } from "@/components/common/SlipBrandFooter";
 import { useEffect, useRef, useState } from "react";
 import { Menubar } from "primereact/menubar";
 import { Menu } from "primereact/menu";
@@ -9,6 +10,7 @@ import { useSettings } from "@/hooks/useSettings";
 import { DEFAULT_LOGO } from "@/assets/defaultLogo";
 import { ChangePasswordDialog } from "@/features/account/components/ChangePasswordDialog";
 import { MyAccountDialog } from "@/features/account/components/MyAccountDialog";
+import { canAccessRoute } from "@/conf/routePermissions";
 
 const ROLE_LABELS = {
   admin: "Super Admin",
@@ -157,13 +159,22 @@ export default function Navbar() {
 
   // Flat, role-aware navigation. Related screens are consolidated into single tabbed pages
   // (Collections, Configuration) so the header stays shallow with minimal dropdowns.
+  // A link the route guard would bounce is worse than no link: it looks broken. `nav` therefore
+  // returns null for any destination this account cannot actually open, and the menu drops nulls —
+  // so the navbar and components/guard/AuthLayout can never disagree again. (The role conditions
+  // below still decide what is *offered*; this is the backstop that decides what is *reachable*.)
+  const canOpen = (path) => userRole === "admin" || canAccessRoute(path, permissions);
+
   const menuItems = () => {
     const items = [];
-    const nav = (label, icon, path) => ({
-      label, icon,
-      command: () => handleNavigate(path),
-      className: isActive(path) ? "hms-nav-active" : "",
-    });
+    const nav = (label, icon, path) =>
+      canOpen(path)
+        ? {
+          label, icon,
+          command: () => handleNavigate(path),
+          className: isActive(path) ? "hms-nav-active" : "",
+        }
+        : null;
 
     // Accountant → a FLAT top bar (no dropdowns): they have a small, focused set of screens, with the
     // Daily Closing (cash reconciliation) front and centre. Everything is one click, nothing nested.
@@ -177,7 +188,7 @@ export default function Navbar() {
       if (hasPermission("transactions", "view")) items.push(nav("Transactions", "pi pi-money-bill", "/transactions"));
       if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
       items.push(nav("Printer", "pi pi-print", "/printer"));
-      return items;
+      return items.filter(Boolean);
     }
 
     // Minimal, paper-slip nav. Reception: Registration + Patients + Transactions. Money/reports for
@@ -214,7 +225,7 @@ export default function Navbar() {
 
     items.push(nav("Printer", "pi pi-print", "/printer"));
 
-    return items;
+    return items.filter(Boolean);
   };
 
   // Station identity from the build (preload appMode): SERVER = blue, RECEPTION CLIENT = amber.
@@ -302,6 +313,23 @@ export default function Navbar() {
     { label: "Refresh Page", icon: "pi pi-refresh", command: handleRefresh },
     { separator: true },
     { label: "Logout", icon: "pi pi-sign-out", command: handleLogout },
+    { separator: true },
+    // Who supports this system, reachable from anywhere in it. A desk that hits trouble at 2am should
+    // not have to find a contract to know who to ring.
+    { template: () => (
+      <button
+        type="button"
+        onClick={() => window.electronAPI?.openExternal?.(DOONKHAV_URL)}
+        className="w-full text-left px-3 py-2 transition-colors hover:bg-gray-50"
+        title="Open doonkhav.com"
+      >
+        <div className="text-[11px] text-gray-400 leading-tight">Powered by</div>
+        <div className="text-xs font-semibold leading-tight" style={{ color: "#334155" }}>
+          {DOONKHAV_NAME} <i className="pi pi-external-link" style={{ fontSize: "0.6rem" }} />
+        </div>
+        <div className="text-[11px] text-gray-400 leading-tight">Support: {DOONKHAV_PHONE}</div>
+      </button>
+    ) },
   ];
 
   const end = (

@@ -42,6 +42,33 @@ const createExpense = async (req, res) => {
   }
 };
 
+// Everything an expense can be matched on, as one lower-cased haystack.
+const expenseHaystack = (e) =>
+  [e?.description, e?.selectedCategory, e?.categoryName, e?.category?.name, e?.category?.title, e?.amount]
+    .filter((v) => v !== undefined && v !== null && v !== "")
+    .join(" ")
+    .toLowerCase();
+
+// The category an expense belongs to, tolerating the several shapes this field has had over time.
+const expenseCategory = (e) => {
+  if (typeof e?.selectedCategory === "string" && e.selectedCategory.trim()) return e.selectedCategory.trim();
+  if (typeof e?.categoryName === "string" && e.categoryName.trim()) return e.categoryName.trim();
+  if (e?.category && typeof e.category === "object") {
+    if (typeof e.category.name === "string" && e.category.name.trim()) return e.category.name.trim();
+    if (typeof e.category.title === "string" && e.category.title.trim()) return e.category.title.trim();
+  }
+  return "";
+};
+
+// GET /expenses?page=&rows=&sortField=&sortOrder=&filter=&category=&startDate=&endDate=
+//
+// A date window is read through the `expenses/byDateRange` index ([owner, YYYY-MM-DD]) rather than by
+// pulling every expense the hospital has ever recorded and filtering in memory. Search covers the
+// DESCRIPTION, the category and the amount — it used to match the category only, so searching for an
+// expense by what it was actually for found nothing.
+//
+// `totalExpenses` is the sum over the WHOLE filtered window (not the returned page), because the
+// financial report reads this endpoint purely for that figure.
 const getAllExpenses = async (req, res) => {
   try {
     let key = req.user._id;
@@ -49,24 +76,41 @@ const getAllExpenses = async (req, res) => {
       key = req.user.adminId;
     }
 
-    // normalize incoming filter
-    const rawFilter = req.query.filter || "";
-    const filter = String(rawFilter).trim();
-    const hasFilter = filter.length > 0;
-    const filterLower = filter.toLowerCase();
-    // Optional date-range window (inclusive) for the accountant's period reports.
+    const filter = String(req.query.filter || "").trim().toLowerCase();
+    const category = String(req.query.category || "").trim();
     const startDate = req.query.startDate ? new Date(req.query.startDate) : null;
     const endDate = req.query.endDate ? new Date(req.query.endDate) : null;
-    // Fetch all expenses for this key
-    const response = await dbExpenses.query("expenses/byAdminOrStaff", {
-      key: key,
-      include_docs: true,
-    });
+    const hasWindow =
+      (startDate && !Number.isNaN(startDate.getTime())) || (endDate && !Number.isNaN(endDate.getTime()));
 
-    let expenses = (response.rows || []).map((row) => row.doc || {});
+    // Paging is optional: without `rows` the whole filtered set is returned, which keeps the existing
+    // financial-report caller (which only wants the total) working unchanged.
+    const paged = req.query.rows !== undefined;
+    const page = parseInt(req.query.page, 10) || 0;
+    const rows = parseInt(req.query.rows, 10) || 25;
+    const sortField = req.query.sortField || "createdAt";
+    const sortOrder = req.query.sortOrder === "1" ? 1 : -1;
 
-    // Restrict to the date window when provided.
-    if (startDate || endDate) {
+    let expenses;
+    if (hasWindow) {
+      // The index keys on the UTC date of createdAt; pad a day each side, then apply the exact
+      // millisecond window in memory over that small slice.
+      const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+      const lo = startDate ? dayKey(startDate.getTime() - 86400000) : "";
+      const hi = endDate ? dayKey(endDate.getTime() + 86400000) : "9999-12-31";
+      const resp = await dbExpenses.query("expenses/byDateRange", {
+        startkey: [key, lo],
+        endkey: [key, hi + "￿"],
+        reduce: false,
+        include_docs: true,
+      });
+      expenses = resp.rows.map((r) => r.doc).filter(Boolean);
+    } else {
+      const resp = await dbExpenses.query("expenses/byAdminOrStaff", { key, include_docs: true });
+      expenses = resp.rows.map((r) => r.doc).filter(Boolean);
+    }
+
+    if (hasWindow) {
       expenses = expenses.filter((exp) => {
         const when = new Date(exp.createdAt);
         if (Number.isNaN(when.getTime())) return false;
@@ -76,43 +120,57 @@ const getAllExpenses = async (req, res) => {
       });
     }
 
-    // If filter provided, restrict to category matches only
-    if (hasFilter) {
+    if (category) {
+      const wanted = category.toLowerCase();
+      expenses = expenses.filter((exp) => expenseCategory(exp).toLowerCase() === wanted);
+    }
+    if (filter) {
+      const terms = filter.split(/\s+/).filter(Boolean);
       expenses = expenses.filter((exp) => {
-        // Prefer selectedCategory (as you requested), then other category fields
-        let categoryCandidate = "";
-
-        // 1) selectedCategory (explicit field you added)
-        if (typeof exp.selectedCategory === "string" && exp.selectedCategory.trim().length > 0) {
-          categoryCandidate = exp.selectedCategory;
-        }
-
-        // 2) flat categoryName (legacy)
-        else if (typeof exp.categoryName === "string" && exp.categoryName.trim().length > 0) {
-          categoryCandidate = exp.categoryName;
-        }
-
-        // 3) nested category object: category.name or category.title
-        else if (exp.category && typeof exp.category === "object") {
-          if (typeof exp.category.name === "string" && exp.category.name.trim().length > 0) {
-            categoryCandidate = exp.category.name;
-          } else if (typeof exp.category.title === "string" && exp.category.title.trim().length > 0) {
-            categoryCandidate = exp.category.title;
-          }
-        }
-        // 4) fallback: if category stored as object stringified or other possible places
-        // you can add extra checks here if needed.
-        // Normalize and compare (case-insensitive contains)
-        return String(categoryCandidate).toLowerCase().includes(filterLower);
+        const hay = expenseHaystack(exp);
+        return terms.every((t) => hay.includes(t));
       });
     }
-    // compute total (defensive)
-    const totalExpenses = expenses.reduce((total, expense) => {
-      const amt = Number(expense.amount);
-      return Number(total) + (Number.isFinite(amt) ? amt : 0);
+
+    // Totals + per-category breakdown over the FULL filtered set, so the screen's summary and the
+    // report stay correct no matter which page is being shown.
+    const totalExpenses = expenses.reduce((sum, e) => {
+      const amt = Number(e.amount);
+      return sum + (Number.isFinite(amt) ? amt : 0);
     }, 0);
 
-    res.status(200).json({ expenses, totalExpenses });
+    const catMap = {};
+    for (const e of expenses) {
+      const name = expenseCategory(e) || "Uncategorised";
+      const amt = Number(e.amount);
+      const row = catMap[name] || (catMap[name] = { name, total: 0, count: 0 });
+      row.total += Number.isFinite(amt) ? amt : 0;
+      row.count += 1;
+    }
+    const byCategory = Object.values(catMap).sort((a, b) => b.total - a.total);
+
+    expenses.sort((a, b) => {
+      if (sortField === "amount") return ((Number(a.amount) || 0) - (Number(b.amount) || 0)) * sortOrder;
+      if (sortField === "createdAt") {
+        return (new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()) * sortOrder;
+      }
+      const av = (a[sortField] ?? "").toString().toLowerCase();
+      const bv = (b[sortField] ?? "").toString().toLowerCase();
+      if (av < bv) return -1 * sortOrder;
+      if (av > bv) return 1 * sortOrder;
+      return 0;
+    });
+
+    const count = expenses.length;
+    const pageRows = paged ? expenses.slice(page * rows, (page + 1) * rows) : expenses;
+
+    res.status(200).json({
+      expenses: pageRows,
+      totalExpenses,   // money: sum over the whole filtered window
+      count,           // records: how many matched in total (for the paginator)
+      byCategory,
+      pageInfo: { page, rows, sortField, sortOrder },
+    });
   } catch (err) {
     console.error("Error fetching expenses:", err);
     if ((err.reason && err.reason === "missing") || err.reason === "deleted") {

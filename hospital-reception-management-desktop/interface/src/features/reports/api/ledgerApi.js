@@ -37,6 +37,11 @@ export const ledgerApi = {
     const res = await apiClient.get(`reports/ledger/daybook${q.toString() ? `?${q}` : ''}`);
     return res.data; // { staffId, staffName, window, opening, closing, rows }
   },
+  // Cash handed in directly (outside a closing) on one day, per staff — the daily closing subtracts it.
+  getHandovers: async (date) => {
+    const res = await apiClient.get('reports/ledger/handovers', { params: { date } });
+    return res.data?.byStaff || {}; // { [staffId]: { amount, lastAt } }
+  },
   // Record a settlement (employee paid back) or an adjustment (manual correction).
   postEntry: async (payload) => {
     const res = await apiClient.post('reports/ledger/entry', payload);

@@ -1,7 +1,10 @@
-import { useRef } from "react";
+import { useRef, useContext } from "react";
 import { Dialog } from "primereact/dialog";
 import { Button } from "primereact/button";
-import { printElement } from "@/utils/printReceipt";
+import { printElement, printEscpos, escposLayout } from "@/utils/printReceipt";
+import { escposForTransaction } from "../escposSlips";
+import { useSettings } from "@/hooks/useSettings";
+import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { OutDoorTicket } from "./OutDoorTicket";
 import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
@@ -12,18 +15,38 @@ import { LabTicket } from "./LabTicket";
  */
 export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose, onNew, onDone, doneBusy }) => {
   const viewRef = useRef(null);
+  const { settings } = useSettings();
+  const { showGlobalToast } = useContext(GlobalToastContext) || {};
 
   const code = transaction?.category?.code;
   const isEmergency = code === "emergency";
   const isLaboratory = code === "laboratory";
   const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
   const docLabel = isEmergency ? "Patient History Sheet" : isLaboratory ? "Laboratory Receipt" : "Out-Door Patient Ticket";
-  const printSlip = () => printElement(viewRef.current, docLabel);
+  // Raw ESC/POS first — the receipt printer runs on the Generic / Text Only driver, which cannot
+  // render the HTML slip (no QR, no boxes, no cut). Falls back to the HTML page for a desk whose
+  // printer has a proper graphical driver, or when no printer is selected.
+  const printSlip = async () => {
+    try {
+      if (await printEscpos(escposForTransaction(transaction, settings, await escposLayout()))) return;
+    } catch (e) {
+      // Do NOT fail quietly here. A thrown composer used to fall through to the HTML page, which the
+      // Generic / Text Only driver mangles — so the desk saw a broken slip and no explanation.
+      console.error("ESC/POS compose failed:", e);
+      showGlobalToast?.({
+        severity: "warn", summary: "Thermal print unavailable",
+        detail: "Fell back to page printing — the slip may not format correctly.", life: 5000,
+      });
+    }
+    printElement(viewRef.current, docLabel);
+  };
 
-  // The Lab printout is a narrow thermal RECEIPT, not the A4 government slip — use a receipt-sized sheet.
-  const sheetStyle = isLaboratory
-    ? { background: "#fff", boxShadow: "0 4px 18px rgba(15,23,42,0.12)", borderRadius: 6, padding: "20px 22px", width: "100%", maxWidth: 380 }
-    : { background: "#fff", boxShadow: "0 4px 18px rgba(15,23,42,0.12)", borderRadius: 6, padding: "22px 28px", width: "100%", maxWidth: 660, aspectRatio: "210 / 297", display: "flex", flexDirection: "column" };
+  // Every slip is now an 80mm thermal receipt — one narrow sheet for all of them, sized like the roll
+  // so what is on screen is what comes out of the printer.
+  const sheetStyle = {
+    background: "#fff", boxShadow: "0 4px 18px rgba(15,23,42,0.12)", borderRadius: 6,
+    padding: "16px 14px", width: "100%", maxWidth: 340,
+  };
 
   if (!transaction) return null;
 

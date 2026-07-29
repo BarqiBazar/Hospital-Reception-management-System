@@ -5,7 +5,8 @@ import { Dropdown } from "primereact/dropdown";
 import { Button } from "primereact/button";
 import { useSettings } from "@/hooks/useSettings";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
-import { printElement } from "@/utils/printReceipt";
+import { printElement, printEscpos } from "@/utils/printReceipt";
+import { financialReportEscpos } from "../escposReports";
 import { feeReportApi } from "../api/feeReportApi";
 import { expenseApi } from "../../expenses/api/expenseApi";
 import { ReportShell, FilterField } from "../shared/ReportShell";
@@ -116,7 +117,24 @@ export const FinancialReport = () => {
     return () => clearTimeout(id);
   }, [loading]);
   const expectedMs = mode === "yearly" ? 6000 : mode === "custom" ? 3000 : mode === "monthly" ? 1500 : 800;
-  const onPrint = () => { if (printRef.current) printElement(printRef.current, "Financial Report"); };
+  // Raw ESC/POS first — the report goes to the thermal receipt printer, which cannot render the A4
+  // sheet. Falls back to the page for a desk with a graphical driver.
+  const onPrint = async () => {
+    try {
+      const ok = await printEscpos(financialReportEscpos({
+        window: report?.window || {},
+        totals,
+        byDesk: report?.byDesk || [],
+        byPaymentMethod: report?.byPaymentMethod || [],
+        byReceptionist: report?.byReceptionist || [],
+        expenses: report?.totalExpenses,
+        refunds: report?.totalRefundsAmount,
+        netSales: report?.netSales ?? totals.revenue,
+      }, settings));
+      if (ok) return;
+    } catch (e) { console.error("Financial report ESC/POS failed:", e); }
+    if (printRef.current) printElement(printRef.current, "Financial Report");
+  };
 
   // ----- LEFT: filters -----
   const filters = (

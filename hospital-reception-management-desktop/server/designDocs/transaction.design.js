@@ -98,6 +98,42 @@ const transactionDesignDoc = {
         }
       }.toString(),
     },
+    // ONE light index covering every non-date way the ledger is narrowed, so each of those reads a
+    // small key range instead of the whole table. Keyed [adminId, facet, createdAt] with a null value
+    // (use include_docs on the page) — the facet prefix picks the sub-index:
+    //
+    //   "c:<userId>"      one staff member's own collections  — a receptionist's DEFAULT list, which
+    //                     previously fell out of the fast path and loaded all 250k rows (~39s)
+    //   "s:<status>"      the paid / void / deleted / refund tabs
+    //   "h:1" | "h:0"     handed over vs pending (accountant reconciliation)
+    //   "r:<ref>"         receipt no., order no. and token no. — exact-ish lookup for ledger search
+    //
+    // createdAt is the last key part, so any facet can be paged newest-first DB-side and can also be
+    // bounded to a date window.
+    facets: {
+      map: function (doc) {
+        if (doc._deleted || !doc.adminId || !doc.createdAt) return;
+        var owner = doc.adminId;
+        var at = doc.createdAt;
+        var creator = doc.createdBy || (doc.createdByUser && doc.createdByUser._id);
+        if (creator) emit([owner, "c:" + creator, at], null);
+        emit([owner, "s:" + ((doc.status || "").toLowerCase() || "paid"), at], null);
+        emit([owner, "h:" + (doc.handedOver ? "1" : "0"), at], null);
+        var seen = {};
+        var ref = function (raw) {
+          if (raw === undefined || raw === null || raw === "") return;
+          var s = ("" + raw).toLowerCase().trim();
+          if (!s || seen["_" + s]) return;
+          seen["_" + s] = 1;
+          emit([owner, "r:" + s, at], null);
+        };
+        ref(doc.receiptNumber);
+        ref(doc.orderNumber);
+        ref(doc.tokenNumber);
+      }.toString(),
+      // Deliberately NO reduce: a `_count` reduce is re-traversed by the leveldb adapter on every call
+      // (28s over 250k rows here). The controller counts with a bounded keys-only scan instead.
+    },
     // Category-scoped by date. Keyed [adminId, category.code, createdAt] so a report for ONE category
     // (e.g. Emergency) reads only that category's key-range for the window — never all transactions.
     byCategoryDate: {

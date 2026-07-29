@@ -36,7 +36,10 @@ const MODULES = [
   { key: "expenses", label: "Expenses", actions: ["create", "view", "edit", "delete"] },
   { key: "staff", label: "Staff Overview", actions: ["view"] },
   { key: "dashboard", label: "Home", actions: ["view"] },
-  { key: "settings", label: "App Settings", actions: ["view"] },
+  // No "settings" module: hospital identity / fees / appointment configuration is Super-Admin-only
+  // (the server refuses staff writes), and the Super Admin bypasses this matrix entirely. It used to
+  // be listed here AND force-granted to everyone, which made the System Settings screen the landing
+  // page for any account that had no other permission.
 ];
 const ACTIONS = ["create", "view", "edit", "delete"];
 const ACTION_LABEL = { create: "Create", view: "View", edit: "Edit", delete: "Delete" };
@@ -48,16 +51,28 @@ const ROLE_PRESETS = {
   accountant: { transactions: ["view"], reconciliation: ["create", "view"], financialreports: ["create", "view"], salesummary: ["create", "view"], expenses: ["create", "view", "edit", "delete"], dashboard: ["view"] },
 };
 
-const buildFromPreset = (role, seed) =>
-  MODULES.reduce((acc, { key, actions }) => {
+/**
+ * Build the permission matrix for the form.
+ *
+ * When `seed` is an existing account we show ITS permissions; otherwise we apply the role preset.
+ * The distinction matters: an account created before the permission model existed (or seeded by a
+ * script) has no `permissions` object at all. Reading every missing flag as `false` meant that simply
+ * opening such a user and pressing Save silently stripped their entire access — which is exactly how
+ * a receptionist ended up with nothing but a settings flag. A seed with no permissions is treated as
+ * "not set yet" and falls back to the role preset.
+ */
+const buildFromPreset = (role, seed) => {
+  const existing = seed?.permissions && Object.keys(seed.permissions).length ? seed.permissions : null;
+  return MODULES.reduce((acc, { key, actions }) => {
     acc[key] = actions.reduce((a, action) => {
-      const forced = key === "settings" && action === "view";
-      const fromSeed = seed?.permissions?.[key]?.[action];
-      a[action] = forced ? true : (seed ? !!fromSeed : (ROLE_PRESETS[role]?.[key] || []).includes(action));
+      a[action] = existing
+        ? !!existing[key]?.[action]
+        : (ROLE_PRESETS[role]?.[key] || []).includes(action);
       return a;
     }, {});
     return acc;
   }, {});
+};
 
 /** Create / edit a staff account — new-flow permissions, auto-set by role. */
 export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = null, mode = "create" }) => {
@@ -188,6 +203,15 @@ export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = nul
           <Button type="button" label={`Reset to ${formData.staffRole} defaults`} icon="pi pi-bolt" size="small" outlined
             onClick={() => set({ permissions: buildFromPreset(formData.staffRole, null) })} />
         </div>
+        {/* An account with nothing ticked can sign in but do nothing — say so rather than letting it
+            save quietly. "Reset to defaults" above repairs it in one click. */}
+        {!MODULES.some(({ key }) => Object.values(formData.permissions?.[key] || {}).some(Boolean)) && (
+          <div className="flex items-start gap-2 rounded-lg border p-2.5 mb-2 text-sm"
+            style={{ borderColor: "#fca5a5", background: "#fef2f2", color: "#b91c1c" }}>
+            <i className="pi pi-exclamation-triangle" style={{ marginTop: 2 }} />
+            <span>No permissions are granted. This user will be able to sign in but not open or record anything.</span>
+          </div>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead>
@@ -201,11 +225,11 @@ export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = nul
               {MODULES.map(({ key, label, actions }) => (
                 <tr key={key} className="hover:bg-blue-50/40" style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td className="py-1.5 px-2 font-medium text-gray-700">{label}</td>
-                  <td className="py-1.5 px-2 text-center"><Checkbox checked={rowAllOn(key)} onChange={(e) => toggleRow(key, e.checked)} disabled={key === "settings"} /></td>
+                  <td className="py-1.5 px-2 text-center"><Checkbox checked={rowAllOn(key)} onChange={(e) => toggleRow(key, e.checked)} /></td>
                   {ACTIONS.map((a) => (
                     <td key={a} className="py-1.5 px-2 text-center">
                       {actions.includes(a)
-                        ? <Checkbox checked={!!formData.permissions[key]?.[a]} onChange={() => toggle(key, a)} disabled={key === "settings" && a === "view"} />
+                        ? <Checkbox checked={!!formData.permissions[key]?.[a]} onChange={() => toggle(key, a)} />
                         : <span className="text-gray-300">—</span>}
                     </td>
                   ))}

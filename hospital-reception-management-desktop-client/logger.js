@@ -7,9 +7,9 @@ require("winston-daily-rotate-file");
 // Set platform-specific log path
 let logsPath;
 if (process.platform === "win32") {
-  logsPath = path.join(process.env.APPDATA, "clinic-management-system", "server", "logs");
+  logsPath = path.join(process.env.APPDATA, "hospital-reception-management-system-client", "client", "logs");
 } else {
-  logsPath = path.join(os.homedir(), ".clinic-management-system", "server", "logs");
+  logsPath = path.join(os.homedir(), ".hospital-reception-management-system-client", "client", "logs");
 }
 
 // Ensure logs directory exists
