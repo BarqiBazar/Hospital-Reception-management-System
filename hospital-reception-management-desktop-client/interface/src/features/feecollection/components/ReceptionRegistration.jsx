@@ -10,6 +10,7 @@ import { InputSwitch } from "primereact/inputswitch";
 import { IconField } from "primereact/iconfield";
 import { InputIcon } from "primereact/inputicon";
 import { Dialog } from "primereact/dialog";
+import { confirmDialog, ConfirmDialog } from "primereact/confirmdialog";
 
 import { feeCollectionApi } from "../api/feeCollectionApi";
 import { useSettings } from "@/hooks/useSettings";
@@ -20,11 +21,17 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useFillViewport } from "@/hooks/useFillViewport";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReceiptModal } from "./ReceiptModal";
+import { printTransactionSlip } from "../printSlip";
 import { OutDoorTicket } from "./OutDoorTicket";
 import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
 import { PatientRecordPanel } from "./PatientRecordPanel";
 import { patientApi } from "@/features/patients/api/patientApi";
+import {
+  normalizePatientTypes, ruleFor, ruleForItem, opdRuleFor, priceLine, priceItems, settle,
+  describeRule, methodLabel, cardFieldLabel, resolvePatientTypeName,
+  TENDER_METHODS, isTenderMethod, SERVICE_KEYS, isCardPays,
+} from "@/features/settings/utils/patientBilling";
 
 const SEX_OPTIONS = [{ label: "Male", value: "male" }, { label: "Female", value: "female" }, { label: "Other", value: "other" }];
 const AGE_MODES = [{ label: "Age", value: "age" }, { label: "D.O.B", value: "dob" }];
@@ -43,7 +50,11 @@ const isValidPkPhone = (p) => /^03\d{2}-?\d{7}$/.test((p || "").trim());
 const emptyForm = {
   name: "", father: "", cnic: "", gender: "", age: null, dob: null, phone: "", district: "Bagh",
   patientType: "", cardNumber: "", cardHolderName: "", cardHolderRelation: "",
+  // What the desk found on the card today: "" (not answered yet) | "active" | "inactive".
+  cardStatus: "",
   specialtyName: "", doctorName: "", level: "", tests: [],
+  // How the patient hands over their share, and the slip/transfer reference for a non-cash one.
+  tender: "cash", paymentRef: "",
   // Emergency extras (arrival time is the token's save time — no manual picker)
   unknown: false, arrivalMode: "", broughtName: "", broughtRelation: "",
   mlc: false, mlcStation: "", mlcRef: "",
@@ -77,13 +88,20 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const isEmergency = deskType === "emergency";
   const isSpecialist = deskType === "specialist";
   const isLaboratory = deskType === "laboratory";
-  // Specialist & Laboratory work on patients ALREADY registered (at General OPD): select by ID/search,
-  // no new registration form.
-  const searchOnly = isSpecialist || isLaboratory;
+  // Specialist & Laboratory normally work on patients ALREADY registered at the General OPD: select by
+  // ID/search. But a patient can arrive straight here (an outside referral for a test, say), so the
+  // desk can switch into full registration instead of sending them away to another queue.
+  const isReferralDesk = isSpecialist || isLaboratory;
+  const [registerNew, setRegisterNew] = useState(false);
+  const searchOnly = isReferralDesk && !registerNew;
+
+  // Which billed service this desk sells — it selects the patient category's billing rule.
+  // (Emergency is free by hospital rule, so it has none.)
+  const deskService = isEmergency ? null : isSpecialist ? "specialist" : isLaboratory ? "laboratory" : "general";
 
   const { settings } = useSettings();
   const opdFee = Number(settings?.opdFee ?? 0);
-  const patientTypes = settings?.patientTypes || [];
+  const patientTypes = useMemo(() => normalizePatientTypes(settings?.patientTypes), [settings?.patientTypes]);
   const specialtyTypes = settings?.specialtyTypes || [];
   const labTests = settings?.labTests || [];
   // Private hospitals charge a consultation fee (+ one-time registration fee for new patients).
@@ -109,6 +127,13 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const debounced = useDebounce(search, 400);
   const [results, setResults] = useState([]);
   const [saved, setSaved] = useState(null);
+  // The last visit actually written — kept only so a jammed or torn slip can be reprinted.
+  const [lastSlip, setLastSlip] = useState(null);
+  const [showLast, setShowLast] = useState(false);
+  // Specialist / Laboratory pick their service in a dialog rather than down the page.
+  const [servicesOpen, setServicesOpen] = useState(false);
+  // Correcting a looked-up patient's own details, on the desks that do not register them.
+  const [editOpen, setEditOpen] = useState(false);
   const [doneBusy, setDoneBusy] = useState(false);
   const [phoneMatches, setPhoneMatches] = useState(null); // patients found on the same phone (dialog)
   const [showPreview, setShowPreview] = useState(true);    // slip receipt shown by default
@@ -117,6 +142,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const nameRef = useRef(null);
   const formRef = useRef(null);
   const submitRef = useRef(null);
+  // The saved slip, rendered offscreen purely so the HTML fallback has something to print.
+  const printRef = useRef(null);
   const scanRef = useRef(null);
   const screenRef = useRef(null);
   // The desk fills the viewport: everything lays out inside this height, so registering a patient
@@ -141,9 +168,24 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const focusOrder = () => {
     const root = formRef.current;
     if (!root) return [];
-    const nodes = [...root.querySelectorAll("input:not([type=hidden]):not([disabled]), .p-dropdown:not(.p-disabled), .p-selectbutton .p-button:not(.p-disabled)")].filter((el) => el.offsetParent !== null);
+    // `[data-navgroup]` covers the hand-rolled option lists (patient type); like a SelectButton, the
+    // whole group is ONE stop in the Enter/↓ flow rather than one stop per option.
+    const nodes = [...root.querySelectorAll("input:not([type=hidden]):not([disabled]), .p-dropdown:not(.p-disabled), .p-selectbutton .p-button:not(.p-disabled), [data-navgroup] button:not([disabled])")].filter((el) => el.offsetParent !== null);
     const out = []; const seen = new Set();
-    for (const el of nodes) { const sb = el.closest(".p-selectbutton"); if (sb) { if (seen.has(sb)) continue; seen.add(sb); } out.push(el); }
+    for (const el of nodes) {
+      const group = el.closest(".p-selectbutton, [data-navgroup]");
+      if (group) {
+        if (seen.has(group)) continue;
+        seen.add(group);
+        // Land on the option that is ALREADY chosen, not on the first one. Enter both activates the
+        // focused button and advances, so arriving on option 1 would quietly overwrite the category
+        // that came from the patient's own record.
+        const chosen = group.querySelector('[aria-checked="true"]');
+        out.push(chosen && chosen.offsetParent !== null ? chosen : el);
+        continue;
+      }
+      out.push(el);
+    }
     return out;
   };
   const move = (dir) => {
@@ -151,8 +193,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     const a = document.activeElement;
     let idx = items.indexOf(a);
     if (idx === -1) {
-      const c = a?.closest?.(".p-selectbutton, .p-dropdown");
-      if (c) idx = items.findIndex((x) => x === c || c.contains(x) || x.closest?.(".p-selectbutton, .p-dropdown") === c);
+      const c = a?.closest?.(".p-selectbutton, .p-dropdown, [data-navgroup]");
+      if (c) idx = items.findIndex((x) => x === c || c.contains(x) || x.closest?.(".p-selectbutton, .p-dropdown, [data-navgroup]") === c);
     }
     if (idx === -1) return false;
     const n = idx + dir;
@@ -172,14 +214,16 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
 
   useEffect(() => { (async () => { const o = await getAllOpds(0, 50, "name", 1, ""); setOpds((o?.opds || []).filter((x) => x.status !== "inactive")); })(); /* eslint-disable-next-line */ }, []);
   useEffect(() => { (async () => { const r = await getAllPatients(0, 20, "patient_id", -1, debounced || ""); setResults(r?.patients || []); })(); /* eslint-disable-next-line */ }, [debounced]);
-  // Default the patient type to "Civil" (or the first configured type) for a new registration.
+  // A returning patient keeps the category from their record (set in pickExisting) — it is only
+  // defaulted to "Civil" when nobody has one yet: a new registration, or an old record saved before
+  // categories existed.
   useEffect(() => {
-    if (!existing && !form.patientType && patientTypes.length) {
+    if (!form.patientType && patientTypes.length) {
       const def = patientTypes.find((t) => /civil/i.test(t.name)) || patientTypes[0];
       if (def) set({ patientType: def.name });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [patientTypes, form.patientType, existing]);
+  }, [patientTypes, form.patientType]);
   // Unknown / unidentified emergency patient — fills the name so the ticket can still print.
   const toggleUnknown = (on) => {
     if (on) set({ unknown: true, name: form.name.trim() || "Unknown / Unidentified" });
@@ -194,20 +238,61 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
 
   const selectedType = patientTypes.find((t) => t.name === form.patientType);
   const needsCard = !!selectedType?.requiresCard;
+  // A category any part of whose bill can land on a card scheme. Those are the visits where "is the
+  // card active?" changes who pays, so the desk must answer it before it can take the money.
+  const billsProgramme = (type) => !!type && SERVICE_KEYS.some((k) => isCardPays(ruleFor(type, k).method));
+  const needsCardStatus = !isEmergency && needsCard && billsProgramme(selectedType);
   const selectedSpecialty = specialtyTypes.find((x) => x.name === form.specialtyName);
   // Laboratory: the selected tests (with prices) and their sum.
-  const selectedTests = labTests.filter((t) => (form.tests || []).includes(t.name)).map((t) => ({ name: t.name, price: Number(t.price) || 0 }));
+  // Keep the catalogue entry's id on each picked test: it is what matches a special price, and it
+  // survives the test being renamed later.
+  const selectedTests = labTests
+    .filter((t) => (form.tests || []).includes(t.name))
+    .map((t) => ({ id: t.id, name: t.name, price: Number(t.price) || 0 }));
   const testsTotal = selectedTests.reduce((s, t) => s + t.price, 0);
+  // Has this desk been told WHAT it is selling? Nothing can be priced or printed until it has.
+  // Declared AFTER selectedTests on purpose: reading it above its own declaration is a temporal-dead-zone
+  // crash, and it only fires on the Laboratory desk, which is the one place the value is not constant.
+  const hasServiceChoice = isSpecialist ? !!form.specialtyName : isLaboratory ? selectedTests.length > 0 : true;
   const labFiltered = labTests.filter((t) => !testSearch.trim() || (t.name || "").toLowerCase().includes(testSearch.trim().toLowerCase()));
   const toggleTest = (name) => set({ tests: (form.tests || []).includes(name) ? form.tests.filter((x) => x !== name) : [...(form.tests || []), name] });
   const specFiltered = specialtyTypes.filter((x) => !specSearch.trim() || (x.name || "").toLowerCase().includes(specSearch.trim().toLowerCase()));
   // Add the one-time registration fee only for a NEW patient at a private hospital.
   const regFee = isPrivate && !existing ? registrationFee : 0;
   const generalBase = isPrivate ? consultationFee : opdFee;
-  const fee = isEmergency ? 0
+  // The list price of what this desk is selling, BEFORE the patient's category is applied.
+  const baseAmount = isEmergency ? 0
     : isSpecialist ? Number(selectedSpecialty?.fee || 0)
       : isLaboratory ? testsTotal
         : (generalBase + regFee);
+  // The category's rule for THIS desk (Civil pays in full, Health Card / Government Employee is program-paid, …).
+  // Specialist & Laboratory price ITEM BY ITEM: an exempt category can still be charged for a single
+  // specialty or test the Super Admin marked as an exception.
+  // General OPD answers to the hospital rule (everyone pays the OPD fee), not to the category — the
+  // desk must preview exactly what the server will price, or the slip contradicts the screen.
+  const ruleAtDesk = (type) => (deskService === "general" ? opdRuleFor(settings, type) : deskService ? ruleFor(type, deskService) : null);
+  const serviceRule = ruleAtDesk(selectedType);
+  const billingRule = isSpecialist ? ruleForItem(selectedType, "specialist", selectedSpecialty || form.specialtyName) : serviceRule;
+  // A card only pays if the scheme will honour it. An inactive card is not a refusal to treat: the
+  // patient pays today and the hospital recovers it for them, so the amount moves from the programme
+  // column into cash — exactly as the server will price it.
+  const cardStatus = form.cardStatus || "unknown";
+  // Every desk prices into the same line shape, so one settlement covers all of them. Laboratory is
+  // priced test by test — an exempt category can still owe for a single excepted test.
+  const testLines = isLaboratory ? priceItems(selectedType, "laboratory", selectedTests, cardStatus) : [];
+  const lines = isEmergency ? []
+    : isLaboratory ? testLines
+      : [{ name: desk.opdName, ...priceLine(baseAmount, billingRule, cardStatus) }];
+  // programme = what a card scheme is billed · collected = cash actually taken at this desk.
+  const { programme, collected, recovery, total: fee, method: paymentMethod, status: paymentStatus } = settle(lines, form.tender);
+  // What the category took off the list price — kept on the transaction for reporting.
+  const feeDiscount = Math.max(0, baseAmount - fee);
+  const isProgramPaid = programme > 0;
+  // True when the selected tender came from this patient's own record rather than the default.
+  const tenderFromRecord = !!existing && isTenderMethod(existing.lastPaymentMethod) && existing.lastPaymentMethod === form.tender;
+  // Lab bills can be mixed — some tests scheme-billed or waived, others charged by an exception.
+  const chargedLines = testLines.filter((l) => l.collected > 0);
+  const exemptLines = testLines.filter((l) => l.collected === 0);
   const shownAge = ageMode === "dob" ? ageFromDob(form.dob) : form.age;
 
   const phoneOk = !form.phone.trim() || isValidPkPhone(form.phone);
@@ -217,11 +302,19 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const missing = [];
   if (searchOnly) {
     if (!existing) missing.push("select the patient");
+    // Specialist & Laboratory bill by category too, so the type (and its card #) is required here as
+    // well — it arrives pre-filled from the patient's record and can be corrected on the spot.
+    else {
+      if (!selectedType) missing.push("patient type");
+      if (needsCard && !form.cardNumber.trim()) missing.push(`${cardFieldLabel(selectedType)}`);
+    }
   } else {
     if (!form.name.trim()) missing.push("patient name");
-    if (!isEmergency && !form.patientType) missing.push("patient type");
-    if (!isEmergency && needsCard && !form.cardNumber.trim()) missing.push(`${form.patientType || "card"} number`);
+    if (!isEmergency && !selectedType) missing.push("patient type");
+    if (!isEmergency && needsCard && !form.cardNumber.trim()) missing.push(`${cardFieldLabel(selectedType)}`);
   }
+  // Never guessed: whether the card is active decides whether this patient hands over money today.
+  if (needsCardStatus && !form.cardStatus) missing.push("whether the card is active");
   if (isSpecialist && !form.specialtyName) missing.push("a specialty");
   if (isLaboratory && selectedTests.length === 0) missing.push("at least one test");
   if (isEmergency && !form.level) missing.push("triage level");
@@ -251,10 +344,23 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       ...f,
       name: p.name || "", father: p.fatherHusbandName || "", cnic: p.cnic || "", gender: p.gender || "",
       age: p.age ?? null, dob: p.dob ? new Date(p.dob) : null, phone: p.phone || "",
-      district: p.location?.district || "", patientType: p.patientType || "", cardNumber: p.cardNumber || "",
+      district: p.location?.district || "",
+      // Auto-select the category the patient was last registered under — but only if it is still a
+      // configured one (a retired category, e.g. the old "Free", falls back to the default; the retired
+      // "Service Card" resolves to "Government Employee", which now carries the service card).
+      patientType: resolvePatientTypeName(patientTypes, p.patientType),
+      cardNumber: p.cardNumber || "",
       cardHolderName: p.cardHolderName || "", cardHolderRelation: p.cardHolderRelation || "",
+      // The last answer, offered again — the desk still confirms it against the card in their hand.
+      cardStatus: p.cardStatus === "active" || p.cardStatus === "inactive" ? p.cardStatus : "",
+      // Open on how this patient last paid — a regular card payer should not have to pick it again.
+      tender: isTenderMethod(p.lastPaymentMethod) ? p.lastPaymentMethod : "cash",
+      paymentRef: p.lastPaymentRef || "",
     }));
     setAgeMode(p.dob ? "dob" : "age");
+    // The only thing left to decide at a Specialist / Laboratory desk is WHAT the patient is here for,
+    // so ask it straight away instead of leaving the desk to find the control.
+    if ((isSpecialist || isLaboratory) && !(isSpecialist ? form.specialtyName : (form.tests || []).length)) setServicesOpen(true);
     loadHistory(p); // the concise side box + the "Show record" dialog read from this
   };
 
@@ -314,6 +420,10 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       patientType: form.patientType, cardNumber: needsCard ? form.cardNumber.trim() : "",
       cardHolderName: needsCard ? form.cardHolderName.trim() : "",
       cardHolderRelation: needsCard ? form.cardHolderRelation.trim() : "",
+      // Only written when the desk actually looked at a card — otherwise the record keeps its answer.
+      ...(needsCardStatus && form.cardStatus ? { cardStatus: form.cardStatus } : {}),
+      // Remembered so the next visit opens on how they actually pay, instead of asking again.
+      ...(collected > 0 ? { lastPaymentMethod: form.tender, lastPaymentRef: form.paymentRef.trim() } : {}),
     };
   };
   const collectFor = async (patientId) => {
@@ -322,8 +432,25 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       category: buildCategory(),
       opd: deskOpd ? { id: deskOpd._id, name: deskOpd.name } : null,
       doctor: isSpecialist && form.doctorName.trim() ? { name: form.doctorName.trim() } : null,
-      fee: { base: isLaboratory ? 0 : fee, tests: isLaboratory ? selectedTests : [], discount: 0, total: fee },
-      paymentMethod: "cash", paymentStatus: isEmergency ? "free" : "paid",
+      fee: {
+        base: isLaboratory ? 0 : baseAmount,
+        tests: isLaboratory ? selectedTests : [],
+        discount: feeDiscount,
+        total: fee,
+      },
+      // The tender is the desk's to choose; the server still decides every amount.
+      paymentMethod: collected > 0 ? form.tender : paymentMethod,
+      paymentRef: collected > 0 && form.tender !== "cash" ? form.paymentRef.trim() : "",
+      paymentStatus,
+      // Carry the card whenever the scheme is billed OR the patient fronted the money for an inactive
+      // one: both raise a claim, and the second one owes the patient a refund when it is paid.
+      healthCard: (isProgramPaid || recovery > 0) && form.cardNumber.trim()
+        ? {
+          number: form.cardNumber.trim(),
+          beneficiary: form.cardHolderName.trim() || form.name.trim(),
+          status: form.cardStatus || undefined,
+        }
+        : null,
       emergencyLevel: isEmergency ? form.level : undefined,
       ...(isEmergency ? {
         arrivalMode: form.arrivalMode || "",
@@ -335,7 +462,11 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
         isUnknown: !!form.unknown,
       } : {}),
     });
-    setSaved(r?.transaction || null);
+    const txn = r?.transaction || null;
+    setSaved(txn);
+    // Saved → printed → cleared, in one press. See printAndFinish.
+    if (txn) await printAndFinish(txn);
+    return txn;
   };
   const createThenCollect = async () => { const id = (await createPatient(buildPatientPayload()))?.patient?._id; await collectFor(id); };
   const toastErr = (error) => showGlobalToast({ severity: "error", summary: "Error", detail: error?.response?.data?.message || "Could not save the patient.", life: 3500 });
@@ -372,11 +503,94 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const createNewSamePhone = async () => { setPhoneMatches(null); try { await createThenCollect(); } catch (e) { toastErr(e); } };
 
   const resetAll = () => { setSaved(null); setForm(emptyForm); setExisting(null); setSearch(""); setAgeMode("age"); setHistory(null); setShowRecord(false); focusName(); };
+  /**
+   * "Done" CLEARS THE DESK IMMEDIATELY — it does not wait on the server.
+   *
+   * The visit, the fee and the slip are already saved by the time this button exists; all that is left
+   * is the handover stamp (`handedOver` / `handedOverAt` / `handedOverBy`), which records that the
+   * printed slip reached the patient. That is bookkeeping — nothing on this screen depends on it and
+   * the next patient is already at the counter. Making the receptionist watch a second spinner for it
+   * was the desk waiting on an audit field.
+   *
+   * It is still reported when it fails. `markReceived` swallows its error and returns null, so without
+   * this check a missing handover stamp would be invisible — the visit would look complete in the
+   * ledger and unhanded in the queue, with nobody told why.
+   */
   const handleDone = async () => {
     if (!saved?._id) { resetAll(); return; }
+    const id = saved._id;
+    const who = saved.patient_name || "The visit";
+    const ref = saved.receiptNumber || "";
+    resetAll();
+    const res = await markReceived(id);
+    if (!res) {
+      showGlobalToast({
+        severity: "warn",
+        summary: "Handover not recorded",
+        detail: `${who}'s visit and fee are saved${ref ? ` (${ref})` : ""} — only the “slip handed over” mark failed. The queue may still show it as waiting.`,
+        life: 6000,
+      });
+    }
+  };
+
+  /**
+   * PRINTING IS WHAT COMMITS THE VISIT — and the print module stays open afterwards.
+   *
+   * Pressing the button writes the record and sends the slip in one go, so nothing is saved by a form
+   * that was abandoned half-typed (that is what Cancel is for). But the desk is NOT cleared behind it:
+   * the print module stays on screen with the saved slip, because the printer is the least reliable
+   * part of this desk. A slip that jams, tears, prints faint, or goes to the wrong tray needs to be
+   * reprinted from the same screen, without hunting for the patient again.
+   *
+   * "Done" is what closes it and clears the desk for the next patient.
+   *
+   * The print is fired from the SAVED transaction (never the preview): only the saved record carries
+   * the receipt number and token that the patient's slip must show.
+   */
+  const printAndFinish = async (txn) => {
+    if (!txn?._id) return;
     setDoneBusy(true);
-    try { await markReceived(saved._id); showGlobalToast({ severity: "success", summary: "Recorded", detail: "Registration recorded.", life: 2500 }); }
-    finally { setDoneBusy(false); resetAll(); }
+    try {
+      // Let the offscreen slip render with the saved record before asking the browser to print it.
+      await new Promise((r) => setTimeout(r, 50));
+      const printed = await printTransactionSlip(txn, settings, {
+        htmlEl: printRef.current,
+        onFallbackWarn: () => showGlobalToast({
+          severity: "warn", summary: "Thermal print unavailable",
+          detail: "Fell back to page printing — the slip may not format correctly.", life: 5000,
+        }),
+      });
+      setLastSlip(txn);   // also reachable later, once this one has been closed with Done
+      showGlobalToast({
+        severity: printed ? "success" : "warn",
+        summary: printed ? "Registered & printed" : "Registered — not printed",
+        detail: printed
+          ? `${txn.patient_name || "Patient"} · ${txn.receiptNumber || ""}`
+          : "The visit is saved. Use Print in the window to try again.",
+        life: printed ? 2500 : 6000,
+      });
+    } catch (e) {
+      // The visit IS saved at this point — say so, and leave the module open on its slip.
+      setLastSlip(txn);
+      showGlobalToast({
+        severity: "warn", summary: "Saved, but not printed",
+        detail: `${txn.receiptNumber || "The visit"} was recorded. Use Print in the window to try again.`,
+        life: 6000,
+      });
+    } finally { setDoneBusy(false); }
+  };
+
+  /** Clear the desk without writing anything. Confirmed only when there is something to lose. */
+  const handleCancel = () => {
+    const dirty = !!(form.name.trim() || form.phone.trim() || form.cnic.trim() || existing || (form.tests || []).length || form.specialtyName);
+    if (!dirty) { resetAll(); return; }
+    confirmDialog({
+      header: "Clear this patient?",
+      icon: "pi pi-exclamation-triangle",
+      message: "Nothing has been saved yet. The form will be cleared and no visit, fee or token will be recorded.",
+      acceptLabel: "Clear form", rejectLabel: "Keep editing", acceptClassName: "p-button-danger",
+      accept: resetAll,
+    });
   };
 
   const patientOptions = results.map((p) => ({ label: `${p.name}${p.patient_id ? ` — ${p.patient_id}` : ""}${p.phone ? ` — ${p.phone}` : ""}`, value: p._id, _p: p }));
@@ -396,30 +610,118 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     category: buildCategory(), opd: { name: deskOpd?.name || desk.opdName },
     doctor: isSpecialist && pForm.doctorName ? { name: pForm.doctorName } : null,
     emergencyLevel: isEmergency ? pForm.level : null,
-    fee: { base: isLaboratory ? 0 : fee, tests: isLaboratory ? selectedTests : [], discount: 0, total: fee },
+    fee: { base: isLaboratory ? 0 : baseAmount, tests: isLaboratory ? selectedTests : [], discount: feeDiscount, total: fee },
+    paymentMethod, paymentStatus,
     ...(isEmergency ? {
       arrivalMode: pForm.arrivalMode, broughtByName: pForm.broughtName, broughtByRelation: pForm.broughtRelation,
       isMLC: pForm.mlc, mlcStation: pForm.mlcStation, mlcRef: pForm.mlcRef,
     } : {}),
     grandTotal: fee, createdAt: new Date().toISOString(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [pForm, ageMode, needsCard, existing, deskOpd, desk, isSpecialist, isEmergency, isLaboratory, fee, testsTotal]);
+  }), [pForm, ageMode, needsCard, existing, deskOpd, desk, isSpecialist, isEmergency, isLaboratory, fee, baseAmount, feeDiscount, paymentMethod, paymentStatus, testsTotal]);
   const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
   const submitLabel = (searchOnly ? "Collect & Print " : (existing ? "Update & Print " : "Register & Print "))
     + (isEmergency ? "Sheet" : isLaboratory ? "Lab Receipt" : "Ticket");
 
-  // Amount-to-collect panel (Specialist fee, Laboratory tests total, or Private General consultation + reg).
-  const amountValue = isSpecialist ? (form.specialtyName ? pkr(fee) : "Select specialty")
-    : isLaboratory ? (selectedTests.length ? pkr(fee) : "Select tests")
-      : pkr(fee);
-  const amountNode = (isSpecialist || isLaboratory || (isPrivate && !isEmergency)) ? (
-    <div className="rounded-lg px-4 py-2.5" style={{ background: "#fff", border: "1px solid #bfdbfe" }}>
+  /**
+   * ONE ACTION BAR, used wherever the layout puts it — printing is the commit, cancelling costs
+   * nothing, and the last slip stays one click away in case the printer ate it.
+   */
+  const actionBar = (
+    <div className="flex items-center gap-2">
+      <Button ref={submitRef} label={submitLabel} icon="pi pi-print" size="large" className="flex-1"
+        loading={patientBusy || feeBusy || doneBusy} disabled={!canSubmit} onClick={handleSubmit} />
+      <Button label="Cancel" icon="pi pi-times" size="large" outlined severity="secondary"
+        disabled={patientBusy || feeBusy || doneBusy} onClick={handleCancel} tooltip="Clear without saving"
+        tooltipOptions={{ position: "top" }} />
+      {lastSlip && (
+        <Button icon="pi pi-replay" size="large" outlined severity="secondary" onClick={() => setShowLast(true)}
+          tooltip={`Reprint ${lastSlip.receiptNumber || "last slip"}`} tooltipOptions={{ position: "top" }} />
+      )}
+    </div>
+  );
+
+  // Amount-to-collect panel — the list price, what the patient's category does to it, and what the
+  // desk actually takes. Shown on every billed desk so an exemption is never a silent surprise.
+  const amountValue = isSpecialist && !form.specialtyName ? "Select specialty"
+    : isLaboratory && !selectedTests.length ? "Select tests"
+      : pkr(collected);
+  const amountNode = !isEmergency ? (
+    <div className="rounded-lg px-4 py-2.5" style={{ background: "#fff", border: `1px solid ${feeDiscount > 0 || programme > 0 ? "#bbf7d0" : "#bfdbfe"}` }}>
       <div className="flex items-center justify-between">
         <span className="text-sm font-semibold text-gray-600 flex items-center gap-2"><i className="pi pi-money-bill" style={{ color: "#2563eb" }} /> Amount to collect</span>
-        <span className="text-2xl font-extrabold" style={{ color: "#2563eb" }}>{amountValue}</span>
+        <span className="text-2xl font-extrabold" style={{ color: collected === 0 && baseAmount > 0 ? "#15803d" : "#2563eb" }}>{amountValue}</span>
       </div>
+      {/* The scheme's share is a receivable, not a discount — it is shown as its own line. */}
+      {programme > 0 && (
+        <div className="flex items-center justify-between text-xs mt-1">
+          <span className="font-medium flex items-center gap-1.5" style={{ color: "#0369a1" }}>
+            <i className="pi pi-id-card" /> {form.patientType} pays this — take no cash{form.cardNumber.trim() ? ` · Card ${form.cardNumber.trim()}` : ""}
+          </span>
+          <span className="font-bold" style={{ color: "#0369a1" }}>{pkr(programme)}</span>
+        </div>
+      )}
+      {/* Cash the patient only fronted because their card was not active — the hospital owes it back
+          once the scheme pays, so the desk says so out loud rather than letting them think it is a fee. */}
+      {recovery > 0 && (
+        <div className="flex items-center justify-between text-xs mt-1">
+          <span className="font-medium flex items-center gap-1.5" style={{ color: "#b45309" }}>
+            <i className="pi pi-replay" /> Card not active — refundable once the programme pays
+          </span>
+          <span className="font-bold" style={{ color: "#b45309" }}>{pkr(recovery)}</span>
+        </div>
+      )}
+      {/* How the category changed the price (a real waiver — nobody is billed) */}
+      {feeDiscount > 0 && (
+        <div className="flex items-center justify-between text-xs mt-1">
+          <span className="font-medium" style={{ color: "#15803d" }}>
+            {form.patientType} · {isLaboratory ? "discount applied" : describeRule(billingRule)}
+          </span>
+          <span className="text-gray-500">{pkr(baseAmount)} − {pkr(feeDiscount)}</span>
+        </div>
+      )}
+      {/* Lines the category covers vs lines an exception still charges — the desk must not guess. */}
+      {isLaboratory && chargedLines.length > 0 && exemptLines.length > 0 && (
+        <div className="text-xs mt-1" style={{ color: "#b45309" }}>
+          <i className="pi pi-exclamation-circle mr-1" />
+          {exemptLines.length} test{exemptLines.length === 1 ? "" : "s"} covered by the card · take cash only for {chargedLines.map((l) => l.name).join(", ")}
+        </div>
+      )}
+      {isSpecialist && form.specialtyName && fee > 0 && ruleFor(selectedType, "specialist").mode === "free" && (
+        <div className="text-xs mt-1" style={{ color: "#b45309" }}>
+          <i className="pi pi-exclamation-circle mr-1" />
+          {form.patientType} is otherwise free — {form.specialtyName} is a charged exception.
+        </div>
+      )}
       {isLaboratory && selectedTests.length > 0 && (
-        <div className="text-xs text-gray-500 mt-1 text-right">{selectedTests.length} test(s) selected</div>
+        <div className="text-xs text-gray-500 mt-1 text-right">
+          {selectedTests.length} test(s) selected · list {pkr(testsTotal)}
+        </div>
+      )}
+
+      {/* HOW the patient hands it over. Only shown when there is actually cash to take — a visit the
+          card covers has nothing to tender. It opens on however this patient last paid. */}
+      {collected > 0 && (
+        <div className="mt-2 pt-2" style={{ borderTop: "1px dashed #e5e7eb" }}>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="text-xs font-semibold text-gray-600">Paying by</span>
+            {tenderFromRecord && (
+              <span className="text-[11px] font-medium flex items-center gap-1" style={{ color: "#0369a1" }}>
+                <i className="pi pi-history" /> as last time
+              </span>
+            )}
+          </div>
+          <SelectButton value={form.tender} options={TENDER_METHODS} optionLabel="label" optionValue="value"
+            onChange={(e) => e.value && set({ tender: e.value, paymentRef: e.value === "cash" ? "" : form.paymentRef })}
+            pt={{ root: { className: "grid grid-cols-4 gap-1" }, button: { className: "justify-center text-center py-1.5 text-xs leading-tight" } }} />
+          {form.tender !== "cash" && (
+            <div className="mt-1.5">
+              <InputText value={form.paymentRef} onChange={(e) => set({ paymentRef: e.target.value })}
+                placeholder={form.tender === "card" ? "Card slip / approval no. (last 4 digits only)" : "Transfer / transaction reference"}
+                className="w-full" style={{ padding: "0.3rem 0.55rem", fontSize: "0.8rem" }} maxLength={40} />
+            </div>
+          )}
+        </div>
       )}
       {!isSpecialist && !isLaboratory && isPrivate && regFee > 0 && (
         <div className="text-xs text-gray-500 mt-1 text-right">Consultation {pkr(consultationFee)} + Registration {pkr(regFee)}</div>
@@ -440,6 +742,276 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const fFull = sideOpen ? "col-span-3" : "col-span-4"; // whole row (Patient Type, MLC, card number)
   const fWide = "col-span-1";  // one cell — the grid is wide, so a single cell is a comfortable field
   const fPair = "col-span-2";  // two cells, for controls with several side-by-side options
+
+  // ===== Patient category + card details =====
+  // Every billed desk needs these — General/Emergency capture them with the rest of the patient's
+  // details, Specialist & Laboratory inherit them from the record and may correct them. Card details
+  // live on the PATIENT, so a card entered once is pre-filled at every desk, on every later visit.
+  // The record's category as it maps onto today's configured list (a legacy "Service Card" record reads
+  // as "Government Employee"), so both the badge and the card-details carry-over below still recognise it.
+  const recordType = resolvePatientTypeName(patientTypes, existing?.patientType);
+  const typeFromRecord = !!recordType && recordType === form.patientType;
+
+  /** Choose a category. Switching clears card details unless the record already holds that card. */
+  const pickType = (name) => {
+    if (!name) return;
+    const next = patientTypes.find((t) => t.name === name);
+    const keep = next?.requiresCard && recordType === name;
+    set({
+      patientType: name,
+      cardNumber: keep ? (existing.cardNumber || "") : "",
+      cardHolderName: keep ? (existing.cardHolderName || "") : "",
+      cardHolderRelation: keep ? (existing.cardHolderRelation || "") : "",
+      cardStatus: keep && (existing.cardStatus === "active" || existing.cardStatus === "inactive") ? existing.cardStatus : "",
+    });
+  };
+
+  /**
+   * ← → move between the options, matching what the SelectButton used to do — this desk is worked by
+   * keyboard, so losing that would be a step backwards however tidy the list looks.
+   */
+  const onTypeKeys = (e) => {
+    const names = patientTypes.map((t) => t.name);
+    if (!names.length) return;
+    const group = e.currentTarget;
+    const focusOption = (name) => setTimeout(() => group.querySelectorAll("button")[names.indexOf(name)]?.focus?.(), 0);
+
+    // 1-9 picks that option outright — the fastest path once a receptionist knows the order, which is
+    // why the number is printed on the tile.
+    if (/^[1-9]$/.test(e.key)) {
+      const pick = names[Number(e.key) - 1];
+      if (!pick) return;
+      e.preventDefault();
+      e.stopPropagation();
+      pickType(pick);
+      focusOption(pick);
+      return;
+    }
+
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    e.stopPropagation();
+    const at = Math.max(0, names.indexOf(form.patientType));
+    const next = names[(at + (e.key === "ArrowRight" ? 1 : names.length - 1)) % names.length];
+    pickType(next);
+    focusOption(next);
+  };
+  const cardOnFile = !!existing?.cardNumber && existing.cardNumber === form.cardNumber;
+  const identityFields = (
+    <>
+              {/* Key fields span the full width for an easy top-to-bottom flow */}
+              <div className={`flex flex-col gap-1.5 ${fWide}`}>
+                <div className="flex items-center justify-between">
+                  <label className={label}>Patient Name *</label>
+                  {isEmergency && (
+                    <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 cursor-pointer">
+                      <InputSwitch checked={form.unknown} onChange={(e) => toggleUnknown(e.value)} /> Unknown / Unidentified
+                    </label>
+                  )}
+                </div>
+                <InputText ref={nameRef} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Full name" className="w-full" style={bigInput} disabled={form.unknown} />
+              </div>
+              <div className={`flex flex-col gap-1.5 ${fWide}`}>
+                <label className={label}>Father / Husband Name</label>
+                <InputText value={form.father} onChange={(e) => set({ father: e.target.value })} placeholder="Father / husband name" className="w-full" style={bigInput} />
+              </div>
+
+              <div className={`flex flex-col gap-1.5 ${fWide}`}>
+                <label className={label}>Sex</label>
+                <SelectButton value={form.gender} options={SEX_OPTIONS} onChange={(e) => set({ gender: e.value })}
+                  pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5" } }} />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className={label}>Phone <span className="text-gray-400 font-normal">(optional)</span></label>
+                <InputText value={form.phone} onChange={(e) => set({ phone: formatPkPhone(e.target.value) })} inputMode="numeric" placeholder="03XX-XXXXXXX" className="w-full"
+                  style={{ ...bigInput, ...(form.phone.trim() && !isValidPkPhone(form.phone) ? { borderColor: "#ef4444" } : {}) }} />
+                {form.phone.trim() && !isValidPkPhone(form.phone) ? <small className="text-red-500">Enter an 11-digit mobile, e.g. 0300-1234567</small> : null}
+              </div>
+
+              <div className={`flex flex-col gap-1.5 ${fWide}`}>
+                <label className={label}>CNIC <span className="text-gray-400 font-normal">(optional)</span></label>
+                <InputText value={form.cnic} onChange={(e) => set({ cnic: e.target.value })} keyfilter={/[\d-]/} placeholder="99999-9999999-9" className="w-full" style={bigInput} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className={label}>District</label>
+                {/* Editable: pick a listed district, or just type any other place if it isn't in the list. */}
+                <Dropdown value={form.district} options={DISTRICTS.map((d) => ({ label: d, value: d }))}
+                  onChange={(e) => set({ district: e.value })} editable placeholder="Select or type" showClear className="w-full" pt={{ input: { style: bigInput } }} />
+              </div>
+
+              <div className={`flex flex-col gap-1.5 ${fPair}`}>
+                <div className="flex items-center justify-between">
+                  <label className={label}>Age</label>
+                  <SelectButton value={ageMode} options={AGE_MODES} onChange={(e) => e.value && setAgeMode(e.value)} allowEmpty={false} pt={{ button: { className: "py-1 px-3 text-xs" } }} />
+                </div>
+                {ageMode === "age" ? (
+                  <InputNumber value={form.age} onValueChange={(e) => set({ age: e.value ?? null })} min={0} max={150} placeholder="Years" className="w-full" inputClassName="w-full" inputStyle={bigInput} />
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Calendar value={form.dob} onChange={(e) => set({ dob: e.value })} dateFormat="dd/mm/yy" showIcon maxDate={new Date()} monthNavigator yearNavigator yearRange="1900:2035" placeholder="Birth date" readOnlyInput className="flex-1" inputStyle={bigInput} />
+                    {/* Auto-calculated age, shown in digits the moment a date is picked. */}
+                    <span className="shrink-0 inline-flex items-center gap-1.5 rounded-md px-3 py-2.5 text-base font-extrabold whitespace-nowrap"
+                      style={{ background: shownAge != null ? "#eff6ff" : "#f1f5f9", color: shownAge != null ? "#2563eb" : "#94a3b8" }}>
+                      <i className="pi pi-calculator" style={{ fontSize: "0.8rem" }} />
+                      {shownAge != null ? `${shownAge} yrs` : "-- yrs"}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Patient category (+ card details when the category is a card programme) */}
+    </>
+  );
+
+  const categoryFields = (
+    <>
+      <div className={`flex flex-col gap-1.5 ${fFull}`}>
+        <div className="flex items-center justify-between flex-wrap gap-x-2">
+          <label className={label}>
+            Patient Type {isEmergency ? <span className="text-gray-400 font-normal">(optional)</span> : "*"}
+            <span className="ml-1.5 font-normal text-gray-400">— press 1-{patientTypes.length} or ←/→</span>
+          </label>
+          <div className="flex items-center gap-2">
+            {typeFromRecord && (
+              <span className="text-[11px] font-medium flex items-center gap-1" style={{ color: "#0369a1" }}>
+                <i className="pi pi-history" /> from patient record
+              </span>
+            )}
+          </div>
+        </div>
+        {/* Big, evenly-sized tiles — this is picked on every single registration, so it is worth the
+            room: a large hit target, the name at a size that reads across a desk, and what THAT option
+            costs at THIS desk underneath it. The number in the corner selects it from the keyboard.
+            Still single-select — a patient has exactly one category. */}
+        <div
+          data-navgroup="patientType"
+          className="grid gap-2"
+          style={{ gridTemplateColumns: `repeat(${Math.min(Math.max(patientTypes.length, 1), 4)}, minmax(0, 1fr))` }}
+          onKeyDown={onTypeKeys}
+        >
+          {patientTypes.map((t, i) => {
+            const on = form.patientType === t.name;
+            // What this option would cost at this desk, so the choice is made with the price in view.
+            const optionRule = ruleAtDesk(t);
+            const free = optionRule && (optionRule.mode === "free" || optionRule.method === "health_card");
+            return (
+              <button
+                key={t.name}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => pickType(t.name)}
+                title={`${t.name}${optionRule ? ` — ${describeRule(optionRule)}` : ""}  (press ${i + 1})`}
+                className="relative flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-blue-50"
+                style={{
+                  border: `2px solid ${on ? accent : "#e2e8f0"}`,
+                  background: on ? "#eff6ff" : "#fff",
+                  boxShadow: on ? `0 1px 0 ${accent}22` : "none",
+                }}
+              >
+                <span className="flex items-center justify-center rounded-md shrink-0"
+                  style={{
+                    height: 22, width: 22,
+                    border: `2px solid ${on ? accent : "#cbd5e1"}`,
+                    background: on ? accent : "#fff",
+                  }}>
+                  {on && <i className="pi pi-check text-white" style={{ fontSize: "0.75rem" }} />}
+                </span>
+
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="block font-semibold leading-tight truncate" style={{ fontSize: "0.95rem" }}>{t.name}</span>
+                    {t.requiresCard && (
+                      <i className="pi pi-id-card shrink-0" style={{ fontSize: "0.72rem", color: on ? accent : "#94a3b8" }}
+                        title="Needs a card number" />
+                    )}
+                  </span>
+                  {optionRule && (
+                    <span className="block text-xs font-medium leading-tight mt-0.5"
+                      style={{ color: free ? "#15803d" : "#64748b" }}>
+                      {describeRule(optionRule)}
+                    </span>
+                  )}
+                </span>
+
+                {/* Press the number to pick it — no mouse, no tabbing through the row. */}
+                <span className="absolute font-bold select-none"
+                  style={{ top: 3, right: 6, fontSize: "0.62rem", color: on ? accent : "#cbd5e1" }}>{i + 1}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {needsCard && (
+        <>
+          <div className={`flex flex-col gap-1.5 ${fFull}`}>
+            <div className="flex items-center justify-between">
+              <label className={label}>{cardFieldLabel(selectedType)} *</label>
+              {cardOnFile && <span className="text-[11px] font-medium flex items-center gap-1" style={{ color: "#0369a1" }}><i className="pi pi-check-circle" /> on file</span>}
+            </div>
+            <InputText value={form.cardNumber} onChange={(e) => set({ cardNumber: e.target.value })} placeholder="Card number" className="w-full" style={bigInput} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className={label}>Holder Name</label>
+            <InputText value={form.cardHolderName} onChange={(e) => set({ cardHolderName: e.target.value })} placeholder="Card holder's name" className="w-full" style={bigInput} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className={label}>Relation</label>
+            <InputText value={form.cardHolderRelation} onChange={(e) => set({ cardHolderRelation: e.target.value })} placeholder="e.g. Self, Son, Wife" className="w-full" style={bigInput} />
+          </div>
+          {/* Is the scheme going to honour this card TODAY? It decides who hands over money now, so it
+              is asked as a plain question with the consequence printed underneath — never defaulted. */}
+          {needsCardStatus && (
+            <div className={`flex flex-col gap-1.5 ${fFull}`}>
+              <div className="flex items-center justify-between flex-wrap gap-x-2">
+                <label className={label}>Is the card active? *</label>
+                {form.cardStatus && form.cardStatus === existing?.cardStatus && (
+                  <span className="text-[11px] font-medium flex items-center gap-1" style={{ color: "#0369a1" }}>
+                    <i className="pi pi-history" /> last visit
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { value: "active", label: "Active", icon: "pi pi-check-circle", tint: "#15803d", hint: `${selectedType?.name || "The card"} pays` },
+                  { value: "inactive", label: "Not active", icon: "pi pi-times-circle", tint: "#b45309", hint: "Patient pays now, refunded later" },
+                ].map((opt) => {
+                  const on = form.cardStatus === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => set({ cardStatus: opt.value })}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-blue-50"
+                      style={{ border: `2px solid ${on ? opt.tint : "#e2e8f0"}`, background: on ? `${opt.tint}0f` : "#fff" }}
+                    >
+                      <i className={opt.icon} style={{ color: on ? opt.tint : "#94a3b8" }} />
+                      <span className="min-w-0">
+                        <span className="block font-semibold leading-tight" style={{ fontSize: "0.95rem" }}>{opt.label}</span>
+                        <span className="block text-xs leading-tight mt-0.5" style={{ color: on ? opt.tint : "#64748b" }}>{opt.hint}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {recovery > 0 && (
+                <div className="text-xs flex items-start gap-1.5 mt-0.5" style={{ color: "#b45309" }}>
+                  <i className="pi pi-info-circle" style={{ marginTop: 2 }} />
+                  <span>
+                    Collect <b>{pkr(recovery)}</b> now. The hospital claims it from the {selectedType?.name || "card"} programme
+                    and refunds the patient once it is received — tell them to keep the receipt.
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
 
   return (
     <div ref={screenRef} className="w-full flex flex-col" style={{ height: screenHeight }}>
@@ -479,6 +1051,20 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
         {/* ===== LEFT — the form (full width when the preview is hidden) ===== */}
         <div ref={formRef} onKeyDown={handleKey} className="min-h-0 flex flex-col">
           <div className="card p-4 flex-1 min-h-0 overflow-y-auto">
+            {/* Specialist & Laboratory: search the registered patient, or switch to registering a
+                walk-in / outside referral right here. */}
+            {isReferralDesk && (
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-xs text-gray-500">
+                  {searchOnly ? "Patients are normally registered at the General OPD first." : "Registering a new patient at this desk."}
+                </span>
+                <Button size="small" text className="shrink-0"
+                  icon={searchOnly ? "pi pi-user-plus" : "pi pi-search"}
+                  label={searchOnly ? "Register a new patient" : "Back to patient search"}
+                  onClick={() => { pickExisting(null); setSearch(""); setRegisterNew((v) => !v); focusName(); }} />
+              </div>
+            )}
+
             {/* Patient search — a fixed scrollable box with a top search bar for the search-only desks;
                 a compact dropdown for the register desks (where a new patient is usually being added). */}
             {searchOnly ? (
@@ -509,16 +1095,28 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               </div>
             ) : (
               <>
-                <div className="flex items-center gap-2">
-                  <i className="pi pi-search text-gray-400 text-sm shrink-0" />
-                  <Dropdown value={existing?._id || null} options={patientOptions}
-                    onChange={(e) => pickExisting(patientOptions.find((o) => o.value === e.value)?._p || null)}
-                    filter onFilter={(e) => setSearch(e.filter)}
-                    placeholder="Returning patient? Search by ID or name"
-                    className="flex-1" showClear />
-                  {existing && <Button label="New" icon="pi pi-user-plus" text size="small" onClick={() => pickExisting(null)} />}
-                </div>
-                {existing && <div className="mt-1.5 text-xs font-medium flex items-center gap-1.5" style={{ color: "#1e40af" }}><i className="pi pi-pencil" /> Editing existing patient · {existing.patient_id}</div>}
+                {/* Once a patient IS chosen the search control has done its job — leaving a combo box
+                    holding their name invites a mis-click that swaps the patient mid-registration. It
+                    is replaced by a plain statement of who is loaded, plus the way out. */}
+                {existing ? (
+                  <div className="flex items-center gap-2 rounded-lg border px-3 py-2" style={{ background: "#eff6ff", borderColor: "#bfdbfe" }}>
+                    <i className="pi pi-user" style={{ color: "#1e40af" }} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold truncate">{existing.name}</span>
+                      <span className="block text-xs" style={{ color: "#1e40af" }}>Editing existing patient · {existing.patient_id}</span>
+                    </span>
+                    <Button label="New patient" icon="pi pi-user-plus" text size="small" onClick={() => pickExisting(null)} />
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <i className="pi pi-search text-gray-400 text-sm shrink-0" />
+                    <Dropdown value={null} options={patientOptions}
+                      onChange={(e) => pickExisting(patientOptions.find((o) => o.value === e.value)?._p || null)}
+                      filter onFilter={(e) => setSearch(e.filter)}
+                      placeholder="Returning patient? Search by ID or name"
+                      className="flex-1" showClear />
+                  </div>
+                )}
               </>
             )}
 
@@ -535,6 +1133,10 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                   {existing.patientType ? <span className="text-sm text-gray-500">{existing.patientType}</span> : null}
                   {existing.cnic ? <span className="text-sm text-gray-500">CNIC {existing.cnic}</span> : null}
                   {existing.phone ? <span className="text-sm text-gray-500">{existing.phone}</span> : null}
+                  {/* A wrong age or a missing father's name should be fixable HERE. It used to mean
+                      sending the patient back to the General OPD desk to have it corrected. */}
+                  <Button label="Edit details" icon="pi pi-pencil" size="small" text className="ml-auto"
+                    onClick={() => setEditOpen(true)} />
                 </div>
               ) : (
                 <div className="col-span-full rounded-lg border border-dashed p-4 text-center text-sm text-gray-500">
@@ -543,180 +1145,52 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               ))}
 
               {/* Register desks (General / Emergency): full patient details */}
-              {!searchOnly && (<>
-              {/* Key fields span the full width for an easy top-to-bottom flow */}
-              <div className={`flex flex-col gap-1.5 ${fWide}`}>
-                <div className="flex items-center justify-between">
-                  <label className={label}>Patient Name *</label>
-                  {isEmergency && (
-                    <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 cursor-pointer">
-                      <InputSwitch checked={form.unknown} onChange={(e) => toggleUnknown(e.value)} /> Unknown / Unidentified
-                    </label>
-                  )}
-                </div>
-                <InputText ref={nameRef} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Full name" className="w-full" style={bigInput} disabled={form.unknown} />
-              </div>
-              <div className={`flex flex-col gap-1.5 ${fWide}`}>
-                <label className={label}>Father / Husband Name</label>
-                <InputText value={form.father} onChange={(e) => set({ father: e.target.value })} placeholder="Father / husband name" className="w-full" style={bigInput} />
-              </div>
-              <div className={`flex flex-col gap-1.5 ${fWide}`}>
-                <label className={label}>CNIC <span className="text-gray-400 font-normal">(optional)</span></label>
-                <InputText value={form.cnic} onChange={(e) => set({ cnic: e.target.value })} keyfilter={/[\d-]/} placeholder="99999-9999999-9" className="w-full" style={bigInput} />
-              </div>
-              <div className={`flex flex-col gap-1.5 ${fWide}`}>
-                <label className={label}>Sex</label>
-                <SelectButton value={form.gender} options={SEX_OPTIONS} onChange={(e) => set({ gender: e.value })}
-                  pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5" } }} />
-              </div>
+              {/* The same fields, in both places: rendered inline on the desks that register a
+                  patient, and inside the "Edit details" dialog on the desks that look one up. One
+                  definition, so a field added here appears at every desk automatically. */}
+              {!searchOnly && (<>{identityFields}{categoryFields}</>)}
 
-              {/* District + Phone — the only side-by-side pair */}
-              <div className="flex flex-col gap-1.5">
-                <label className={label}>District</label>
-                {/* Editable: pick a listed district, or just type any other place if it isn't in the list. */}
-                <Dropdown value={form.district} options={DISTRICTS.map((d) => ({ label: d, value: d }))}
-                  onChange={(e) => set({ district: e.value })} editable placeholder="Select or type" showClear className="w-full" pt={{ input: { style: bigInput } }} />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className={label}>Phone <span className="text-gray-400 font-normal">(optional)</span></label>
-                <InputText value={form.phone} onChange={(e) => set({ phone: formatPkPhone(e.target.value) })} inputMode="numeric" placeholder="03XX-XXXXXXX" className="w-full"
-                  style={{ ...bigInput, ...(form.phone.trim() && !isValidPkPhone(form.phone) ? { borderColor: "#ef4444" } : {}) }} />
-                {form.phone.trim() && !isValidPkPhone(form.phone) ? <small className="text-red-500">Enter an 11-digit mobile, e.g. 0300-1234567</small> : null}
-              </div>
-
-              <div className={`flex flex-col gap-1.5 ${fPair}`}>
-                <div className="flex items-center justify-between">
-                  <label className={label}>Age</label>
-                  <SelectButton value={ageMode} options={AGE_MODES} onChange={(e) => e.value && setAgeMode(e.value)} allowEmpty={false} pt={{ button: { className: "py-1 px-3 text-xs" } }} />
-                </div>
-                {ageMode === "age" ? (
-                  <InputNumber value={form.age} onValueChange={(e) => set({ age: e.value ?? null })} min={0} max={150} placeholder="Years" className="w-full" inputClassName="w-full" inputStyle={bigInput} />
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <Calendar value={form.dob} onChange={(e) => set({ dob: e.value })} dateFormat="dd/mm/yy" showIcon maxDate={new Date()} monthNavigator yearNavigator yearRange="1900:2035" placeholder="Birth date" readOnlyInput className="flex-1" inputStyle={bigInput} />
-                    {/* Auto-calculated age, shown in digits the moment a date is picked. */}
-                    <span className="shrink-0 inline-flex items-center gap-1.5 rounded-md px-3 py-2.5 text-base font-extrabold whitespace-nowrap"
-                      style={{ background: shownAge != null ? "#eff6ff" : "#f1f5f9", color: shownAge != null ? "#2563eb" : "#94a3b8" }}>
-                      <i className="pi pi-calculator" style={{ fontSize: "0.8rem" }} />
-                      {shownAge != null ? `${shownAge} yrs` : "-- yrs"}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* Patient Type — roomy 3-column grid of equal cards (2 rows for the default 5–6 types) */}
-              <div className={`flex flex-col gap-1.5 ${fFull}`}>
-                <label className={label}>Patient Type {isEmergency ? <span className="text-gray-400 font-normal">(optional)</span> : "*"}</label>
-                <SelectButton value={form.patientType} options={patientTypes.map((t) => ({ label: t.name, value: t.name }))}
-                  onChange={(e) => e.value && set({ patientType: e.value, cardNumber: "" })}
-                  pt={{
-                    root: { className: "grid grid-cols-3 gap-2" },
-                    button: { className: "justify-center text-center py-3 leading-tight", style: { borderRadius: 8 } },
-                  }} />
-              </div>
-              {needsCard && (
-                <>
-                  <div className={`flex flex-col gap-1.5 ${fFull}`}>
-                    <label className={label}>{form.patientType} Number *</label>
-                    <InputText value={form.cardNumber} onChange={(e) => set({ cardNumber: e.target.value })} placeholder="Card number" className="w-full" style={bigInput} />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <label className={label}>Holder Name</label>
-                    <InputText value={form.cardHolderName} onChange={(e) => set({ cardHolderName: e.target.value })} placeholder="Card holder's name" className="w-full" style={bigInput} />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <label className={label}>Relation</label>
-                    <InputText value={form.cardHolderRelation} onChange={(e) => set({ cardHolderRelation: e.target.value })} placeholder="e.g. Self, Son, Wife" className="w-full" style={bigInput} />
-                  </div>
-                </>
-              )}
-              </>)}
-              {isSpecialist && (
-                <>
-                  <div className={`flex flex-col gap-1.5 ${fPair}`}>
-                    <label className={label}>Specialty *</label>
-                    {/* Fixed scrollable box: top search + a selectable list of specialties (with fees). */}
-                    <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
-                      <div className="p-2" style={{ borderBottom: "1px solid #eef2f6", background: "#f8fafc" }}>
-                        <IconField iconPosition="left" className="w-full block">
-                          <InputIcon className="pi pi-search" />
-                          <InputText value={specSearch} onChange={(e) => setSpecSearch(e.target.value)} placeholder="Search specialty…" className="w-full" />
-                        </IconField>
-                      </div>
-                      <div className="overflow-y-auto" style={{ maxHeight: "13rem" }}>
-                        {specialtyTypes.length === 0 ? (
-                          <div className="p-3 text-sm text-gray-400">No specialties configured — the Super Admin adds them in Hospital Setup.</div>
-                        ) : specFiltered.length === 0 ? (
-                          <div className="p-3 text-sm text-gray-400">No specialty matches “{specSearch}”.</div>
-                        ) : (
-                          specFiltered.map((sp) => {
-                            const on = form.specialtyName === sp.name;
-                            return (
-                              <button key={sp.name} type="button" onClick={() => set({ specialtyName: sp.name })}
-                                className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-blue-50"
-                                style={{ borderBottom: "1px solid #f1f5f9", background: on ? "#eff6ff" : "#fff" }}>
-                                <span className="flex items-center justify-center h-5 w-5 rounded-full shrink-0"
-                                  style={{ border: `1.5px solid ${on ? "#2563eb" : "#cbd5e1"}` }}>
-                                  {on && <span className="h-2.5 w-2.5 rounded-full" style={{ background: "#2563eb" }} />}
-                                </span>
-                                <span className="flex-1 min-w-0 truncate">{sp.name}</span>
-                                <span className="font-semibold shrink-0">{pkr(sp.fee)}</span>
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className={`flex flex-col gap-1.5 ${fWide}`}>
-                    <label className={label}>Doctor Name</label>
-                    <InputText value={form.doctorName} onChange={(e) => set({ doctorName: e.target.value })} placeholder="Available doctor's name" className="w-full" style={bigInput} />
-                  </div>
-                </>
-              )}
-              {isLaboratory && (
+              {/* Specialist & Laboratory bill by category too: the type arrives from the patient's
+                  record, pre-selected, and the desk can correct it before collecting. */}
+              {searchOnly && existing && categoryFields}
+              {/* SPECIALIST / LABORATORY — the choice is made in a DIALOG, not down the page.
+                  These lists are long (every specialty, the whole test catalogue) and inline they
+                  pushed the amount and the action button below the fold: the desk had to scroll to see
+                  what it was charging, and scroll back to take the money. The screen now states only
+                  WHAT WAS CHOSEN; the dialog does the choosing. */}
+              {(isSpecialist || isLaboratory) && (
                 <div className={`flex flex-col gap-1.5 ${fFull}`}>
-                  <label className={label}>Tests * <span className="text-gray-400 font-normal">— prices set by the Super Admin</span></label>
-                  {/* Fixed scrollable box: top search bar + a checkable, scrollable list of tests. */}
-                  <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
-                    <div className="p-2 flex items-center gap-2" style={{ borderBottom: "1px solid #eef2f6", background: "#f8fafc" }}>
-                      <IconField iconPosition="left" className="flex-1">
-                        <InputIcon className="pi pi-search" />
-                        <InputText value={testSearch} onChange={(e) => setTestSearch(e.target.value)} placeholder="Search tests…" className="w-full" />
-                      </IconField>
-                      <span className="text-xs font-semibold text-gray-500 shrink-0 whitespace-nowrap">{selectedTests.length} selected</span>
-                    </div>
-                    <div className="overflow-y-auto" style={{ maxHeight: "15rem" }}>
-                      {labTests.length === 0 ? (
-                        <div className="p-3 text-sm text-gray-400">No tests configured — the Super Admin adds them in Hospital Setup.</div>
-                      ) : labFiltered.length === 0 ? (
-                        <div className="p-3 text-sm text-gray-400">No tests match “{testSearch}”.</div>
+                  <label className={label}>{isSpecialist ? "Specialty *" : "Tests *"}</label>
+                  <button type="button" onClick={() => setServicesOpen(true)}
+                    className="w-full rounded-lg border text-left px-3 py-2.5 flex items-center gap-3 hover:bg-blue-50 transition-colors"
+                    style={{ borderColor: hasServiceChoice ? "#bfdbfe" : "#f59e0b", background: hasServiceChoice ? "#f8fafc" : "#fffbeb" }}>
+                    <i className={isSpecialist ? "pi pi-user-plus" : "pi pi-flask"} style={{ color: hasServiceChoice ? "#2563eb" : "#b45309" }} />
+                    <span className="min-w-0 flex-1">
+                      {hasServiceChoice ? (
+                        <>
+                          <span className="block font-semibold truncate" style={{ fontSize: "0.95rem" }}>
+                            {isSpecialist ? form.specialtyName : `${selectedTests.length} test${selectedTests.length === 1 ? "" : "s"} selected`}
+                          </span>
+                          <span className="block text-xs text-gray-500 truncate">
+                            {isSpecialist
+                              ? (form.doctorName.trim() ? `Dr. ${form.doctorName.trim()}` : "No doctor named")
+                              : selectedTests.map((x) => x.name).join(", ")}
+                          </span>
+                        </>
                       ) : (
-                        labFiltered.map((tst) => {
-                          const on = (form.tests || []).includes(tst.name);
-                          return (
-                            <button key={tst.name} type="button" onClick={() => toggleTest(tst.name)}
-                              className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-blue-50"
-                              style={{ borderBottom: "1px solid #f1f5f9", background: on ? "#eff6ff" : "#fff" }}>
-                              <span className="flex items-center justify-center h-5 w-5 rounded shrink-0"
-                                style={{ border: `1.5px solid ${on ? "#2563eb" : "#cbd5e1"}`, background: on ? "#2563eb" : "#fff" }}>
-                                {on && <i className="pi pi-check text-white" style={{ fontSize: "0.7rem" }} />}
-                              </span>
-                              <span className="flex-1 min-w-0 truncate">{tst.name}</span>
-                              <span className="font-semibold shrink-0">{pkr(tst.price)}</span>
-                            </button>
-                          );
-                        })
+                        <>
+                          <span className="block font-semibold" style={{ fontSize: "0.95rem", color: "#b45309" }}>
+                            {isSpecialist ? "Choose a specialty" : "Choose the tests"}
+                          </span>
+                          <span className="block text-xs" style={{ color: "#b45309" }}>Needed before the slip can print</span>
+                        </>
                       )}
-                    </div>
-                    {selectedTests.length > 0 && (
-                      <div className="flex items-center justify-between px-3 py-2 text-sm font-bold" style={{ borderTop: "1px solid #eef2f6", background: "#f9fafb" }}>
-                        <span>Total ({selectedTests.length})</span><span>{pkr(testsTotal)}</span>
-                      </div>
-                    )}
-                  </div>
+                    </span>
+                    <span className="shrink-0 text-sm font-semibold" style={{ color: "#2563eb" }}>{hasServiceChoice ? "Change" : "Select"}</span>
+                  </button>
                 </div>
               )}
+
               {isEmergency && (
                 <>
                   {/* Both hold several side-by-side options, so they get two grid cells. */}
@@ -769,8 +1243,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
             <div className="shrink-0 mt-2.5 flex flex-col sm:flex-row sm:items-center gap-3">
               {amountNode && <div className="sm:flex-1">{amountNode}</div>}
               <div className={amountNode ? "sm:w-auto sm:min-w-[18rem]" : "sm:max-w-md sm:ml-auto w-full"}>
-                <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full"
-                  loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
+                {actionBar}
                 {missingHint}
               </div>
             </div>
@@ -813,8 +1286,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                 </div>
                 <div className="shrink-0 mt-2.5">
                   {amountNode}
-                  <Button ref={submitRef} label={submitLabel} icon="pi pi-check" size="large" className="w-full mt-2"
-                    loading={patientBusy || feeBusy} disabled={!canSubmit} onClick={handleSubmit} />
+                  <div className="mt-2">{actionBar}</div>
                   {missingHint}
                 </div>
               </div>
@@ -850,13 +1322,197 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       </Dialog>
 
       {/* Patient record — opens automatically when a returning patient is loaded; closable + reopenable. */}
+      {/* The full record. Wider than the side strip on purpose: it carries a paginated visit table and
+          the totals behind it, which a 34rem column could only show four columns of. */}
       <Dialog visible={showRecord && !!existing} onHide={() => setShowRecord(false)} modal dismissableMask draggable={false}
-        style={{ width: "34rem", maxWidth: "96vw" }}
-        header={<span className="flex items-center gap-2"><i className="pi pi-id-card" style={{ color: "#2563eb" }} /> Patient record</span>}>
-        <PatientRecordPanel patient={existing} history={history} loading={historyLoading} bare />
+        style={{ width: "64rem", maxWidth: "96vw" }} contentStyle={{ maxHeight: "80vh" }}
+        header={
+          <span className="flex items-center gap-2">
+            <i className="pi pi-id-card" style={{ color: "#2563eb" }} /> Patient record
+            {existing ? <span className="text-sm font-normal text-gray-500">· {existing.name} ({existing.patient_id})</span> : null}
+          </span>
+        }>
+        <PatientRecordPanel patient={existing} history={history} loading={historyLoading} expanded />
       </Dialog>
 
-      <ReceiptModal visible={!!saved} transaction={saved} title={existing ? "Updated" : "Registered"} onClose={resetAll} onNew={resetAll} onDone={handleDone} doneBusy={doneBusy} />
+
+      {/*
+        THE SERVICE PICKER. Opens by itself the moment a patient is selected or scanned at the
+        Specialist / Laboratory desk, because that is the only thing left to decide there — and closes
+        onto a screen where the amount and the print button are both already in view.
+      */}
+      <Dialog visible={servicesOpen} onHide={() => setServicesOpen(false)} modal draggable={false}
+        style={{ width: "44rem", maxWidth: "96vw" }} contentStyle={{ paddingTop: "0.5rem" }}
+        header={
+          <span className="flex items-center gap-2">
+            <i className={isSpecialist ? "pi pi-user-plus" : "pi pi-flask"} />
+            {isSpecialist ? "Specialty & doctor" : "Laboratory tests"}
+            {existing ? <span className="text-sm font-normal text-gray-500">· {existing.name} ({existing.patient_id})</span> : null}
+          </span>
+        }
+        footer={
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold mr-auto">
+              {isLaboratory ? `${selectedTests.length} selected` : (form.specialtyName || "Nothing chosen")}
+              {fee > 0 ? <span className="ml-2" style={{ color: "#2563eb" }}>{pkr(collected)}</span> : null}
+            </span>
+            <Button label="Done" icon="pi pi-check" onClick={() => setServicesOpen(false)} disabled={!hasServiceChoice} />
+          </div>
+        }>
+        <div className="grid grid-cols-1 gap-3">
+              {isSpecialist && (
+                <>
+                  <div className={`flex flex-col gap-1.5 ${fPair}`}>
+                    <label className={label}>Specialty *</label>
+                    {/* Fixed scrollable box: top search + a selectable list of specialties (with fees). */}
+                    <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
+                      <div className="p-2" style={{ borderBottom: "1px solid #eef2f6", background: "#f8fafc" }}>
+                        <IconField iconPosition="left" className="w-full block">
+                          <InputIcon className="pi pi-search" />
+                          <InputText value={specSearch} onChange={(e) => setSpecSearch(e.target.value)} placeholder="Search specialty…" className="w-full" />
+                        </IconField>
+                      </div>
+                      <div className="overflow-y-auto" style={{ maxHeight: "13rem" }}>
+                        {specialtyTypes.length === 0 ? (
+                          <div className="p-3 text-sm text-gray-400">No specialties configured — the Super Admin adds them in Hospital Setup.</div>
+                        ) : specFiltered.length === 0 ? (
+                          <div className="p-3 text-sm text-gray-400">No specialty matches “{specSearch}”.</div>
+                        ) : (
+                          specFiltered.map((sp) => {
+                            const on = form.specialtyName === sp.name;
+                            // The category's rule for this specialty — an exception can charge it even
+                            // when the category is otherwise exempt.
+                            const spFee = Number(sp.fee) || 0;
+                            const spLine = priceLine(spFee, ruleForItem(selectedType, "specialist", sp));
+                            return (
+                              <button key={sp.name} type="button" onClick={() => set({ specialtyName: sp.name })}
+                                className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-blue-50"
+                                style={{ borderBottom: "1px solid #f1f5f9", background: on ? "#eff6ff" : "#fff" }}>
+                                <span className="flex items-center justify-center h-5 w-5 rounded-full shrink-0"
+                                  style={{ border: `1.5px solid ${on ? "#2563eb" : "#cbd5e1"}` }}>
+                                  {on && <span className="h-2.5 w-2.5 rounded-full" style={{ background: "#2563eb" }} />}
+                                </span>
+                                <span className="flex-1 min-w-0 truncate">{sp.name}</span>
+                                {spLine.collected !== spFee && <span className="text-xs text-gray-400 line-through shrink-0">{pkr(spFee)}</span>}
+                                <span className="font-semibold shrink-0" style={{ color: spLine.programme > 0 ? "#0369a1" : spLine.collected === 0 ? "#15803d" : spLine.collected !== spFee ? "#b45309" : undefined }}>
+                                  {spLine.programme > 0 ? "Card pays" : spLine.collected === 0 ? "Free" : pkr(spLine.collected)}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className={`flex flex-col gap-1.5 ${fWide}`}>
+                    <label className={label}>Doctor Name</label>
+                    <InputText value={form.doctorName} onChange={(e) => set({ doctorName: e.target.value })} placeholder="Available doctor's name" className="w-full" style={bigInput} />
+                  </div>
+                </>
+              )}
+              {isLaboratory && (
+                <div className={`flex flex-col gap-1.5 ${fFull}`}>
+                  <label className={label}>Tests * <span className="text-gray-400 font-normal">— prices set by the Super Admin</span></label>
+                  {/* Fixed scrollable box: top search bar + a checkable, scrollable list of tests. */}
+                  <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
+                    <div className="p-2 flex items-center gap-2" style={{ borderBottom: "1px solid #eef2f6", background: "#f8fafc" }}>
+                      <IconField iconPosition="left" className="flex-1">
+                        <InputIcon className="pi pi-search" />
+                        <InputText value={testSearch} onChange={(e) => setTestSearch(e.target.value)} placeholder="Search tests…" className="w-full" />
+                      </IconField>
+                      <span className="text-xs font-semibold text-gray-500 shrink-0 whitespace-nowrap">{selectedTests.length} selected</span>
+                    </div>
+                    <div className="overflow-y-auto" style={{ maxHeight: "15rem" }}>
+                      {labTests.length === 0 ? (
+                        <div className="p-3 text-sm text-gray-400">No tests configured — the Super Admin adds them in Hospital Setup.</div>
+                      ) : labFiltered.length === 0 ? (
+                        <div className="p-3 text-sm text-gray-400">No tests match “{testSearch}”.</div>
+                      ) : (
+                        labFiltered.map((tst) => {
+                          const on = (form.tests || []).includes(tst.name);
+                          // What THIS patient pays for THIS test — the category rule, or an exception
+                          // the Super Admin set on the test itself.
+                          const price = Number(tst.price) || 0;
+                          const ln = priceLine(price, ruleForItem(selectedType, "laboratory", tst));
+                          return (
+                            <button key={tst.name} type="button" onClick={() => toggleTest(tst.name)}
+                              className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-blue-50"
+                              style={{ borderBottom: "1px solid #f1f5f9", background: on ? "#eff6ff" : "#fff" }}>
+                              <span className="flex items-center justify-center h-5 w-5 rounded shrink-0"
+                                style={{ border: `1.5px solid ${on ? "#2563eb" : "#cbd5e1"}`, background: on ? "#2563eb" : "#fff" }}>
+                                {on && <i className="pi pi-check text-white" style={{ fontSize: "0.7rem" }} />}
+                              </span>
+                              <span className="flex-1 min-w-0 truncate">{tst.name}</span>
+                              {ln.collected !== price && <span className="text-xs text-gray-400 line-through shrink-0">{pkr(price)}</span>}
+                              <span className="font-semibold shrink-0" style={{ color: ln.programme > 0 ? "#0369a1" : ln.collected === 0 ? "#15803d" : ln.collected !== price ? "#b45309" : undefined }}>
+                                {ln.programme > 0 ? "Card pays" : ln.collected === 0 ? "Free" : pkr(ln.collected)}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                    {selectedTests.length > 0 && (
+                      <div className="flex items-center justify-between px-3 py-2 text-sm font-bold" style={{ borderTop: "1px solid #eef2f6", background: "#f9fafb" }}>
+                        <span>Total ({selectedTests.length})</span>
+                        <span className="flex items-center gap-2">
+                          {collected !== testsTotal && <span className="text-xs font-normal text-gray-400 line-through">{pkr(testsTotal)}</span>}
+                          <span>{pkr(collected)}</span>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+        </div>
+      </Dialog>
+
+
+      {/*
+        EDIT PATIENT — the same fields the registration desks use, on the desks that look a patient up.
+        Nothing extra is saved here: the desk already writes the patient's details back when the visit
+        is recorded, so this only makes those fields reachable. "Done" just closes the sheet.
+      */}
+      <Dialog visible={editOpen} onHide={() => setEditOpen(false)} modal draggable={false}
+        style={{ width: "52rem", maxWidth: "96vw" }}
+        header={
+          <span className="flex items-center gap-2">
+            <i className="pi pi-pencil" /> Edit patient
+            {existing ? <span className="text-sm font-normal text-gray-500">· {existing.name} ({existing.patient_id})</span> : null}
+          </span>
+        }
+        footer={
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-gray-500 mr-auto">Saved with the visit when you print the slip.</span>
+            <Button label="Done" icon="pi pi-check" onClick={() => setEditOpen(false)} />
+          </div>
+        }>
+        <div className="grid gap-x-3 gap-y-2.5 grid-cols-2">{identityFields}</div>
+      </Dialog>
+
+      <ConfirmDialog />
+
+      {/*
+        THE PRINT MODULE. It opens by itself on a saved visit — the slip has already been sent to the
+        printer, and this is where it is reprinted when the paper jams, tears or comes out faint.
+        "Done" marks the visit received and clears the desk for the next patient.
+
+        The same window serves the ↺ button, which reopens the LAST slip after the desk has moved on.
+      */}
+      <ReceiptModal
+        visible={!!saved || showLast}
+        transaction={saved || lastSlip}
+        title={saved ? (existing ? "Updated — slip printed" : "Registered — slip printed") : "Reprint slip"}
+        onClose={() => (saved ? handleDone() : setShowLast(false))}
+        onDone={saved ? handleDone : () => setShowLast(false)}
+        onNew={saved ? resetAll : undefined}
+        doneBusy={doneBusy} />
+
+      {/* Rendered offscreen only while a saved visit is in hand: the HTML fallback needs a real element
+          to print, and it must carry the SAVED receipt number, not the preview's placeholders. */}
+      <div style={{ position: "fixed", left: -10000, top: 0 }} aria-hidden="true">
+        <div ref={printRef}>{(saved || lastSlip) ? <Slip transaction={saved || lastSlip} /> : null}</div>
+      </div>
     </div>
   );
 };

@@ -6,6 +6,7 @@ import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { useSystem } from "../hooks/useSystem";
 import { SettingsForm } from "@/features/settings/components/SettingsForm";
+import { HospitalTypePanel } from "@/features/settings/components/setup/HospitalTypePanel";
 import { CloudSync } from "./CloudSync";
 import { SyncStatus } from "./SyncStatus";
 import { EnvSelector } from "./EnvSelector";
@@ -19,6 +20,7 @@ const toISODate = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d
 const SECTIONS = [
   { key: "golive", label: "Go-Live Checklist", icon: "pi pi-verified", hint: "Production readiness" },
   { key: "identity", label: "Hospital Identity", icon: "pi pi-building", hint: "Name, contacts, logo" },
+  { key: "niche", label: "Hospital Type", icon: "pi pi-sitemap", hint: "Government or private" },
   { key: "data", label: "Data & Backup", icon: "pi pi-database", hint: "Download / restore" },
   { key: "server", label: "Server & Sync", icon: "pi pi-server", hint: "LAN URL + CouchDB sync" },
   { key: "printer", label: "Printer", icon: "pi pi-print", hint: "Connection status" },
@@ -99,22 +101,36 @@ export const SystemAdmin = () => {
 
   return (
     <div className="w-full flex flex-col lg:flex-row gap-4 items-start">
-      {/* ===== Side nav ===== */}
+      {/* ===== Side nav =====
+           THE SELECTED SECTION HAS TO BE OBVIOUS. It used to be tinted #eff6ff — a blue so faint that
+           on a white card you could not tell which of seven sections you were on, and there was no
+           hover at all because an inline `background: transparent` beats any hover class. The selected
+           row now carries a solid left accent bar, a real tint and bold ink; unselected rows are left
+           un-styled inline so their hover actually works. */}
       <div className="w-full lg:w-60 shrink-0">
         <div className="card p-2 lg:sticky lg:top-24">
+          <div className="px-2 pt-1 pb-2 text-[10px] font-bold uppercase tracking-wider text-gray-400">Settings</div>
           {SECTIONS.map((s) => {
             const on = active === s.key;
             return (
               <button key={s.key} type="button" onClick={() => setActive(s.key)}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-colors mb-1"
-                style={{ background: on ? "#eff6ff" : "transparent", color: on ? "#1e40af" : "#475569" }}>
-                <span className="flex items-center justify-center h-8 w-8 rounded-lg shrink-0"
-                  style={{ background: on ? "#2563eb" : "#f1f5f9", color: on ? "#fff" : "#64748b" }}>
+                aria-current={on ? "page" : undefined}
+                title={`${s.label} — ${s.hint}`}
+                className={`w-full flex items-center gap-3 pl-3.5 pr-3 py-2.5 rounded-lg text-left mb-1 transition-colors
+                  ${on ? "bg-blue-100" : "hover:bg-slate-100 focus-visible:bg-slate-100"}`}
+                // The accent bar is the thing you actually notice from across the screen.
+                style={on ? { boxShadow: "inset 3px 0 0 #2563eb" } : undefined}>
+                <span className="flex items-center justify-center h-8 w-8 rounded-lg shrink-0 transition-colors"
+                  style={on
+                    ? { background: "#2563eb", color: "#fff", boxShadow: "0 1px 3px rgba(37,99,235,0.45)" }
+                    : { background: "#f1f5f9", color: "#64748b" }}>
                   <i className={s.icon} />
                 </span>
                 <span className="min-w-0">
-                  <span className="block text-sm font-semibold">{s.label}</span>
-                  <span className="block text-[11px] text-gray-400">{s.hint}</span>
+                  <span className="block text-sm truncate" style={{ fontWeight: on ? 800 : 600, color: on ? "#1e3a8a" : "#334155" }}>
+                    {s.label}
+                  </span>
+                  <span className="block text-[11px] truncate" style={{ color: on ? "#1d4ed8" : "#94a3b8" }}>{s.hint}</span>
                 </span>
               </button>
             );
@@ -125,17 +141,26 @@ export const SystemAdmin = () => {
       {/* ===== Content — one consistent white box for every tab ===== */}
       <div className="flex-1 min-w-0 w-full">
         <div className="card p-5 w-full" style={{ minHeight: "72vh" }}>
-          {/* Section header (same layout on every tab) */}
-          <div className="flex items-center gap-2 mb-4 pb-3 border-b">
-            <i className={activeSection.icon} style={{ color: "#2563eb", fontSize: "1.15rem" }} />
+          {/* Section header — the same icon chip as the selected row in the sidebar, so the two ends
+              of the screen agree at a glance about where you are. */}
+          <div className="flex items-center gap-3 mb-4 pb-3 border-b">
+            <span className="flex items-center justify-center h-10 w-10 rounded-xl shrink-0"
+              style={{ background: "#2563eb", color: "#fff", boxShadow: "0 1px 3px rgba(37,99,235,0.45)" }}>
+              <i className={activeSection.icon} style={{ fontSize: "1.05rem" }} />
+            </span>
             <div className="min-w-0">
-              <div className="font-semibold text-lg leading-tight">{activeSection.label}</div>
-              <div className="text-xs text-gray-400">{activeSection.hint}</div>
+              <div className="font-bold text-lg leading-tight truncate">{activeSection.label}</div>
+              <div className="text-xs text-gray-400 truncate">{activeSection.hint}</div>
             </div>
+            <span className="ml-auto text-[11px] font-semibold rounded-full px-2.5 py-1 shrink-0 hidden sm:block"
+              style={{ background: "#eff6ff", color: "#1d4ed8" }}>
+              {SECTIONS.findIndex((s) => s.key === active) + 1} of {SECTIONS.length}
+            </span>
           </div>
 
           {active === "golive" && <ReadinessPanel />}
           {active === "identity" && <SettingsForm />}
+          {active === "niche" && <HospitalTypePanel />}
 
           {active === "data" && (
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">

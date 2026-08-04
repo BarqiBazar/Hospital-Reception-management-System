@@ -115,4 +115,64 @@ async function ensureOpdDesks() {
   return { added };
 }
 
-module.exports = { seedBaseAccountsIfEmpty, seedBase, ensureOpdDesks };
+/**
+ * Give existing ACCOUNTANT accounts the two permissions their role gained: Health Card claims and
+ * Patient Flow.
+ *
+ * Changing the seed only helps a hospital installing for the first time — every site already running
+ * keeps the account it was created with, so without this the accountant at an existing hospital opens
+ * the app after an update and still cannot reach either screen.
+ *
+ * RUNS ONCE PER ACCOUNT, and that is the important part. An "always add what the role should have"
+ * migration re-grants on every boot, so an administrator who deliberately revokes Health Card from one
+ * accountant finds it back the next morning, for ever, with no way to make it stick. The account is
+ * stamped with `permissionMigrations`, and a stamped account is never touched again — so the upgrade
+ * grants the access once and the administrator stays in charge of it afterwards.
+ *
+ * @returns {Promise<{updated: number}>}
+ */
+const ACCOUNTANT_PERMS_MIGRATION = "accountant-healthcard-patientflow-v1";
+
+/** Pure decision, so the rule can be tested without a database. Returns null when nothing to do. */
+function accountantPermissionUpgrade(staff) {
+  if (!staff || staff.staffRole !== "accountant") return null;
+  const applied = Array.isArray(staff.permissionMigrations) ? staff.permissionMigrations : [];
+  if (applied.includes(ACCOUNTANT_PERMS_MIGRATION)) return null;   // already offered — admin's call now
+  const perms = staff.permissions || {};
+  return {
+    ...staff,
+    permissions: {
+      ...perms,
+      healthcard: { ...(perms.healthcard || {}), create: perms.healthcard?.create ?? true, view: true },
+      patientflow: { ...(perms.patientflow || {}), view: true },
+    },
+    permissionMigrations: [...applied, ACCOUNTANT_PERMS_MIGRATION],
+  };
+}
+
+async function ensureAccountantPermissions() {
+  const db = require("../db/config");
+  const rows = (await db.dbStaff.allDocs({ include_docs: true })).rows
+    .map((r) => r.doc).filter((d) => d && !String(d._id).startsWith("_design/"));
+
+  let updated = 0;
+  for (const staff of rows) {
+    const next = accountantPermissionUpgrade(staff);
+    if (!next) continue;
+    next.updatedAt = new Date().toISOString();
+    await db.dbStaff.put(next);
+    updated += 1;
+  }
+  if (updated) {
+    logInfo(`[Bootstrap] Granted Health Card + Patient Flow to ${updated} accountant account(s).`);
+    // Permissions are baked into the JWT and compared on every request, so these accounts are asked to
+    // sign in again — which is exactly how they receive the new access.
+    logInfo("[Bootstrap] Those accountants must sign in again to pick up the new permissions.");
+  }
+  return { updated };
+}
+
+module.exports = {
+  seedBaseAccountsIfEmpty, seedBase, ensureOpdDesks, ensureAccountantPermissions,
+  accountantPermissionUpgrade, ACCOUNTANT_PERMS_MIGRATION,
+};

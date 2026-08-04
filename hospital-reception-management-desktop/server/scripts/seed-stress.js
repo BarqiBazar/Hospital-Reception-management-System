@@ -43,7 +43,8 @@ const FIRST_M = ["Muhammad", "Ahmed", "Ali", "Hassan", "Hussain", "Bilal", "Usma
 const FIRST_F = ["Ayesha", "Fatima", "Zainab", "Maryam", "Hina", "Sadia", "Nadia", "Rabia", "Amna", "Sana", "Iqra", "Noor", "Aliya", "Saba", "Bushra", "Mahnoor", "Kiran", "Sidra", "Faiza", "Nimra"];
 const LAST = ["Khan", "Malik", "Chaudhry", "Shah", "Butt", "Awan", "Qureshi", "Sheikh", "Bhatti", "Raja", "Abbasi", "Mughal", "Satti", "Kayani", "Gilani", "Dar", "Mir", "Lone", "Bhat"];
 const DISTRICTS = ["Bagh", "Muzaffarabad", "Poonch (Rawalakot)", "Kotli", "Mirpur", "Bhimber", "Neelum", "Hattian Bala"];
-const PTYPES = ["Civil", "Civil", "Civil", "Government Employee", "Health Card", "Service Card", "Free"];
+// Government Employee carries the service card; Health Card is the other card programme.
+const PTYPES = ["Civil", "Civil", "Civil", "Government Employee", "Government Employee", "Health Card"];
 const EXP_DESCS = ["Electricity bill", "Sui gas bill", "Water tanker supply", "Surgical supplies restock", "Gloves & syringes", "Sanitation & cleaning supplies", "Generator servicing", "Equipment repair", "Receipt & OPD slip printing", "Office stationery", "Ambulance fuel (diesel)", "Vehicle maintenance", "Staff refreshments", "Ward consumables", "Miscellaneous expense"];
 
 const fullName = (g) => `${g === "female" ? rand(FIRST_F) : rand(FIRST_M)} ${rand(LAST)}`;
@@ -99,7 +100,7 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
       const gender = chance(0.5) ? "male" : "female";
       const name = fullName(gender);
       const ptype = rand(PTYPES);
-      const needsCard = ptype === "Health Card" || ptype === "Service Card";
+      const needsCard = ptype === "Health Card" || ptype === "Government Employee";
       const ref = `P-${String(pid).padStart(6, "0")}`;
       const doc = {
         _id: uuid(), patient_id: ref, name, fatherHusbandName: `${rand(FIRST_M)} ${rand(LAST)}`,

@@ -65,6 +65,8 @@ function AuthLayout({ children, path }) {
       // keep attaching the dead token from memory.
       clearAuthCache();
       try { await window.electronAPI.deleteUserData(); } catch { /* ignore */ }
+      // Whoever signs in next needs THEIR settings, not the previous session's.
+      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
       navigate("/admin/login");
     };
 

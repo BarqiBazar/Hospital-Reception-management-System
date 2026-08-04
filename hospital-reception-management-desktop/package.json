@@ -8,12 +8,15 @@
     "build-interface": "cd interface && npm run build",
     "start": "electron .",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder build --win --publish never",
+    "dist": "npm run preflight && electron-builder build --win --publish never",
     "dist:prod": "node scripts/build-installer.js prod",
     "dist:test": "node scripts/build-installer.js test",
     "dist:mac": "electron-builder build --mac --publish never",
     "dist:linux": "electron-builder build --linux --publish never",
-    "dist:signed": "powershell -ExecutionPolicy Bypass -File scripts/dist-signed.ps1"
+    "dist:signed": "powershell -ExecutionPolicy Bypass -File scripts/dist-signed.ps1",
+    "test:ui": "npm test --prefix interface",
+    "test:all": "npm test && npm run test:ui",
+    "preflight": "node scripts/preflight.js"
   },
   "build": {
     "appId": "com.logicexer.hospitalreceptionmanagementsystem",

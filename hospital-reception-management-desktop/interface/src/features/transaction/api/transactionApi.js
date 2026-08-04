@@ -5,10 +5,26 @@ import { apiClient } from '../../../utils/api/apiClient';
  */
 export const transactionApi = {
 
-    getAll: async (page = 0, rows = 10, sortField, sortOrder, filter, handover = "") => {
-        const response = await apiClient.get(
-            `transactions?page=${page}&rows=${rows}&sortField=${sortField}&sortOrder=${sortOrder}&filter=${filter}&handover=${handover}`
-        );
+    /**
+     * One page of the ledger.
+     * @param {object} [narrow] extra narrowing, each optional and applied DB-side where an index exists:
+     *   category    desk code — "general" | "emergency" | "specialist" | "laboratory"
+     *   patientType the patient category the visit was billed under ("Health Card", …)
+     *   startDate / endDate  inclusive YYYY-MM-DD window
+     */
+    getAll: async (page = 0, rows = 10, sortField, sortOrder, filter, handover = "", narrow = {}) => {
+        const params = new URLSearchParams();
+        params.set('page', String(page));
+        params.set('rows', String(rows));
+        if (sortField != null) params.set('sortField', String(sortField));
+        if (sortOrder != null) params.set('sortOrder', String(sortOrder));
+        if (filter) params.set('filter', String(filter));
+        if (handover) params.set('handover', String(handover));
+        if (narrow.category) params.set('category', String(narrow.category));
+        if (narrow.patientType) params.set('patientType', String(narrow.patientType));
+        if (narrow.startDate) params.set('startDate', String(narrow.startDate));
+        if (narrow.endDate) params.set('endDate', String(narrow.endDate));
+        const response = await apiClient.get(`transactions?${params.toString()}`);
         return response.data;
     },
     getPendingTransactions: async () => {

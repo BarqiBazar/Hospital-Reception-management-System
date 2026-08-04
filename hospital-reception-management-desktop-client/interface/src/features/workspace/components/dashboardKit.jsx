@@ -12,16 +12,25 @@ export const toISODate = (d) => { const p = (n) => `${n}`.padStart(2, "0"); retu
 export const tint = (hex) => `${hex}1a`;
 export const PALETTE = ["#2563eb", "#06b6d4", "#f59e0b", "#a855f7", "#16a34a", "#ef4444", "#0ea5e9"];
 
+/**
+ * A KPI tile.
+ *
+ * EVERY TILE IS THE SAME HEIGHT, whether or not it has a hint. The hint used to render only when it
+ * had text, so "Cash" and "Active OPDs" came out one line shorter than "Revenue (collected)" beside
+ * them — and a grid row is as tall as its tallest child, so the rows sat ragged and the tiles with
+ * hints read as "bigger". The line is reserved instead: `h-full` fills the grid cell, and an empty
+ * hint keeps its space rather than collapsing it.
+ */
 export const Tile = ({ label, value, tone, icon, hint, onClick }) => (
-  <div className={`card p-3 flex items-center gap-3${onClick ? " cursor-pointer hover:shadow-md transition-shadow" : ""}`}
+  <div className={`card p-3 h-full flex items-center gap-3${onClick ? " cursor-pointer hover:shadow-md transition-shadow" : ""}`}
     onClick={onClick} role={onClick ? "button" : undefined}>
     <span className="flex items-center justify-center h-10 w-10 rounded-xl shrink-0" style={{ background: tint(tone), color: tone }}>
       <i className={icon} />
     </span>
-    <div className="min-w-0">
+    <div className="min-w-0 flex-1">
       <div className="text-xs text-gray-500 truncate">{label}</div>
       <div className="text-lg font-bold leading-tight truncate">{value}</div>
-      {hint ? <div className="text-[11px] text-gray-400 truncate">{hint}</div> : null}
+      <div className="text-[11px] text-gray-400 truncate">{hint || " "}</div>
     </div>
   </div>
 );

@@ -39,7 +39,6 @@ const ROLE_OPTIONS = [
 ];
 const DESK_OPTIONS = Object.entries(DESK).map(([value, d]) => ({ label: d.label, value }));
 
-const money = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR", maximumFractionDigits: 0 }).format(Number(n) || 0);
 
 // The desks a user may work. A receptionist has either one `opdType` or several `allowedOpds`.
 const desksOf = (u) => {
@@ -69,14 +68,15 @@ const relative = (d) => {
 };
 
 const StatTile = ({ label, value, sub, icon, tone }) => (
-  <div className="card p-3 flex items-center gap-3">
+  <div className="card p-3 h-full flex items-center gap-3">
     <span className="flex items-center justify-center h-10 w-10 rounded-lg shrink-0" style={{ background: tone.bg, color: tone.fg }}>
       <i className={`pi ${icon}`} style={{ fontSize: "1.15rem" }} />
     </span>
     <div className="min-w-0">
       <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</div>
       <div className="text-xl font-bold leading-tight truncate">{value}</div>
-      {sub ? <div className="text-xs text-gray-400 truncate">{sub}</div> : null}
+      {/* Reserved even when empty — a card a line shorter than its neighbours drags the row ragged. */}
+      <div className="text-xs text-gray-400 truncate">{sub || " "}</div>
     </div>
   </div>
 );
@@ -134,13 +134,11 @@ export const StaffDataTable = () => {
   const stats = useMemo(() => {
     const byRole = { admin: 0, accountant: 0, receptionist: 0 };
     let never = 0;
-    let payroll = 0;
     for (const u of staffMembers) {
       if (byRole[u.staffRole] !== undefined) byRole[u.staffRole] += 1;
       if (!loginDate(u)) never += 1;
-      payroll += Number(u.salary) || 0;
     }
-    return { byRole, never, payroll };
+    return { byRole, never };
   }, [staffMembers]);
 
   const handleDelete = async () => {
@@ -185,7 +183,6 @@ export const StaffDataTable = () => {
     { header: "Desk / Access", body: (u) => desksOf(u).map((k) => DESK[k]?.label || k).join(", ") || "—", width: 100 },
     { header: "CNIC", field: "cnic", width: 92 },
     { header: "Contact", field: "contactNumber", width: 85 },
-    { header: "Salary (PKR)", body: (u) => Number(u.salary) || 0, align: "right", width: 78 },
     { header: "Last Login", body: (u) => fmtDateTime(loginDate(u)) || "Never", width: 100 },
   ];
 
@@ -302,7 +299,7 @@ export const StaffDataTable = () => {
     <div className="w-full space-y-4">
       <ConfirmDialog />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <StatTile label="Total users" value={staffMembers.length}
           sub={`${stats.byRole.admin} Medical Supt. · ${stats.byRole.accountant} Accountant`}
           icon="pi-users" tone={{ bg: "#e0e7ff", fg: "#4f46e5" }} />
@@ -311,8 +308,6 @@ export const StaffDataTable = () => {
         <StatTile label="Never signed in" value={stats.never}
           sub={stats.never ? "accounts not yet used" : "every account is active"}
           icon="pi-exclamation-circle" tone={stats.never ? { bg: "#fee2e2", fg: "#dc2626" } : { bg: "#dcfce7", fg: "#16a34a" }} />
-        <StatTile label="Monthly payroll" value={money(stats.payroll)}
-          sub="sum of recorded salaries" icon="pi-wallet" tone={{ bg: "#dcfce7", fg: "#16a34a" }} />
       </div>
 
       <div className="card">
@@ -338,8 +333,6 @@ export const StaffDataTable = () => {
           <Column header="Desk / Access" body={accessBodyTemplate} style={{ minWidth: "11rem" }} />
           <Column field="cnic" header="CNIC" body={(r) => r.cnic || <span className="text-gray-300">—</span>} style={{ width: "11rem" }} />
           <Column field="contactNumber" header="Contact" body={(r) => r.contactNumber || <span className="text-gray-300">—</span>} style={{ width: "10rem" }} />
-          <Column field="salary" header="Salary" sortable style={{ width: "9rem" }}
-            body={(r) => <span className="font-semibold">{money(r.salary)}</span>} />
           <Column header="Last Login" body={lastLoginBodyTemplate} sortable sortField="lastLogin" style={{ width: "12rem" }} />
           <Column body={actionBodyTemplate} header="Actions" style={{ width: "9rem", textAlign: "center" }} />
         </DataTable>
@@ -363,9 +356,10 @@ export const StaffDataTable = () => {
       {/* Create new user */}
       <Dialog
         visible={showCreate}
-        style={{ width: "92rem" }}
-        breakpoints={{ "1400px": "95vw" }}
-        header="New User"
+        style={{ width: "96rem" }}
+        breakpoints={{ "1600px": "96vw", "960px": "98vw" }}
+        contentStyle={{ maxHeight: "78vh" }}
+        header={<span className="flex items-center gap-2"><i className="pi pi-user-plus" /> New User</span>}
         modal
         maximizable
         draggable={false}

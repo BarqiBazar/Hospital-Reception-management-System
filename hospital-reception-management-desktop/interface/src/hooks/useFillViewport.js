@@ -24,9 +24,17 @@ export const useFillViewport = (ref, opts = {}) => {
   const [height, setHeight] = useState(undefined);
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-
+    /*
+     * NO EARLY BAIL ON A MISSING NODE.
+     *
+     * This used to start with `const el = ref.current; if (!el) return;`. Its deps never change, so
+     * that single run was the only chance to attach anything — and a screen whose ref lives behind a
+     * guard (`if (!isAdmin) return <readOnly/>`, resolved a tick later when auth loads) has no node
+     * on that run. The hook then returned `undefined` forever and the screen quietly grew the page
+     * instead of fitting the viewport: no error, just a scrollbar nobody could explain.
+     *
+     * So the listeners go up unconditionally and `measure` re-reads the ref each time.
+     */
     let frame = null;
     const measure = () => {
       cancelAnimationFrame(frame);
@@ -42,9 +50,16 @@ export const useFillViewport = (ref, opts = {}) => {
     measure();
     window.addEventListener("resize", measure);
     window.addEventListener("scroll", measure, { passive: true });
-    // Catches chrome above the element changing height (e.g. the desk switcher wrapping to two rows).
+    // Catches chrome above the element changing height (e.g. the desk switcher wrapping to two rows)
+    // AND the measured element appearing later. Observing `document.body` rather than the element's
+    // parent is what makes the late-mount case work — body is there on the first run, the parent may
+    // not be. The height depends on the element's TOP and the window, never on its own height, so
+    // this cannot feed back on itself.
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    if (ro && el.parentElement) ro.observe(el.parentElement);
+    if (ro) {
+      ro.observe(document.body);
+      if (ref.current?.parentElement) ro.observe(ref.current.parentElement);
+    }
 
     return () => {
       cancelAnimationFrame(frame);

@@ -9,16 +9,24 @@ const ymdLocal = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d.
 // Physical "cash" = paymentMethod "cash"; bank_transfer/digital_wallet = "digital";
 // health_card = program-paid (non-cash, tracked separately for reimbursement).
 
-const bump = (map, key, label, amount, method) => {
+/**
+ * Accumulate one transaction into a breakdown row.
+ *
+ * The scheme-owed and cash portions are passed in rather than inferred from the payment method: a bill
+ * can be BOTH (a card patient with a charged exception), and putting the whole amount in one bucket
+ * overstated a receptionist's expected cash — the figure the daily closing reconciles against.
+ */
+const bump = (map, key, label, amount, method, programAmt, collected) => {
   if (!map[key]) {
     map[key] = { key, name: label, count: 0, total: 0, cash: 0, digital: 0, program: 0 };
   }
   const row = map[key];
   row.count += 1;
   row.total += amount;
-  if (method === "health_card") row.program += amount;
-  else if (method === "cash") row.cash += amount;
-  else row.digital += amount;
+  const prog = programAmt === undefined ? (method === "health_card" ? amount : 0) : (Number(programAmt) || 0);
+  const got = collected === undefined ? Math.max(0, amount - prog) : (Number(collected) || 0);
+  row.program += prog;
+  if (got > 0) { if (method === "cash") row.cash += got; else row.digital += got; }
 };
 
 const getFeeReport = async (req, res) => {
@@ -94,25 +102,26 @@ const getFeeReport = async (req, res) => {
     for (const t of txns) {
       const amount = Number(t.grandTotal ?? t.fee?.total) || 0;
       const method = t.paymentMethod || "cash";
+      // Scheme receivable vs money actually taken. A bill can be both (a card patient with a charged
+      // exception), so the split is stored on the transaction; older rows fall back to the method.
+      const programAmt = t.fee?.programme != null ? Number(t.fee.programme) || 0 : (method === "health_card" ? amount : 0);
+      const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - programAmt);
 
-      if (method === "health_card") program += amount;
-      else if (method === "cash") cash += amount;
-      else digital += amount;
-      if (method !== "health_card") revenue += amount; // collected money
+      program += programAmt;
+      if (collected > 0) { if (method === "cash") cash += collected; else digital += collected; }
+      revenue += collected; // collected money — never the scheme's receivable
 
       const deskCode = t.category?.code || "other";
-      bump(byCategory, t.category?.code || t.category?.name || "other", t.category?.name || "Other", amount, method);
-      bump(byDesk, deskCode, DESK_LABELS[deskCode] || t.category?.name || "Other", amount, method);
-      bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method);
+      bump(byCategory, t.category?.code || t.category?.name || "other", t.category?.name || "Other", amount, method, programAmt, collected);
+      bump(byDesk, deskCode, DESK_LABELS[deskCode] || t.category?.name || "Other", amount, method, programAmt, collected);
+      bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method, programAmt, collected);
       bump(
         byReceptionist,
         t.createdByUser?._id || t.createdBy || "unknown",
         t.createdByUser?.name || "Unknown",
-        amount,
-        method
-      );
-      if (t.doctor?.id) bump(byDoctor, t.doctor.id, t.doctor?.name || "Doctor", amount, method);
-      bump(byMethod, method, method, amount, method);
+        amount, method, programAmt, collected);
+      if (t.doctor?.id) bump(byDoctor, t.doctor.id, t.doctor?.name || "Doctor", amount, method, programAmt, collected);
+      bump(byMethod, method, method, amount, method, programAmt, collected);
     }
 
     const sortDesc = (o) => Object.values(o).sort((a, b) => b.total - a.total);
@@ -123,7 +132,8 @@ const getFeeReport = async (req, res) => {
       const day = ymdLocal(new Date(t.createdAt || 0));
       const amount = Number(t.grandTotal ?? t.fee?.total) || 0;
       const s = seriesMap[day] || (seriesMap[day] = { date: day, revenue: 0, visits: 0 });
-      if ((t.paymentMethod || "cash") !== "health_card") s.revenue += amount;
+      const prog = t.fee?.programme != null ? Number(t.fee.programme) || 0 : ((t.paymentMethod || "cash") === "health_card" ? amount : 0);
+      s.revenue += t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - prog);
       s.visits += 1;
     }
     const series = [];

@@ -32,6 +32,21 @@ if (!fs.existsSync(variantEnv)) {
   process.exit(1);
 }
 
+/*
+ * TESTS RUN BEFORE THE INSTALLER IS BUILT, not after.
+ *
+ * The point of the gate is that a failing build produces no artifact at all — there is then nothing
+ * on disk to accidentally sign, copy to a USB stick and install at a hospital. `--skip-tests` exists
+ * for a throwaway local build and says so loudly.
+ */
+if (process.argv.includes("--skip-tests")) {
+  console.warn("\n  ! --skip-tests: printer, scanner and billing checks are being SKIPPED.");
+  console.warn("    Do not ship this artifact.\n");
+} else {
+  const { run } = require("./preflight");
+  if (run() !== 0) process.exit(1);
+}
+
 const pkg = require(path.join(root, "package.json"));
 const version = pkg.version || "1.0.0";
 const productName = isProd ? "Hospital Reception Management System" : "Hospital Reception Management System (Test)";

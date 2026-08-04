@@ -1,0 +1,115 @@
+/**
+ * WHO CAN OPEN WHAT.
+ *
+ * This map is enforced in three places (the route guard, the navbar and the post-login redirect), so a
+ * mistake here is either a locked-out user or — worse — a receptionist reaching a screen that lets them
+ * change what the hospital charges. Neither raises an error; both are found by a person complaining.
+ *
+ * The case that made these tests necessary: `/patient-flow` was gated on "staff.view", which ALSO opens
+ * /staff, /staff-overview and /hospital-setup. Giving an accountant the arrival graphs therefore meant
+ * giving them user management. It now carries its own narrow key, and the route accepts EITHER — so the
+ * Medical Superintendent accounts already holding "staff.view" keep working with no migration. That
+ * "either" is the fragile part, and it is what most of this file pins down.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { canAccessRoute, resolveLandingRoute, hasAnyPermission, routePermissions } from "../src/conf/routePermissions.js";
+
+// The accountant, as seeded and as migrated onto existing installs.
+const ACCOUNTANT = {
+  transactions: { view: true },
+  reconciliation: { create: true, view: true },
+  financialreports: { create: true, view: true },
+  salesummary: { create: true, view: true },
+  dashboard: { view: true },
+  settings: { view: true },
+  healthcard: { create: true, view: true },
+  patientflow: { view: true },
+};
+
+// The Medical Superintendent, whose account predates the narrow key.
+const MS = {
+  staff: { view: true, create: true },
+  dashboard: { view: true },
+  transactions: { view: true },
+  patients: { view: true },
+};
+
+const RECEPTIONIST = {
+  feecollection: { create: true },
+  transactions: { view: true },
+  patients: { view: true, create: true },
+};
+
+test("an accountant reaches Health Card claims", () => {
+  assert.equal(canAccessRoute("/health-card", ACCOUNTANT), true);
+});
+
+test("an accountant reaches Patient Flow", () => {
+  assert.equal(canAccessRoute("/patient-flow", ACCOUNTANT), true);
+});
+
+test("...WITHOUT gaining user management or fee configuration", () => {
+  // The whole reason /patient-flow stopped borrowing "staff.view".
+  assert.equal(canAccessRoute("/staff", ACCOUNTANT), false);
+  assert.equal(canAccessRoute("/staff-overview", ACCOUNTANT), false);
+  assert.equal(canAccessRoute("/hospital-setup", ACCOUNTANT), false);
+  assert.equal(canAccessRoute("/system", ACCOUNTANT), false);
+});
+
+test("an existing MS keeps Patient Flow on the old key alone — no migration needed", () => {
+  assert.equal(MS.patientflow, undefined, "this account deliberately has no patientflow key");
+  assert.equal(canAccessRoute("/patient-flow", MS), true);
+  assert.equal(canAccessRoute("/hospital-setup", MS), true);
+});
+
+test("a receptionist reaches neither", () => {
+  assert.equal(canAccessRoute("/patient-flow", RECEPTIONIST), false);
+  assert.equal(canAccessRoute("/health-card", RECEPTIONIST), false);
+  assert.equal(canAccessRoute("/staff", RECEPTIONIST), false);
+});
+
+test("a receptionist still reaches their own desk", () => {
+  assert.equal(canAccessRoute("/registration", RECEPTIONIST), true);
+  assert.equal(canAccessRoute("/transactions", RECEPTIONIST), true);
+  assert.equal(canAccessRoute("/", RECEPTIONIST), true);        // open route
+  assert.equal(canAccessRoute("/my-ledger", RECEPTIONIST), true);
+});
+
+test("an empty permission map opens nothing but the open routes", () => {
+  assert.equal(canAccessRoute("/patient-flow", {}), false);
+  assert.equal(canAccessRoute("/health-card", {}), false);
+  assert.equal(canAccessRoute("/", {}), true);
+});
+
+test("an unknown path is denied rather than allowed by default", () => {
+  assert.equal(canAccessRoute("/not-a-real-route", ACCOUNTANT), false);
+});
+
+test("multi-key routes are declared as arrays and single-key ones as strings", () => {
+  // Guards the shape `allows()` and LIVE_MODULES both depend on.
+  for (const [route, key] of Object.entries(routePermissions)) {
+    const keys = Array.isArray(key) ? key : [key];
+    assert.ok(keys.length > 0, `${route} has no permission key`);
+    for (const k of keys) {
+      assert.equal(typeof k, "string", `${route} key must be a string`);
+      assert.match(k, /^[a-z]+\.[a-z]+$/, `${route} key "${k}" is not module.action`);
+    }
+  }
+});
+
+test("hasAnyPermission survives the array-valued route without throwing", () => {
+  // It builds its module set from every value in the map; `k.split` on an array would throw.
+  assert.equal(hasAnyPermission(ACCOUNTANT), true);
+  assert.equal(hasAnyPermission({}), false);
+  assert.equal(hasAnyPermission({ patientflow: { view: true } }), true);
+  // A retired flag alone is not access.
+  assert.equal(hasAnyPermission({ settings: { view: true } }), false);
+});
+
+test("everyone lands somewhere they can actually open", () => {
+  for (const [role, perms] of [["accountant", ACCOUNTANT], ["admin", MS], ["receptionist", RECEPTIONIST]]) {
+    const landing = resolveLandingRoute(perms, role);
+    assert.equal(canAccessRoute(landing, perms), true, `${role} was sent to ${landing}, which it cannot open`);
+  }
+});

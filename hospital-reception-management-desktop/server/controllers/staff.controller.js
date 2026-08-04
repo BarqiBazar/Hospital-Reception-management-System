@@ -7,7 +7,15 @@ const eventBus = require("../utils/eventBus");
 
 // User management is the Super Admin's job only (paper-slip model, 2026-07). The Medical Superintendent
 // no longer creates/edits/deletes accounts. Scope every staff record to the owning hospital admin.
-const canManageStaff = (req) => req.user.role === "admin";
+/**
+ * Who may manage staff accounts: the Super Admin, and the Medical Superintendent (staffRole "admin").
+ *
+ * This read `req.user.role === "admin"` — Super Admin only — while the comment beside it, the role
+ * model in CLAUDE.md and the MS's own "staff" permission all said the MS manages staff. The MS got a
+ * 403 on every call. Creating or changing an MS account stays Super-Admin-only (enforced separately),
+ * so an MS still cannot promote anyone to their own level.
+ */
+const canManageStaff = (req) => req.user.role === "admin" || req.user.staffRole === "admin";
 const scopeKey = (req) => (req.user.role === "admin" ? req.user._id : req.user.adminId);
 
 /**
@@ -17,7 +25,7 @@ const scopeKey = (req) => (req.user.role === "admin" ? req.user._id : req.user.a
  * @returns 
  */
 const createStaffMember = async (req, res) => {
-  const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory, allowedOpds, opdType } = req.body;
+  const { name, cnic, contactNumber, username, password, permissions, staffRole, department, defaultCategory, allowedOpds, opdType } = req.body;
 
   try {
     // Super Admin + Medical Superintendent may manage staff.
@@ -28,6 +36,16 @@ const createStaffMember = async (req, res) => {
     if (req.user.role !== "admin" && staffRole === "admin") {
       return res.status(403).json({ message: "Only the Super Admin can create a Medical Superintendent account." });
     }
+    // Required fields, rejected with a field key so the form can point at the offending input rather
+    // than showing a generic failure.
+    const missing = !`${name || ""}`.trim() ? { field: "name", message: "A name is required." }
+      : !`${username || ""}`.trim() ? { field: "username", message: "A username is required." }
+        : !password || `${password}`.length < 6 ? { field: "password", message: "A password of at least 6 characters is required." }
+          : null;
+    if (missing) {
+      return res.status(400).json({ message: missing.message, field: missing.field });
+    }
+
     const adminScope = scopeKey(req);
 
     // Check if any staff member with the same username, CNIC, or contact number exists under the same admin
@@ -43,12 +61,18 @@ const createStaffMember = async (req, res) => {
       key: [adminScope, contactNumber],
     });
 
-    if (existingUsername.rows.length > 0 || existingCnic.rows.length > 0 || existingContact.rows.length > 0) {
-      logError(
-        "STAFF CONTROLLER - CREATE STAFF MEMBER: Username, CNIC, or Contact Number already exists",
-        username
-      );
-      return res.status(400).json({ message: "Username, CNIC, or Contact Number already exists" });
+    // Say WHICH value is taken. "Username, CNIC, or Contact Number already exists" forced the admin to
+    // guess which of the three to change, and the client cannot highlight a field it was not told about.
+    const clash = existingUsername.rows.length > 0
+      ? { field: "username", message: `The username “${username}” is already taken.` }
+      : existingCnic.rows.length > 0
+        ? { field: "cnic", message: `This CNIC is already registered to another user.` }
+        : existingContact.rows.length > 0
+          ? { field: "contactNumber", message: `This contact number is already registered to another user.` }
+          : null;
+    if (clash) {
+      logError("STAFF CONTROLLER - CREATE STAFF MEMBER: duplicate " + clash.field, username);
+      return res.status(400).json({ message: clash.message, field: clash.field });
     }
 
     // Hash password
@@ -74,7 +98,6 @@ const createStaffMember = async (req, res) => {
       allowedOpds: Array.isArray(allowedOpds) ? allowedOpds : [],
       // Default visit category snapshot { id, name, code, billingType } — auto-selected at fee collection.
       defaultCategory: defaultCategory || null,
-      salary: salary ?? 0,
       lastLogin: "N/A",
       createdAt: new Date().toISOString(),
     };
@@ -190,6 +213,44 @@ const staffLogin = async (req, res) => {
   }
 };
 
+/**
+ * Resolve a staff token to their account — the same checks /staff/validate performs, callable
+ * in-process so the auth middleware needs no HTTP round trip. See resolveAdminFromToken for why.
+ *
+ * @returns {{status: number, message?: string, code?: string, user?: object}}
+ */
+const resolveStaffFromToken = async (token) => {
+  if (!token) return { status: 401, message: 'Access token is missing or invalid' };
+
+  let decodedToken;
+  try {
+    decodedToken = jwt.verify(token, process.env.JWT_SECRET);
+  } catch (err) {
+    if (err instanceof jwt.TokenExpiredError) return { status: 401, message: 'Token has expired' };
+    if (err instanceof jwt.JsonWebTokenError) return { status: 401, message: 'Invalid token' };
+    return { status: 500, message: 'Internal server error' };
+  }
+
+  const staffMember = await dbStaff.query('staff/byUsername', {
+    key: decodedToken.username,
+    include_docs: true,
+  });
+  // 401 (not 403) so the client cleanly logs out and returns to the login screen.
+  if (staffMember.rows.length === 0) {
+    return { status: 401, message: 'Your account is no longer available — please log in again.', code: 'SESSION_INVALID' };
+  }
+
+  const { password, token: storedToken, permissions, ...safeStaffInfo } = staffMember.rows[0].doc;
+
+  // Permissions changed since this session's token was issued → the admin updated this user. 401 so the
+  // client auto-logs-out; they log back in and receive their NEW permissions.
+  if (JSON.stringify(permissions) !== JSON.stringify(decodedToken.permissions)) {
+    return { status: 401, message: 'Your access was updated by an administrator — please log in again.', code: 'PERMISSIONS_CHANGED' };
+  }
+
+  return { status: 200, user: safeStaffInfo };
+};
+
 const validateStaffToken = async (req, res) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -266,42 +327,67 @@ const editStaff = async (req, res) => {
     const staffMember = result.rows[0].doc;
 
     // Extract data from the request body
-    const { name, cnic, contactNumber, username, password, salary, permissions, staffRole, department, defaultCategory, allowedOpds, opdType } = req.body;
+    const { name, cnic, contactNumber, username, password, permissions, staffRole, department, defaultCategory, allowedOpds, opdType } = req.body;
 
-    // Validate username, cnic, or contact number if being updated
-    const conflictCheckKeys = [];
+    // Only the values that actually CHANGED need a uniqueness check.
+    //
+    // This used to query "staff/byUsernameCnicAndContactNumber" — a view that does not exist in
+    // designDocs/staff.design.js. PouchDB throws on a missing named view, the catch below turned that
+    // into a blanket 500 "Error editing staff details", and so editing a username, CNIC or contact
+    // number ALWAYS failed with an error that named nothing. (Leaving the other fields untouched
+    // skipped the check entirely, which is why it looked intermittent.) The correct index is the same
+    // admin-scoped one create uses, which also keeps the check inside this hospital's own accounts.
+    const adminScope = scopeKey(req);
+    const conflictChecks = [];
     if (username && username !== staffMember.username) {
-      conflictCheckKeys.push(username);
+      conflictChecks.push({ field: "username", value: username, message: `The username “${username}” is already taken.` });
     }
     if (cnic && cnic !== staffMember.cnic) {
-      conflictCheckKeys.push(cnic);
+      conflictChecks.push({ field: "cnic", value: cnic, message: "This CNIC is already registered to another user." });
     }
     if (contactNumber && contactNumber !== staffMember.contactNumber) {
-      conflictCheckKeys.push(contactNumber);
+      conflictChecks.push({ field: "contactNumber", value: contactNumber, message: "This contact number is already registered to another user." });
     }
 
-    if (conflictCheckKeys.length > 0) {
-      const existingStaff = await dbStaff.query("staff/byUsernameCnicAndContactNumber", {
-        keys: conflictCheckKeys,
+    for (const check of conflictChecks) {
+      const existing = await dbStaff.query("staff/byAdminIdUsernameCnicAndContactNumber", {
+        key: [adminScope, check.value],
       });
-
-      const conflict = existingStaff.rows.find(
-        (row) => row.id !== staffMember._id
-      );
-
-      if (conflict) {
-        logError(
-          "STAFF CONTROLLER - UPDATE STAFF MEMBER: CNIC, Username or Contact Number already exists",
-          conflict.id
-        );
-        return res.status(400).json({
-          message: "CNIC, Username, or Contact Number already exists",
-        });
+      const clash = existing.rows.find((row) => row.id !== staffMember._id);
+      if (clash) {
+        logError("STAFF CONTROLLER - UPDATE STAFF MEMBER: duplicate " + check.field, clash.id);
+        return res.status(400).json({ message: check.message, field: check.field });
       }
     }
 
+    // WHO changed WHAT. Permissions, desks and roles decide what a person can do and how much money
+    // they can touch; until now nothing recorded who altered them.
+    const actor = {
+      _id: req.user._id,
+      name: req.user.name || req.user.username || req.user.email || "",
+      role: req.user.role === "admin" ? "superadmin" : (req.user.staffRole || "staff"),
+    };
+    const changes = [];
+    const noteChange = (field, before, after) => {
+      const a = JSON.stringify(before ?? null);
+      const b = JSON.stringify(after ?? null);
+      if (a !== b) changes.push({ field, from: before ?? null, to: after ?? null });
+    };
+    if (name !== undefined) noteChange("name", staffMember.name, name);
+    if (username !== undefined) noteChange("username", staffMember.username, username);
+    if (cnic !== undefined) noteChange("cnic", staffMember.cnic, cnic);
+    if (contactNumber !== undefined) noteChange("contactNumber", staffMember.contactNumber, contactNumber);
+    if (staffRole !== undefined) noteChange("staffRole", staffMember.staffRole, staffRole);
+    if (allowedOpds !== undefined) noteChange("allowedOpds", staffMember.allowedOpds || [], allowedOpds);
+    if (permissions !== undefined) noteChange("permissions", staffMember.permissions || {}, permissions);
+    if (password && `${password}`.trim()) changes.push({ field: "password", from: null, to: "(reset)" });
+
     // Hash password if provided
-    const updatedPassword = password
+    // An omitted/blank password means "keep the current one"; a supplied one must still be usable.
+    if (password !== undefined && `${password}`.trim() && `${password}`.length < 6) {
+      return res.status(400).json({ message: "A password of at least 6 characters is required.", field: "password" });
+    }
+    const updatedPassword = password && `${password}`.trim()
       ? await bcrypt.hash(password, 10)
       : staffMember.password;
 
@@ -313,7 +399,6 @@ const editStaff = async (req, res) => {
       contactNumber: contactNumber || staffMember.contactNumber,
       username: username || staffMember.username,
       password: updatedPassword,
-      salary: salary || staffMember.salary,
       permissions: permissions || staffMember.permissions,
       staffRole: staffRole || staffMember.staffRole || "receptionist",
       opdType: opdType !== undefined ? (opdType || "") : (staffMember.opdType || ""),
@@ -322,6 +407,10 @@ const editStaff = async (req, res) => {
       defaultCategory: defaultCategory !== undefined ? defaultCategory : (staffMember.defaultCategory || null),
       _rev: staffMember._rev,
       updatedAt: new Date().toISOString(),
+      // Newest first, capped — an account's history should be readable, not unbounded.
+      changeLog: changes.length
+        ? [{ at: new Date().toISOString(), by: actor, changes }, ...(staffMember.changeLog || [])].slice(0, 50)
+        : (staffMember.changeLog || []),
     };
 
     // Save the updated staff member to the database
@@ -336,16 +425,17 @@ const editStaff = async (req, res) => {
         username: updatedStaffMember.username,
         cnic: updatedStaffMember.cnic,
         contactNumber: updatedStaffMember.contactNumber,
-        salary: updatedStaffMember.salary,
         permissions: updatedStaffMember.permissions,
       },
     });
   } catch (err) {
     logError("STAFF CONTROLLER - EDIT STAFF: ", err.message);
     console.error(err.message);
+    // Surface the real reason. "Error editing staff details" told the admin nothing and hid a missing
+    // design-doc view for as long as it took someone to read the server log.
     res
       .status(500)
-      .json({ message: "Error editing staff details", error: err.message });
+      .json({ message: `Could not save this account: ${err.message}`, error: err.message });
   }
 };
 
@@ -507,6 +597,7 @@ module.exports = {
   getAllRegisteredUsers,
   staffLogin,
   validateStaffToken,
+  resolveStaffFromToken,
   deleteStaffMember,
   editStaff,
   changeStaffPassword,

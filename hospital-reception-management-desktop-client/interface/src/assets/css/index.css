@@ -650,3 +650,62 @@ body {
 /* SelectButton (segmented) — clean pill group used for Sex / Age mode / Patient type / Triage */
 .p-selectbutton .p-button { box-shadow: none !important; }
 .p-selectbutton .p-button.p-highlight { box-shadow: none !important; }
+
+/* Tabbed full-height screens (Hospital Setup, Health Card Claims).
+   A PrimeReact TabView is display:block, so a flex child of it cannot inherit the leftover height —
+   the panel then grows past the viewport and the whole page scrolls, which is exactly what these
+   screens are built to avoid. Making the TabView a flex column and letting the panel container take
+   the remaining space keeps the scrolling INSIDE the lists, where it belongs. */
+.hms-fill-tabs { display: flex; flex-direction: column; min-height: 0; }
+.hms-fill-tabs > .p-tabview-panels {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 1rem 0 0 0;
+  background: transparent;
+}
+.hms-fill-tabs > .p-tabview-panels > .p-tabview-panel { height: 100%; }
+.hms-fill-tabs > .p-tabview-nav-container .p-tabview-nav { background: transparent; }
+
+/* THE PANEL ITSELF MUST NOT SCROLL — only the lists inside it do. Without this the whole tab body
+   scrolls as one, so the column headings slide away from the rows they label and the screen grows a
+   second scrollbar beside the list's own. Opt-in, because the claims screen wants the default. */
+.hms-tabs-nogrow > .p-tabview-panels { overflow: hidden; }
+
+/* ── Hospital Setup tabs ──────────────────────────────────────────────────────────────────────
+   WHICH CATEGORY AM I EDITING? Every tab here changes what a group of patients is charged, so the
+   selected one has to be unmistakable — the stock underline alone is too quiet to notice on a screen
+   full of prices. The selected tab is filled, bold and carries a solid bar; the others react to hover
+   so the strip reads as a control rather than a caption. */
+.hms-setup-tabs .p-tabview-nav li .p-tabview-nav-link {
+  border-radius: 10px 10px 0 0;
+  font-weight: 600;
+  color: #64748b;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.hms-setup-tabs .p-tabview-nav li:not(.p-highlight) .p-tabview-nav-link:hover {
+  background: #f1f5f9;
+  color: #334155;
+}
+.hms-setup-tabs .p-tabview-nav li.p-highlight .p-tabview-nav-link {
+  background: #dbeafe;
+  color: #1e3a8a;
+  font-weight: 800;
+  box-shadow: inset 0 -3px 0 #2563eb;
+}
+/* Base Prices is reference, not the daily job: it sits apart at the right-hand end. Set through
+   TabPanel's headerClassName rather than :last-child, because PrimeReact's ink bar is the last li. */
+.hms-setup-tabs .p-tabview-nav li.hms-tab-right { margin-left: auto; }
+
+/* Claims funded BY THE PATIENT (their card was not active) carry an amber edge: that money is owed
+   back to a person, not to the hospital, and the two must never look alike in a list. */
+.p-datatable .p-datatable-tbody > tr.hms-claim-patient > td:first-child { box-shadow: inset 3px 0 0 #f59e0b; }
+
+/* Indeterminate progress sliver — used at the top edge of a panel that is refreshing its data.
+   A CSS animation rather than a component so it costs nothing and cannot desync from the fetch. */
+@keyframes hms-indeterminate {
+  0%   { transform: translateX(-100%) scaleX(0.4); }
+  50%  { transform: translateX(20%)  scaleX(0.6); }
+  100% { transform: translateX(100%) scaleX(0.4); }
+}
+.hms-indeterminate { animation: hms-indeterminate 1.15s ease-in-out infinite; transform-origin: left center; }

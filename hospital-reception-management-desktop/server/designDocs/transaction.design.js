@@ -134,6 +134,25 @@ const transactionDesignDoc = {
       // Deliberately NO reduce: a `_count` reduce is re-traversed by the leveldb adapter on every call
       // (28s over 250k rows here). The controller counts with a bounded keys-only scan instead.
     },
+    // Patient-category-scoped by date. Keyed [adminId, patient_type, createdAt] so "every Health Card
+    // visit this month" is a key range, not a scan.
+    //
+    // Deliberately its OWN view rather than another `facets` prefix: adding a prefix there would force
+    // a full rebuild of the index every ledger page already depends on. A new view builds once, lazily,
+    // and only this filter waits for it.
+    //
+    // Emits null (use include_docs on the page) to keep the index small, same as `facets`.
+    // "Service Card" was folded into "Government Employee", so a legacy row is emitted under BOTH names
+    // — otherwise filtering on Government Employee would silently miss every pre-merge visit.
+    byPatientTypeDate: {
+      map: function (doc) {
+        if (doc._deleted || !doc.adminId || !doc.createdAt) return;
+        var t = (doc.patient_type || "").toLowerCase().trim();
+        if (!t) return;
+        emit([doc.adminId, t, doc.createdAt], null);
+        if (t === "service card") emit([doc.adminId, "government employee", doc.createdAt], null);
+      }.toString(),
+    },
     // Category-scoped by date. Keyed [adminId, category.code, createdAt] so a report for ONE category
     // (e.g. Emergency) reads only that category's key-range for the window — never all transactions.
     byCategoryDate: {

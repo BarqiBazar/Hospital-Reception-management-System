@@ -277,11 +277,10 @@ export const PatientBlock = ({ t, settings, s }) => {
   const sex = t?.patient_gender ? t.patient_gender[0].toUpperCase() + t.patient_gender.slice(1) : "";
   const isHealth = /health/i.test(t?.patient_type || "");
   const isService = /service/i.test(t?.patient_type || "");
-  const holder = [t?.patient_card_holder, t?.patient_card_relation].filter(Boolean).join(" - ");
   return (
     <>
       <KV label="Name:" value={t?.patient_name} s={s} />
-      <KV label="S/O-D/O-W/O:" value={t?.patient_father} s={s} />
+      <KV label="S-D-W/o:" value={t?.patient_father} s={s} />
       <KVPair s={s}
         left={<KV label="Age:" value={t?.patient_age != null ? `${t.patient_age}` : ""} s={s} />}
         right={<KV label="Sex:" value={sex} s={s} />} />
@@ -289,14 +288,22 @@ export const PatientBlock = ({ t, settings, s }) => {
       <KV label="Category:" value={t?.patient_type || ""} s={s} />
       {t?.patient_cnic ? <KV label="CNIC:" value={t.patient_cnic} s={s} /> : null}
       {(isService || isHealth) ? (
-        <>
-          <KV label={`${isHealth ? "Health" : "Service"} Card #:`} value={t?.patient_card || ""} s={s} />
-          {holder ? <KV label="Card Holder:" value={holder} s={s} /> : null}
-        </>
+        <KV label={`${isHealth ? "Health" : "Service"} Card #:`} value={t?.patient_card || ""} s={s} />
       ) : null}
+      {/* The claim's reference, printed as the patient's VOUCHER — the number to quote when asking
+          what happened to money owed for this visit. Only exists once a claim was raised. */}
+      {t?.claimRef ? <KV label="Voucher No.:" value={t.claimRef} s={s} /> : null}
     </>
   );
 };
+
+/*
+ * There is no fee block on a slip any more, by decision:
+ *   • no amount   — money is the receptionist's business, and it is on their screen
+ *   • no "Paid by" — the transaction records the tender; the patient does not need it on paper
+ *   • no refund notice — the RECEIPT NUMBER is what a refund is traced by, and it is already printed
+ * The slip states who the patient is and which receipt covers them. Nothing else.
+ */
 
 /** The outer column every thermal slip sits in. */
 export const SlipShell = ({ children, compact = false }) => (

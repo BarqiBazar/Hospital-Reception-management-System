@@ -182,6 +182,9 @@ export default function Navbar() {
       if (hasPermission("dashboard", "view")) items.push(nav("Home", "pi pi-home", "/"));
       if (hasPermission("reconciliation", "create")) items.push(nav("Daily Closing", "pi pi-calculator", "/reconciliation"));
       if (hasPermission("reconciliation", "create")) items.push(nav("Employee Ledger", "pi pi-book", "/ledger"));
+      // Money that is NOT in the drawer: what the card scheme owes, and what the hospital owes back to
+      // patients who paid against an inactive card. It is the accountant's job, so it sits in their bar.
+      if (hasPermission("healthcard", "view")) items.push(nav("Health Card", "pi pi-id-card", "/health-card"));
       if (hasPermission("financialreports", "view")) items.push(nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"));
       if (hasPermission("financialreports", "view")) items.push(nav("Financial Report", "pi pi-file-export", "/report/financial"));
       if (hasPermission("financialreports", "view")) items.push(nav("Emergency Report", "pi pi-bolt", "/emergency-report"));
@@ -202,6 +205,14 @@ export default function Navbar() {
     // Registration tab too — routed to the multi-desk registration workspace.
     if (!isReception && hasPermission("feecollection", "create")) items.push(nav("Registration", "pi pi-id-card", "/registration"));
     if (hasPermission("patients", "view")) items.push(nav("Patients", "pi pi-users", "/patients"));
+    // How the hospital RUNS, next to the people it runs on — an MS reads this beside the patient list,
+    // not down among the configuration screens they open once a month.
+    // Shown on the PERMISSION rather than the role, so an accountant granted patient flow actually
+    // gets the link. The role check stays as the fallback for MS / Super Admin accounts, which hold
+    // "staff.view" and were never given the narrower key.
+    if (userRole === "admin" || staffRole === "admin" || hasPermission("patientflow", "view")) {
+      items.push(nav("Patient Flow", "pi pi-sitemap", "/patient-flow"));
+    }
     // A receptionist sees only THEIR OWN collections + a personal analytics tab + their cash ledger.
     if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
     if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
@@ -213,13 +224,17 @@ export default function Navbar() {
       hasPermission("financialreports", "view") && nav("Emergency Daily Report", "pi pi-bolt", "/emergency-report"),
       hasPermission("reconciliation", "create") && nav("Daily Closing", "pi pi-calculator", "/reconciliation"),
       hasPermission("reconciliation", "create") && nav("Employee Ledger", "pi pi-book", "/ledger"),
+      hasPermission("healthcard", "view") && nav("Health Card Claims", "pi pi-id-card", "/health-card"),
     ].filter(Boolean);
     if (reports.length) items.push({ label: "Reports", icon: "pi pi-chart-bar", items: reports });
 
     if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
 
     // Super Admin only: hospital setup (fees & types), user accounts, system config.
-    if (userRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));
+    // The MS needs this screen too: they are the role allowed to set the day-end closing time
+    // (HospitalSetup's own canEditClosing says so), and the link was only ever shown to the Super
+    // Admin — so that control existed but was unreachable. Fees stay read-only for them.
+    if (userRole === "admin" || staffRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));
     if (userRole === "admin") items.push(nav("User Management", "pi pi-user-edit", "/staff"));
     if (hasPermission("system", "view")) items.push(nav("System Config", "pi pi-cog", "/system"));
 

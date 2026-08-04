@@ -10,10 +10,10 @@ export const useTransaction = () => {
     /**
      * Get all Transactions
      */
-    const getAllTransactions = async (page = 0, rows = 10, sortField = "createdAt", sortOrder = 1, filter = "", handover = "") => {
+    const getAllTransactions = async (page = 0, rows = 10, sortField = "createdAt", sortOrder = 1, filter = "", handover = "", narrow = {}) => {
         try {
             setIsLoading(true);
-            const response = await transactionApi.getAll(page, rows, sortField, sortOrder, filter, handover);
+            const response = await transactionApi.getAll(page, rows, sortField, sortOrder, filter, handover, narrow);
             return response;
         } finally {
             setIsLoading(false);

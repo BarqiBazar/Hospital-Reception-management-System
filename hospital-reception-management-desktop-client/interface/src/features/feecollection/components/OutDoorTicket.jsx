@@ -54,6 +54,7 @@ export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview
       </QrRow>
 
 
+
       <BlankWriteArea inches={writingInches} s={s} compact={compact} />
 
       {settings?.receiptFooter ? (

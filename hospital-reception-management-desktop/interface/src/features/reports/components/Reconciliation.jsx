@@ -10,11 +10,13 @@ import { ProgressBar } from "primereact/progressbar";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { useFeeReport } from "../hooks/useFeeReport";
+import { useTransaction } from "@/features/transaction/hooks/useTransaction";
 import { useClosing } from "../hooks/useClosing";
 import { useLedger } from "../hooks/useLedger";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 // Shared with the Employee Ledger: the same event must be classified the same way on both screens.
 import { REASONS, reasonByCode, HAS_VAR } from "../cashVariance";
+import { claimApi } from "@/features/healthcard/api/claimApi";
 import { ReportSheet, sheetStyles } from "../shared/ReportSheet";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
@@ -63,6 +65,9 @@ export const Reconciliation = () => {
   const [date, setDate] = useState(new Date());
   const [report, setReport] = useState(null);
   const [counted, setCounted] = useState({});
+  // The day's card-scheme activity — chiefly refunds paid, which belong to no receptionist's desk.
+  const [claimDay, setClaimDay] = useState(null);
+  const [claimDetail, setClaimDetail] = useState(false);
   const [meta, setMeta] = useState({});         // key -> { reasonCode, reasonNote, settled }
   const [confirmed, setConfirmed] = useState({}); // key -> bool
   const [notes, setNotes] = useState("");
@@ -71,6 +76,16 @@ export const Reconciliation = () => {
   const [earlyReason, setEarlyReason] = useState("");
   const [balances, setBalances] = useState({});   // staffId -> outstanding owed (from the ledger)
   const [deskKey, setDeskKey] = useState(null);    // the desk currently open in the close dialog
+  // The selected employee's OWN visits for this day. Counting cash without being able to see what
+  // makes up the figure is guesswork — and a disputed shortage cannot be settled from a total alone.
+  const [deskTxns, setDeskTxns] = useState(null);  // null = not loaded yet
+  const [deskTxnsBusy, setDeskTxnsBusy] = useState(false);
+  // "Registration history" — the same employee, but over a window they choose, separate from the
+  // count-cash flow so looking something up never risks touching a cash count.
+  const [histRow, setHistRow] = useState(null);      // the staff row being inspected
+  const [histRange, setHistRange] = useState("day"); // day | 7 | 30 | month
+  const [histTxns, setHistTxns] = useState(null);
+  const [histBusy, setHistBusy] = useState(false);
   const [settleAmt, setSettleAmt] = useState(null); // amount to settle against the desk's outstanding
   const closingRef = useRef(null); // printable closing document (logo'd)
   // Cash each desk already handed to the accountant TODAY, outside this closing.
@@ -91,11 +106,15 @@ export const Reconciliation = () => {
    */
   const load = async (keepEdits = false) => {
     const iso = toISODate(date || new Date());
-    const [data, closing, hand] = await Promise.all([
+    const [data, closing, hand, claims] = await Promise.all([
       getFeeReport(iso, iso), getClosing(iso), getHandovers(iso).catch(() => ({})),
+      // Health Card refunds paid today are real cash out of the drawer for visits that may be months
+      // old, so the day's cash cannot be explained without them.
+      claimApi.day(iso).catch(() => null),
     ]);
     setReport(data);
     setHandedEarly(hand || {});
+    setClaimDay(claims || null);
     const cmap = {}, mmap = {}, fmap = {};
     (closing?.lines || []).forEach((l) => {
       cmap[l.key] = l.countedCash;
@@ -123,7 +142,9 @@ export const Reconciliation = () => {
    * changes it too. Reloading the page to see either was the wrong answer: this is the screen where a
    * stale expectation gets written into somebody's ledger as a debt.
    */
-  useLiveRefresh(["transactions", "closings", "ledger"], () => { load(true); });
+  useLiveRefresh(["transactions", "closings", "ledger", "claims"], () => { load(true); });
+
+  const { getTransactionsReport } = useTransaction();
 
   const rows = report?.byReceptionist || [];
   const t = report?.totals || { cash: 0, digital: 0, program: 0, revenue: 0, visits: 0 };
@@ -398,10 +419,155 @@ export const Reconciliation = () => {
         severity={confirmed[r.key] ? "secondary" : "primary"}
         tooltip={confirmed[r.key] ? "Edit" : "Count cash"} tooltipOptions={{ position: "top" }}
         onClick={() => { setSettleAmt(null); setDeskKey(r.key); }} disabled={isClosed && !confirmed[r.key]} />
+      {/* Always available, including after the day is closed — looking up what someone registered is
+          not part of counting cash and must not be blocked by it. */}
+      <Button icon="pi pi-history" rounded outlined size="small" severity="info"
+        tooltip="Registration history" tooltipOptions={{ position: "top" }}
+        onClick={() => { setHistRow(r); setHistRange("day"); }} />
     </div>
   );
 
   const progressPct = rows.length ? Math.round((confirmedCount / rows.length) * 100) : 0;
+
+  /**
+   * Pull the selected employee's visits for the day being closed. Bounded to 200 — a single desk does
+   * not record more than that in a day, and the point is to SEE the money, not to page a ledger.
+   */
+  useEffect(() => {
+    if (!deskKey) { setDeskTxns(null); return; }
+    let cancelled = false;
+    (async () => {
+      setDeskTxnsBusy(true);
+      try {
+        const iso = toISODate(date || new Date());
+        const r = await getTransactionsReport({ createdBy: deskKey, startDate: iso, endDate: iso, page: 0, rows: 200 });
+        if (!cancelled) setDeskTxns(r?.transactions || []);
+      } catch {
+        if (!cancelled) setDeskTxns([]);
+      } finally {
+        if (!cancelled) setDeskTxnsBusy(false);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deskKey, date]);
+
+  /**
+   * The window the history dialog is showing, anchored on the day being closed rather than on "today"
+   * — an accountant reviewing last Tuesday means that Tuesday's week, not this one.
+   */
+  const histWindow = () => {
+    const anchorDate = date || new Date();
+    const end = new Date(anchorDate);
+    const start = new Date(anchorDate);
+    if (histRange === "7") start.setDate(start.getDate() - 6);
+    else if (histRange === "30") start.setDate(start.getDate() - 29);
+    else if (histRange === "month") start.setDate(1);
+    return { startDate: toISODate(start), endDate: toISODate(end) };
+  };
+
+  // Load that employee's registrations for the chosen window.
+  useEffect(() => {
+    if (!histRow) { setHistTxns(null); return; }
+    let cancelled = false;
+    (async () => {
+      setHistBusy(true);
+      try {
+        const { startDate, endDate } = histWindow();
+        const res = await getTransactionsReport({ createdBy: histRow.key, startDate, endDate, page: 0, rows: 300 });
+        if (!cancelled) setHistTxns(res?.transactions || []);
+      } catch {
+        if (!cancelled) setHistTxns([]);
+      } finally {
+        if (!cancelled) setHistBusy(false);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [histRow, histRange, date]);
+
+  /** Card-scheme share of one visit; older rows predate the split and fall back to their method. */
+  const owedOn = (x) => (x?.fee?.programme != null
+    ? Number(x.fee.programme) || 0
+    : (x?.paymentMethod === "health_card" ? Number(x.grandTotal) || 0 : 0));
+
+  /** Totals for whatever the history dialog is currently showing. */
+  const histTotals = (histTxns || []).reduce((a, x) => {
+    const owed = owedOn(x);
+    const got = Number(x.paidAmount) || 0;
+    a.visits += 1;
+    a.card += owed;
+    if (got > 0) { if (x.paymentMethod === "cash") a.cash += got; else a.digital += got; }
+    if (owed === 0 && got === 0) a.free += 1;
+    return a;
+  }, { visits: 0, cash: 0, digital: 0, card: 0, free: 0 });
+
+  const historyDialog = histRow && (
+    <Dialog
+      header={<span className="flex items-center gap-2"><i className="pi pi-history" /> Registrations — {histRow.name}</span>}
+      visible={!!histRow} onHide={() => setHistRow(null)}
+      style={{ width: "52rem" }} breakpoints={{ "900px": "96vw" }} contentStyle={{ maxHeight: "78vh" }} modal dismissableMask>
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-gray-500">Period</span>
+          <Dropdown value={histRange} onChange={(e) => setHistRange(e.value)} className="w-60"
+            options={[
+              { label: `This day (${toISODate(date || new Date())})`, value: "day" },
+              { label: "This day + 6 before", value: "7" },
+              { label: "This day + 29 before", value: "30" },
+              { label: "From the 1st of the month", value: "month" },
+            ]} />
+          <span className="ml-auto text-[11px] text-gray-400">
+            {histBusy ? "loading…" : `${histTotals.visits} registration${histTotals.visits === 1 ? "" : "s"}`}
+          </span>
+        </div>
+
+        {/* High-level first, detail underneath. */}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-sm">
+          <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">Registrations</div><div className="font-bold">{histTotals.visits}</div></div>
+          <div className="rounded-lg p-2" style={{ background: "#eff6ff" }}><div className="text-xs" style={{ color: "#1e40af" }}>Cash</div><div className="font-bold">{pkr(histTotals.cash)}</div></div>
+          <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">Non-cash</div><div className="font-bold">{pkr(histTotals.digital)}</div></div>
+          <div className="rounded-lg p-2" style={{ background: "#f0f9ff" }}><div className="text-xs" style={{ color: "#0369a1" }}>Card pays</div><div className="font-bold" style={{ color: "#0369a1" }}>{pkr(histTotals.card)}</div></div>
+          <div className="rounded-lg p-2" style={{ background: "#f0fdf4" }}><div className="text-xs" style={{ color: "#15803d" }}>Free visits</div><div className="font-bold" style={{ color: "#15803d" }}>{histTotals.free}</div></div>
+        </div>
+
+        <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#e5e7eb" }}>
+          {histBusy ? (
+            <div className="p-3 text-sm text-gray-400">Loading registrations…</div>
+          ) : !(histTxns || []).length ? (
+            <div className="p-3 text-sm text-gray-400">No registrations in this period.</div>
+          ) : (
+            <DataTable value={histTxns} size="small" stripedRows showGridlines dataKey="_id"
+              paginator={(histTxns || []).length > 12} rows={12} scrollable scrollHeight="22rem">
+              <Column header="When" style={{ width: "9.5rem" }}
+                body={(x) => (x.createdAt ? new Date(x.createdAt).toLocaleString("en-PK", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—")} />
+              <Column header="Receipt" style={{ width: "9rem" }} body={(x) => <span className="text-xs">{x.orderNumber || x.receiptNumber || "—"}</span>} />
+              <Column header="Patient" body={(x) => (
+                <div className="leading-tight">
+                  <div className="truncate">{x.patient_name || "Walk-in"}</div>
+                  <div className="text-[11px] text-gray-400">{x.patient_ref || "—"}{x.patient_type ? ` · ${x.patient_type}` : ""}</div>
+                </div>
+              )} />
+              <Column header="Desk" style={{ width: "8rem" }} body={(x) => <span className="text-xs">{x.category?.name || x.category?.code || "—"}</span>} />
+              <Column header="Cash" style={{ width: "7rem", textAlign: "right" }} headerStyle={{ textAlign: "right" }}
+                body={(x) => {
+                  const got = Number(x.paidAmount) || 0;
+                  return got > 0 ? <span className="font-semibold">{pkr(got)}</span> : <span className="text-gray-300">—</span>;
+                }} />
+              <Column header="Card pays" style={{ width: "7rem", textAlign: "right" }} headerStyle={{ textAlign: "right" }}
+                body={(x) => (owedOn(x) > 0
+                  ? <span style={{ color: "#0369a1" }}>{pkr(owedOn(x))}</span>
+                  : <span className="text-gray-300">—</span>)} />
+            </DataTable>
+          )}
+        </div>
+
+        <div className="text-[11px] text-gray-500">
+          Only the <b>Cash</b> column is money this person physically holds. Card-paid visits are owed by the card scheme, and non-cash payments went straight to the bank or wallet.
+        </div>
+      </div>
+    </Dialog>
+  );
 
   // ---- Per-desk close dialog (mirrors the transactions action → dialog pattern) ----
   const deskRow = rows.find((r) => r.key === deskKey) || null;
@@ -414,11 +580,37 @@ export const Reconciliation = () => {
     return (
       <Dialog header={<span className="flex items-center gap-2"><i className="pi pi-calculator" /> Count cash — {r.name}</span>}
         visible={!!deskKey} onHide={() => { setDeskKey(null); setSettleAmt(null); }}
-        style={{ width: "34rem" }} breakpoints={{ "640px": "95vw" }} modal dismissableMask>
+        style={{ width: "46rem" }} breakpoints={{ "900px": "96vw" }} contentStyle={{ maxHeight: "78vh" }} modal dismissableMask>
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2 text-sm">
+          {/* What this person's day actually consisted of — money they hold, money they never held,
+              and money nobody owes. Only the first of those is theirs to hand over. */}
+          <div className="grid grid-cols-3 gap-2 text-sm">
             <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">Visits</div><div className="font-bold">{r.count}</div></div>
-            <div className="rounded-lg p-2 bg-gray-50"><div className="text-xs text-gray-500">System cash</div><div className="font-bold">{pkr(r.cash)}</div></div>
+            <div className="rounded-lg p-2" style={{ background: "#eff6ff" }}>
+              <div className="text-xs" style={{ color: "#1e40af" }}>Cash collected</div>
+              <div className="font-bold">{pkr(r.cash)}</div>
+            </div>
+            <div className="rounded-lg p-2" style={{ background: "#f0f9ff" }}>
+              <div className="text-xs" style={{ color: "#0369a1" }}>Card pays</div>
+              <div className="font-bold" style={{ color: "#0369a1" }}>{pkr(r.program || 0)}</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-sm">
+            <div className="rounded-lg p-2 bg-gray-50">
+              <div className="text-xs text-gray-500">Non-cash taken</div>
+              <div className="font-bold">{pkr(r.digital || 0)}</div>
+            </div>
+            <div className="rounded-lg p-2 bg-gray-50">
+              <div className="text-xs text-gray-500">Handed in earlier</div>
+              <div className="font-bold">{earlyOf(r) > 0.5 ? pkr(earlyOf(r)) : "—"}</div>
+            </div>
+            <div className="rounded-lg p-2" style={{ background: "#f0fdf4" }}>
+              <div className="text-xs" style={{ color: "#15803d" }}>Should be holding</div>
+              <div className="font-bold" style={{ color: "#15803d" }}>{pkr(expectedOf(r))}</div>
+            </div>
+          </div>
+          <div className="text-[11px] text-gray-500">
+            Only <b>cash collected</b> is theirs to hand over. Card-paid visits and bank/wallet payments never passed through their hands.
           </div>
 
           <div>
@@ -481,6 +673,57 @@ export const Reconciliation = () => {
             )}
           </div>
 
+          {/* The visits behind those figures. A shortage is argued about with this list open. */}
+          <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#e5e7eb" }}>
+            <div className="flex items-center gap-2 px-3 py-2" style={{ background: "#f8fafc", borderBottom: "1px solid #eef2f6" }}>
+              <i className="pi pi-list text-gray-400" />
+              <span className="text-xs font-semibold text-gray-600">Visits recorded by {r.name}</span>
+              <span className="ml-auto text-[11px] text-gray-400">
+                {deskTxnsBusy ? "loading…" : `${(deskTxns || []).length} shown`}
+              </span>
+            </div>
+            <div className="overflow-y-auto" style={{ maxHeight: "14rem" }}>
+              {deskTxnsBusy ? (
+                <div className="p-3 text-sm text-gray-400">Loading this desk&apos;s visits…</div>
+              ) : !(deskTxns || []).length ? (
+                <div className="p-3 text-sm text-gray-400">No visits recorded on this day.</div>
+              ) : (deskTxns || []).map((x) => {
+                const owed = x?.fee?.programme != null
+                  ? Number(x.fee.programme) || 0
+                  : (x.paymentMethod === "health_card" ? Number(x.grandTotal) || 0 : 0);
+                const got = Number(x.paidAmount) || 0;
+                const when = x.createdAt ? new Date(x.createdAt).toLocaleTimeString("en-PK", { hour: "2-digit", minute: "2-digit" }) : "";
+                return (
+                  <div key={x._id} className="flex items-center gap-2 px-3 py-1.5 text-xs" style={{ borderBottom: "1px solid #f8fafc" }}>
+                    <span className="text-gray-400 shrink-0" style={{ width: "3.2rem" }}>{when}</span>
+                    <span className="flex-1 min-w-0 truncate">
+                      {x.patient_name || "Walk-in"}
+                      <span className="text-gray-400"> · {x.category?.name || x.category?.code || "—"}</span>
+                    </span>
+                    {owed > 0 ? (
+                      <span className="shrink-0" style={{ color: "#0369a1" }} title="A card owes this — no cash changed hands">card {pkr(owed)}</span>
+                    ) : got > 0 ? (
+                      <span className="shrink-0 font-semibold">{pkr(got)}</span>
+                    ) : (
+                      <span className="shrink-0 text-gray-300">free</span>
+                    )}
+                    {got > 0 && x.paymentMethod && x.paymentMethod !== "cash" ? (
+                      <span className="shrink-0 text-[10px] rounded px-1" style={{ background: "#f1f5f9", color: "#64748b" }}>
+                        {x.paymentMethod === "card" ? "card machine" : x.paymentMethod.replace("_", " ")}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+            {!deskTxnsBusy && (deskTxns || []).length > 0 && (
+              <div className="flex items-center justify-between px-3 py-2 text-[11px] font-semibold" style={{ borderTop: "1px solid #eef2f6", background: "#f9fafb" }}>
+                <span className="text-gray-500">Cash in this list</span>
+                <span>{pkr((deskTxns || []).reduce((a, x) => a + ((x.paymentMethod === "cash" ? Number(x.paidAmount) : 0) || 0), 0))}</span>
+              </div>
+            )}
+          </div>
+
           <div className="flex justify-end gap-2 pt-1">
             <Button label="Cancel" severity="secondary" outlined onClick={() => { setDeskKey(null); setSettleAmt(null); }} />
             {confirmed[r.key] && !isClosed && (
@@ -500,7 +743,8 @@ export const Reconciliation = () => {
     <div className="card p-3">
       <div className="text-xs text-gray-500">{label}</div>
       <div className="text-lg font-bold" style={{ color: tone }}>{value}</div>
-      {hint ? <div className="text-[11px] text-gray-400 mt-0.5">{hint}</div> : null}
+      {/* Reserved even when empty, so every KPI in the row is the same height. */}
+      <div className="text-[11px] text-gray-400 mt-0.5">{hint || " "}</div>
     </div>
   );
 
@@ -539,14 +783,92 @@ export const Reconciliation = () => {
       </p>
 
       {/* Summary strip */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         <Kpi label="Expected cash" value={pkr(totalExpected)} tone="#2563eb"
           hint={totalEarly > 0.5 ? `${pkr(t.cash)} collected less ${pkr(totalEarly)} already handed in` : undefined} />
         <Kpi label="Counted cash" value={pkr(totalCounted)} tone="#0891b2" />
         <Kpi label="Difference" value={pkr(totalVariance)} tone={balanced ? "#16a34a" : totalVariance < 0 ? "#dc2626" : "#b45309"} hint={balanced ? "balanced" : totalVariance < 0 ? "short" : "extra cash"} />
         <Kpi label="Short to recover" value={pkr(shortTotal)} tone={shortTotal > 0.5 ? "#dc2626" : "#16a34a"} />
+        <Kpi label="Card pays" value={pkr(t.program || 0)} tone="#0369a1" hint="owed by card schemes — not cash to hand over" />
         <Kpi label="Confirmed" value={`${confirmedCount}/${rows.length}`} tone="#7c3aed" hint={`${progressPct}% done`} />
       </div>
+
+      {/* HEALTH CARD REFUNDS — cash that left the drawer today for visits that may be months old.
+          It belongs to no receptionist, so it is deliberately NOT in anyone's expected cash above;
+          showing it here is what stops the day's drawer looking short by an unexplained amount. */}
+      {/*
+        HEALTH CARD MONEY, AS ONE LINE.
+        It matters to the day's cash — refunds left the drawer, and some of today's takings are owed
+        back — but it is not the accountant's task here, which is counting desks. The figures stay on
+        the surface; the receipt-by-receipt detail moved behind "View", so a busy day's list of refunds
+        cannot push the desks it is explaining off the screen.
+      */}
+      {(claimDay?.refundsPaid > 0 || claimDay?.patientFundedAmount > 0) && (
+        <div className="card p-3 flex flex-wrap items-center gap-x-4 gap-y-2" style={{ borderLeft: "4px solid #b45309" }}>
+          <div className="flex items-center gap-2 min-w-0">
+            <i className="pi pi-replay" style={{ color: "#b45309" }} />
+            <span className="font-semibold text-sm">Health Card</span>
+          </div>
+
+          {claimDay?.refundsPaid > 0 && (
+            <span className="text-sm">
+              <b style={{ color: "#b45309" }}>− {pkr(claimDay.refundsPaid)}</b>
+              <span className="text-gray-500"> refunded to {claimDay.refundCount} patient{claimDay.refundCount === 1 ? "" : "s"} (cash out)</span>
+            </span>
+          )}
+          {claimDay?.patientFundedAmount > 0 && (
+            <span className="text-sm">
+              <b style={{ color: "#0369a1" }}>{pkr(claimDay.patientFundedAmount)}</b>
+              <span className="text-gray-500"> taken against inactive cards (refundable later)</span>
+            </span>
+          )}
+
+          <Button label="View" icon="pi pi-external-link" size="small" text className="ml-auto"
+            onClick={() => setClaimDetail(true)} />
+        </div>
+      )}
+
+      {/* The detail, on demand. */}
+      <Dialog visible={claimDetail} onHide={() => setClaimDetail(false)} modal draggable={false}
+        style={{ width: "44rem", maxWidth: "96vw" }}
+        header={<span className="flex items-center gap-2"><i className="pi pi-replay" style={{ color: "#b45309" }} /> Health Card money — {toISODate(date || new Date())}</span>}>
+        <div className="space-y-3">
+          <div className="rounded-lg p-3 text-sm" style={{ background: "#fffbeb", border: "1px solid #fde68a" }}>
+            Refunds are paid back to patients whose card was not active when they were treated. That cash
+            left the drawer today but was <b>never today&apos;s takings</b> — it is not counted in any desk&apos;s
+            expected cash, so a desk is never short because of it.
+          </div>
+
+          <div className="flex gap-3 flex-wrap">
+            <div className="card p-3 flex-1 min-w-[12rem]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Refunded today</div>
+              <div className="text-xl font-extrabold" style={{ color: "#b45309" }}>− {pkr(claimDay?.refundsPaid || 0)}</div>
+              <div className="text-[11px] text-gray-500">{claimDay?.refundCount || 0} refund(s) · cash out</div>
+            </div>
+            <div className="card p-3 flex-1 min-w-[12rem]">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Held against inactive cards</div>
+              <div className="text-xl font-extrabold" style={{ color: "#0369a1" }}>{pkr(claimDay?.patientFundedAmount || 0)}</div>
+              <div className="text-[11px] text-gray-500">in the drawer now · refundable once the scheme pays</div>
+            </div>
+          </div>
+
+          <DataTable value={claimDay?.refunds || []} size="small" showGridlines
+            emptyMessage="No refunds were paid on this day.">
+            <Column header="Voucher" style={{ width: "8rem" }}
+              body={(r) => <span className="font-mono text-xs">{r.claimRef}</span>} />
+            <Column header="Patient" body={(r) => <span className="truncate">{r.patient}</span>} />
+            <Column header="Visit" style={{ width: "8rem" }}
+              body={(r) => <span className="text-xs text-gray-500">{r.visitDate || "—"}</span>} />
+            <Column header="Slip" style={{ width: "7rem" }}
+              body={(r) => <span className="text-xs text-gray-500">{r.slipRef || "—"}</span>} />
+            <Column header="Paid by" style={{ width: "10rem" }}
+              body={(r) => <span className="text-xs text-gray-500">{r.by || "—"}</span>} />
+            <Column header="Amount" style={{ width: "7rem", textAlign: "right" }}
+              body={(r) => <b style={{ color: "#b45309" }}>{pkr(r.amount)}</b>} />
+          </DataTable>
+        </div>
+      </Dialog>
+
 
       {/* Full-width staff table */}
       <div className="card">
@@ -555,7 +877,12 @@ export const Reconciliation = () => {
           <Column header="#" body={(r, o) => o.rowIndex + 1} style={{ width: "3rem" }} />
           <Column field="name" header="Staff" body={(r) => <span className="font-medium">{r.name}</span>} style={{ minWidth: "11rem" }} />
           <Column field="count" header="Visits" style={{ width: "5rem" }} />
-          <Column header="Collected" body={(r) => pkr(r.cash)} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
+          <Column header="Cash collected" body={(r) => pkr(r.cash)} style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }} />
+          {/* Money that never passed through their hands — shown so nobody expects it back from them. */}
+          <Column header="Card pays" style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }}
+            body={(r) => ((Number(r.program) || 0) > 0.5
+              ? <span style={{ color: "#0369a1" }}>{pkr(r.program)}</span>
+              : <span className="text-gray-300">—</span>)} />
           <Column header="Handed in earlier" style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }}
             body={(r) => (earlyOf(r) > 0.5
               ? <span className="text-green-600">{pkr(earlyOf(r))}</span>
@@ -596,6 +923,7 @@ export const Reconciliation = () => {
       </div>
 
       {deskDialog}
+      {historyDialog}
 
       {/* Always-mounted hidden copy for printing */}
       <div style={{ position: "absolute", left: "-99999px", top: 0, width: "190mm" }} aria-hidden="true">

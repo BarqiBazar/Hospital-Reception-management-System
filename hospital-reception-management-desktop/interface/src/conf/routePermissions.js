@@ -18,16 +18,17 @@ export const routePermissions = {
     "/doctors": "doctors.view",
     "/doctor/create": "doctors.create",
     "/doctor-schedule": "dashboard.view",
-    "/hospital-setup": "visitcategories.view",
+    // Hospital Setup is Super-Admin territory for FEES (the server refuses staff writes), but the
+    // Medical Superintendent must reach it to set the day-end closing time — the one control on that
+    // screen they are allowed to change. Gating it on "staff.view" (which only the MS preset grants)
+    // lets them in and keeps receptionists and accountants out. It used to be gated on
+    // "visitcategories.view", an unrelated permission that let any account holding it open the screen.
+    "/hospital-setup": "staff.view",
     "/registration": "feecollection.create",
     "/emergency-report": "financialreports.view",
     "/staff-overview": "staff.view",
     "/opds": "opds.view",
     "/opd/create": "opds.create",
-    "/visitcategories": "visitcategories.view",
-    "/visitcategory/create": "visitcategories.create",
-    "/labtests": "labtests.view",
-    "/labtest/create": "labtests.create",
     "/procedures": "procedures.view",
     "/procedure/create": "procedures.create",
     "/locations": "locations.view",
@@ -35,11 +36,20 @@ export const routePermissions = {
     "/collections": "feecollection.create",
     "/configuration": "opds.view",
     "/feecollection": "feecollection.create",
-    "/labcollection": "labcollection.create",
-    "/healthcard": "healthcard.create",
     "/dashboard": "financialreports.view",
     "/reconciliation": "reconciliation.create",
     "/ledger": "reconciliation.create",
+    "/health-card": "healthcard.view",
+    /*
+     * Patient flow now has its OWN key rather than borrowing "staff.view".
+     *
+     * "staff.view" also opens /staff, /staff-overview and /hospital-setup, so the only way to give an
+     * accountant the arrival graphs was to hand them user management as well — the wrong trade for a
+     * chart. The array means "any of these": existing Medical Superintendent accounts hold
+     * "staff.view" and keep their access with no migration, while new grants can be the narrow
+     * "patientflow.view" on its own.
+     */
+    "/patient-flow": ["patientflow.view", "staff.view"],
     "/system": "system.view",
     "/transactions": "transactions.view",
     "/queue": "transactions.view",
@@ -66,9 +76,15 @@ export const routePermissions = {
  */
 export const OPEN_ROUTES = new Set(["/", "/my-day", "/my-ledger", "/printer"]);
 
-/** Does `permissions` satisfy a "module.action" key? */
+/**
+ * Does `permissions` satisfy a "module.action" key?
+ *
+ * A route may list SEVERAL keys, in which case any one of them is enough. That is what lets a route be
+ * re-homed onto a narrower permission without stranding the accounts that hold the old, broader one.
+ */
 const allows = (permissions, permissionKey) => {
     if (!permissionKey) return false;
+    if (Array.isArray(permissionKey)) return permissionKey.some((k) => allows(permissions, k));
     const [module, action] = permissionKey.split(".");
     return !!permissions?.[module]?.[action];
 };
@@ -108,7 +124,8 @@ export const resolveLandingRoute = (permissions, staffRole) => {
 
 // The modules this app actually routes on. Anything else in a stored permission map is legacy (e.g.
 // the retired "settings" flag) and must not count towards "this account has access".
-const LIVE_MODULES = new Set(Object.values(routePermissions).map((k) => k.split(".")[0]));
+// flat() because a route may carry several alternative keys — `k.split` would throw on the array.
+const LIVE_MODULES = new Set(Object.values(routePermissions).flat().map((k) => k.split(".")[0]));
 
 /** True when the account has at least one usable module permission. */
 export const hasAnyPermission = (permissions) =>

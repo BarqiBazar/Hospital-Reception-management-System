@@ -1,6 +1,7 @@
 const { v4: uuidv4 } = require("uuid");
-const { dbPatients, dbAppointments } = require("../db/config");
+const { dbPatients, dbAppointments, dbPatientsId } = require("../db/config");
 const { generatePatientId } = require("../utils/helpers");
+const { normalizeCardStatus } = require("../utils/patientBilling");
 const { logError } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
 
@@ -15,6 +16,74 @@ const SCAN_CAP = 4000;
 const haystack = (p) =>
   [p?.name, p?.fatherHusbandName, p?.patient_id, p?.phone, p?.cnic, p?.cardNumber, p?.location?.district]
     .filter(Boolean).join(" ").toLowerCase();
+
+/**
+ * Is this card number already on ANOTHER patient?
+ *
+ * A Health Card / service card number is the entitlement itself, so the same number on two patients
+ * means the scheme gets billed twice for one beneficiary. `patients/search` already indexes
+ * cardNumber, so this is one indexed seek, not a scan.
+ *
+ * @param {string} owner    admin id (multi-tenant scope)
+ * @param {string} card     the card number being registered
+ * @param {string|null} selfId  the patient being edited, who may of course keep their own card
+ * @returns {Promise<object|null>} the conflicting patient doc, or null
+ */
+/**
+ * Claim a card number ATOMICALLY.
+ *
+ * The search-index lookup below is a check-then-write: two desks registering the same card at the same
+ * moment can both find nothing and both succeed. A claim document whose _id IS the card number closes
+ * that window — the database itself refuses the second write, because a document id can only exist
+ * once. The index check still runs first so the error can name the existing holder.
+ *
+ * Claims live in the id-counter database, NOT among the patients: getAllPatients' fast path takes its
+ * total from that database's doc_count, so a claim stored there would show up as an extra patient.
+ *
+ * @returns {Promise<boolean>} false when the card is already claimed by a different patient.
+ */
+const claimCardNumber = async (owner, card, patientId) => {
+  const token = `${card || ""}`.trim().toLowerCase();
+  if (!token) return true;
+  const _id = `cardclaim:${owner}:${token}`;
+  try {
+    await dbPatientsId.put({ _id, type: "cardclaim", adminId: owner, card: `${card}`.trim(), patientId });
+    return true;
+  } catch (err) {
+    if (err.status === 409 || err.name === "conflict") {
+      // Someone holds it. Ours already? Then this is a re-save, not a clash.
+      try {
+        const existing = await dbPatientsId.get(_id);
+        return existing.patientId === patientId;
+      } catch (e) { return false; }
+    }
+    throw err;
+  }
+};
+
+/** Release a card number so it can be re-issued (patient deleted, or their card changed). */
+const releaseCardNumber = async (owner, card, patientId) => {
+  const token = `${card || ""}`.trim().toLowerCase();
+  if (!token) return;
+  try {
+    const doc = await dbPatientsId.get(`cardclaim:${owner}:${token}`);
+    if (doc.patientId === patientId) await dbPatientsId.remove(doc);
+  } catch (e) { /* nothing claimed */ }
+};
+
+const findCardHolder = async (owner, card, selfId) => {
+  const token = `${card || ""}`.trim().toLowerCase();
+  if (!token) return null;
+  const rows = await dbPatients.query("patients/search", {
+    startkey: [owner, token], endkey: [owner, token + "￿"], limit: 20, include_docs: true,
+  });
+  for (const r of rows.rows) {
+    const doc = r.doc;
+    if (!doc || doc._id === selfId) continue;
+    if (`${doc.cardNumber || ""}`.trim().toLowerCase() === token) return doc;
+  }
+  return null;
+};
 
 /**
  * Resolve a free-text patient search to a list of document ids.
@@ -61,6 +130,24 @@ const createPatient = async (req, res) => {
     // deliberately register a new one on the same number.
     const phone = (req.body.patientPhone || "").trim();
 
+    // A card number IS the entitlement — two patients holding the same one means the scheme is being
+    // billed twice for one beneficiary. Warn on a clash (the desk decides) rather than silently
+    // creating a second claim against it.
+    const cardClash = await findCardHolder(key, req.body.cardNumber, null);
+    if (cardClash) {
+      return res.status(409).json({
+        message: `Card number ${req.body.cardNumber} is already registered to ${cardClash.name} (${cardClash.patient_id}). Check the card before registering a second patient on it.`,
+        conflict: { _id: cardClash._id, patient_id: cardClash.patient_id, name: cardClash.name, patientType: cardClash.patientType },
+      });
+    }
+
+    // Atomic claim — closes the gap between the check above and the write below.
+    if (!(await claimCardNumber(key, req.body.cardNumber, patientUUID))) {
+      return res.status(409).json({
+        message: `Card number ${req.body.cardNumber} was just registered to another patient. Check the card and try again.`,
+      });
+    }
+
     const patientId = await generatePatientId();
 
     const rawAge = req.body.age;
@@ -80,9 +167,18 @@ const createPatient = async (req, res) => {
       // Paper-slip model: patient category (Civil / Health Card / …) + card number for card types.
       patientType: req.body.patientType || "",
       cardNumber: req.body.cardNumber || "",
-      // Card types (Service / Health Card) also capture the card holder + the patient's relation to them.
+      // Card types (Health Card / Government Employee) also capture the card holder + the patient's relation to them.
       cardHolderName: req.body.cardHolderName || "",
       cardHolderRelation: req.body.cardHolderRelation || "",
+      // Whether the scheme will honour this card TODAY. An inactive card cannot be billed, so the
+      // patient pays and the hospital recovers the money for them later — see utils/patientBilling.
+      cardStatus: normalizeCardStatus(req.body.cardStatus),
+      cardStatusAt: req.body.cardStatus ? new Date().toISOString() : "",
+      cardStatusBy: req.body.cardStatus ? (req.user.name || req.user.username || req.user._id) : "",
+      // How this patient last handed over money, and its slip/transfer reference. The desk pre-selects
+      // these on the next visit so a regular payer is not re-asked every time.
+      lastPaymentMethod: req.body.lastPaymentMethod || "",
+      lastPaymentRef: req.body.lastPaymentRef || "",
       createdBy: req.user._id,
       createdAt: new Date().toISOString(),
     };
@@ -263,8 +359,8 @@ const getPatientsByPhone = async (req, res) => {
 
 const updatePatient = async (req, res) => {
   try {
-    const { id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber, cardHolderName, cardHolderRelation, cnic } =
-      req.body;
+    const { id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber, cardHolderName, cardHolderRelation, cnic,
+      lastPaymentMethod, lastPaymentRef, cardStatus } = req.body;
 
     if (!id) {
       return res.status(400).json({ message: "Patient ID is required" });
@@ -286,6 +382,25 @@ const updatePatient = async (req, res) => {
     }
 
     const patient = patientDocResult.rows[0].doc;
+
+    // Same rule as registration: a card number may not move onto a second patient. Only checked when
+    // it actually changes, so re-saving a patient's own card is never blocked.
+    if (cardNumber && `${cardNumber}`.trim() !== `${patient.cardNumber || ""}`.trim()) {
+      const cardClash = await findCardHolder(key, cardNumber, patient._id);
+      if (!cardClash && !(await claimCardNumber(key, cardNumber, patient._id))) {
+        return res.status(409).json({
+          message: `Card number ${cardNumber} was just registered to another patient.`,
+          field: "cardNumber",
+        });
+      }
+      if (!cardClash) await releaseCardNumber(key, patient.cardNumber, patient._id);
+      if (cardClash) {
+        return res.status(409).json({
+          message: `Card number ${cardNumber} is already registered to ${cardClash.name} (${cardClash.patient_id}).`,
+          conflict: { _id: cardClash._id, patient_id: cardClash.patient_id, name: cardClash.name, patientType: cardClash.patientType },
+        });
+      }
+    }
 
     // Check if the phone number already exists for another patient
     if (patientPhone && patientPhone !== patient.phone) {
@@ -321,8 +436,19 @@ const updatePatient = async (req, res) => {
       dob: dob !== undefined ? dob : patient.dob || "",
       patientType: patientType !== undefined ? patientType : patient.patientType || "",
       cardNumber: cardNumber !== undefined ? cardNumber : patient.cardNumber || "",
+      lastPaymentMethod: lastPaymentMethod !== undefined ? (lastPaymentMethod || "") : (patient.lastPaymentMethod || ""),
+      lastPaymentRef: lastPaymentRef !== undefined ? (lastPaymentRef || "") : (patient.lastPaymentRef || ""),
       cardHolderName: cardHolderName !== undefined ? cardHolderName : patient.cardHolderName || "",
       cardHolderRelation: cardHolderRelation !== undefined ? cardHolderRelation : patient.cardHolderRelation || "",
+      // Card status is stamped with WHO answered and WHEN — an inactive card costs the patient money
+      // up front, so "who said so" has to be answerable months later.
+      ...(cardStatus !== undefined && normalizeCardStatus(cardStatus) !== normalizeCardStatus(patient.cardStatus)
+        ? {
+          cardStatus: normalizeCardStatus(cardStatus),
+          cardStatusAt: new Date().toISOString(),
+          cardStatusBy: req.user.name || req.user.username || req.user._id,
+        }
+        : {}),
       updatedAt: new Date().toISOString(),
     };
 

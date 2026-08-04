@@ -6,7 +6,7 @@ import getServerLink from "@/conf/AuthServer";
  * `onChange(topic)` whenever a subscribed topic fires (e.g. another desk records a fee → "transactions").
  * The browser's EventSource reconnects automatically, so screens stay live with no polling or reloads.
  *
- * @param {string|string[]} topics - topic name(s) to react to ("transactions" | "queue" | "patients" | "closings" | "expenses" | "staff")
+ * @param {string|string[]} topics - topic name(s) to react to ("transactions" | "queue" | "patients" | "closings" | "expenses" | "staff" | "claims")
  * @param {(topic: string) => void} onChange - called (debounced) when a subscribed topic changes
  * @param {{ debounceMs?: number, enabled?: boolean }} [opts]
  */

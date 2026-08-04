@@ -13,30 +13,28 @@
     "install:desktop": "npm install --prefix hospital-reception-management-desktop && npm install --prefix hospital-reception-management-desktop/interface && npm install --prefix hospital-reception-management-desktop/server",
     "install:client": "npm install --prefix hospital-reception-management-desktop-client && npm install --prefix hospital-reception-management-desktop-client/interface",
     "install:all": "npm run install:desktop && npm run install:client",
-
     "//build": "===== BUILD (compile the React/Vite interfaces into interface/dist) =====",
     "build:desktop": "npm run build --prefix hospital-reception-management-desktop/interface",
-    "build:client": "npm run build --prefix hospital-reception-management-desktop-client/interface",
+    "build:client": "npm run sync:client && npm run build --prefix hospital-reception-management-desktop-client/interface",
     "build:all": "concurrently -n build:desktop,build:client -c blue,magenta \"npm run build:desktop\" \"npm run build:client\"",
-
     "//test": "===== TEST (server unit tests via node --test; client has no test suite) =====",
-    "test": "npm test --prefix hospital-reception-management-desktop",
+    "test": "npm run test:all --prefix hospital-reception-management-desktop && npm run check:sync",
     "test:desktop": "npm test --prefix hospital-reception-management-desktop",
-
     "//run": "===== RUN FULL SYSTEM — one command: build both interfaces, then launch both Electron apps =====",
     "start": "npm run build:all && concurrently -k -n desktop,client -c blue,magenta \"npm run start:desktop\" \"npm run start:client\"",
     "start:desktop": "npm start --prefix hospital-reception-management-desktop",
     "start:client": "npm start --prefix hospital-reception-management-desktop-client",
-
     "//dev": "===== DEV MODE (live HMR) — starts each Vite dev server and points Electron at it via VITE_DEV_SERVER_URL. Edit React → the window hot-reloads. Desktop UI :5173, client UI :5174. Both apps at once via 'dev'. =====",
     "dev": "concurrently -k -n d-ui,d-app,c-ui,c-app -c blue,cyan,magenta,green \"npm run dev --prefix hospital-reception-management-desktop/interface -- --port 5173 --strictPort\" \"cross-env VITE_DEV_SERVER_URL=http://localhost:5173 npm run start:desktop\" \"npm run dev --prefix hospital-reception-management-desktop-client/interface -- --port 5174 --strictPort\" \"cross-env VITE_DEV_SERVER_URL=http://localhost:5174 npm run start:client\"",
     "dev:desktop": "concurrently -k -n ui,app -c blue,cyan \"npm run dev --prefix hospital-reception-management-desktop/interface -- --port 5173 --strictPort\" \"cross-env VITE_DEV_SERVER_URL=http://localhost:5173 npm run start:desktop\"",
     "dev:client": "concurrently -k -n ui,app -c magenta,green \"npm run dev --prefix hospital-reception-management-desktop-client/interface -- --port 5174 --strictPort\" \"cross-env VITE_DEV_SERVER_URL=http://localhost:5174 npm run start:client\"",
-
     "//dist": "===== PACKAGE (electron-builder installers) =====",
     "dist:desktop": "npm run build:desktop && npm run dist --prefix hospital-reception-management-desktop",
-    "dist:client": "npm run build:client && npm run dist --prefix hospital-reception-management-desktop-client",
-    "dist:all": "npm run dist:desktop && npm run dist:client"
+    "dist:client": "npm run preflight && npm run build:client && npm run dist --prefix hospital-reception-management-desktop-client",
+    "dist:all": "npm run dist:desktop && npm run dist:client",
+    "sync:client": "node scripts/sync-client.js",
+    "check:sync": "node scripts/sync-client.js --check",
+    "preflight": "npm run preflight --prefix hospital-reception-management-desktop"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

@@ -32,15 +32,9 @@ import {
   DoctorsIndex,
   CreateOpd,
   OpdsIndex,
-  CreateVisitCategory,
-  VisitCategoriesIndex,
-  CreateLabTest,
-  LabTestsIndex,
   CreateLocation,
   LocationsIndex,
   FeeCollectionPage,
-  LabCollectionPage,
-  HealthCardPage,
   DashboardPage,
   ReconciliationPage,
   DoctorSchedulePage,
@@ -58,6 +52,8 @@ import GlobalToastProvider from "./providers/GlobalToastProvider.jsx";
 import CreatePatientPage from "./pages/patients/create.jsx";
 import QueueIndex from "./pages/queue/index.jsx";
 import LedgerPage from "./pages/ledger/index.jsx";
+import HealthCardPage from "./pages/health-card/index.jsx";
+import PatientFlowPage from "./pages/patient-flow/index.jsx";
 import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
@@ -186,38 +182,6 @@ const router = createHashRouter([
             ),
           },
           {
-            path: "/visitcategory/create",
-            element: (
-              <AuthLayout path="/visitcategory/create">
-                <CreateVisitCategory />
-              </AuthLayout>
-            ),
-          },
-          {
-            path: "/visitcategories",
-            element: (
-              <AuthLayout path="/visitcategories">
-                <VisitCategoriesIndex />
-              </AuthLayout>
-            ),
-          },
-          {
-            path: "/labtest/create",
-            element: (
-              <AuthLayout path="/labtest/create">
-                <CreateLabTest />
-              </AuthLayout>
-            ),
-          },
-          {
-            path: "/labtests",
-            element: (
-              <AuthLayout path="/labtests">
-                <LabTestsIndex />
-              </AuthLayout>
-            ),
-          },
-          {
             path: "/procedure/create",
             element: (
               <AuthLayout path="/procedure/create">
@@ -275,22 +239,6 @@ const router = createHashRouter([
             ),
           },
           {
-            path: "/labcollection",
-            element: (
-              <AuthLayout path="/labcollection">
-                <LabCollectionPage />
-              </AuthLayout>
-            ),
-          },
-          {
-            path: "/healthcard",
-            element: (
-              <AuthLayout path="/healthcard">
-                <HealthCardPage />
-              </AuthLayout>
-            ),
-          },
-          {
             path: "/dashboard",
             element: (
               <AuthLayout path="/dashboard">
@@ -303,6 +251,22 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/reconciliation">
                 <ReconciliationPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/patient-flow",
+            element: (
+              <AuthLayout path="/patient-flow">
+                <PatientFlowPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/health-card",
+            element: (
+              <AuthLayout path="/health-card">
+                <HealthCardPage />
               </AuthLayout>
             ),
           },

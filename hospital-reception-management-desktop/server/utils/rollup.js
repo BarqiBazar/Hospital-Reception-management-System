@@ -27,16 +27,30 @@ const rid = (adminId, date) => `rollup:${adminId}:${date}`;
 //   1 → original
 //   2 → added `paidCash` (see below), so the employee ledger can read cash-in-hand from the rollup
 //       instead of re-scanning every transaction in the period.
-const ROLLUP_VERSION = 2;
+//   3 → per-row cash/program split now comes from fee.programme / fee.collected instead of being
+//       inferred from the payment method. Days rolled up under v2 put a mixed bill's WHOLE amount in
+//       one bucket, overstating a receptionist's expected cash — so every cached day must rebuild.
+const ROLLUP_VERSION = 3;
 
 // bump a {key -> {key,name,count,total,cash,digital,program,paidCash}} aggregate map.
 // `cash` is the cash-method BILLED total; `paidCash` is what was actually taken at the desk — they
 // differ only for unpaid/partial visits, and it is `paidCash` that a desk physically hands over.
-const bump = (map, key, name, amount, method, paidCash) => {
+/**
+ * Accumulate one transaction into a breakdown row.
+ *
+ * `programAmt` / `collected` are passed in, NOT re-derived from the method: a bill can be part
+ * scheme-owed and part cash (a card patient with a charged exception), and bucketing the WHOLE amount
+ * under one method inflated that staff member's expected cash — which the daily closing then wrote
+ * into their ledger as a debt they never owed.
+ */
+const bump = (map, key, name, amount, method, paidCash, programAmt, collected) => {
   if (!map[key]) map[key] = { key: `${key}`, name, count: 0, total: 0, cash: 0, digital: 0, program: 0, paidCash: 0 };
   const r = map[key];
   r.count += 1; r.total += amount;
-  if (method === "health_card") r.program += amount; else if (method === "cash") r.cash += amount; else r.digital += amount;
+  const prog = programAmt === undefined ? (method === "health_card" ? amount : 0) : num(programAmt);
+  const got = collected === undefined ? Math.max(0, amount - prog) : num(collected);
+  r.program += prog;
+  if (got > 0) { if (method === "cash") r.cash += got; else r.digital += got; }
   r.paidCash += num(paidCash);
 };
 
@@ -64,17 +78,23 @@ async function buildDay(adminId, date) {
   for (const t of txns) {
     const amount = num(t.grandTotal ?? t.fee?.total);
     const method = t.paymentMethod || "cash";
+    // A bill can be part scheme-billed and part collected (a card patient with a charged exception),
+    // so the split is read from the transaction. Older rows have no split — fall back to the method,
+    // which is exactly how they were recorded.
+    const programAmt = t.fee?.programme != null ? num(t.fee.programme) : (method === "health_card" ? amount : 0);
+    const collected = t.fee?.collected != null ? num(t.fee.collected) : Math.max(0, amount - programAmt);
     // Physical cash actually taken at the desk — the figure the employee ledger reconciles against.
-    const paidCash = method === "cash" ? num(t.paidAmount ?? t.grandTotal ?? t.fee?.total) : 0;
-    if (method === "health_card") program += amount; else if (method === "cash") cash += amount; else digital += amount;
-    if (method !== "health_card") revenue += amount;
+    const paidCash = method === "cash" ? num(t.paidAmount ?? collected) : 0;
+    program += programAmt;
+    if (collected > 0) { if (method === "cash") cash += collected; else digital += collected; }
+    revenue += collected; // money the hospital actually took, never the scheme's receivable
 
     const deskCode = t.category?.code || "other";
-    bump(byCategory, t.category?.code || t.category?.name || "other", t.category?.name || "Other", amount, method, paidCash);
-    bump(byDesk, deskCode, DESK_LABELS[deskCode] || t.category?.name || "Other", amount, method, paidCash);
-    bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method, paidCash);
-    bump(byReceptionist, t.createdByUser?._id || t.createdBy || "unknown", t.createdByUser?.name || "Unknown", amount, method, paidCash);
-    bump(byMethod, method, method, amount, method, paidCash);
+    bump(byCategory, t.category?.code || t.category?.name || "other", t.category?.name || "Other", amount, method, paidCash, programAmt, collected);
+    bump(byDesk, deskCode, DESK_LABELS[deskCode] || t.category?.name || "Other", amount, method, paidCash, programAmt, collected);
+    bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method, paidCash, programAmt, collected);
+    bump(byReceptionist, t.createdByUser?._id || t.createdBy || "unknown", t.createdByUser?.name || "Unknown", amount, method, paidCash, programAmt, collected);
+    bump(byMethod, method, method, amount, method, paidCash, programAmt, collected);
 
     if (deskCode === "emergency") {
       emergency.total += 1;

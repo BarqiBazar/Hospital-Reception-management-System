@@ -27,12 +27,22 @@ const ROLE_TAG = {
 
 /**
  * Medical Superintendent hospital command-centre. Full-width, left/right layout for big screens:
- * the staff presence & workload table on the left, an at-a-glance sidebar (quick actions + presence
- * donut) on the right, and OPD graphs below. Presence is derived from logins + collections.
+ * the staff activity & workload table on the left, quick actions on the right, and OPD graphs below.
+ * Activity is derived from logins + collections — the system keeps no attendance register.
  *
  * `extended` (Super Admin) is a graphs-only view: the staff roster table is replaced by a per-user
  * workload bar chart, and the bottom row collapses to the Team & Roles mix.
  */
+/** Same line, counting people: no currency in the tooltip or on the axis. */
+const visitsOpts = {
+  maintainAspectRatio: false,
+  plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => ` ${c.raw} visit${c.raw === 1 ? "" : "s"}` } } },
+  scales: {
+    x: { grid: { display: false }, ticks: { font: { size: 11 } } },
+    y: { beginAtZero: true, ticks: { font: { size: 11 } }, grid: { color: "#eef2f7" } },
+  },
+};
+
 export const MSWorkspace = ({ quickActions = [], extended = false }) => {
   const navigate = useNavigate();
   const { getStaffOverview } = useStaffOverview();
@@ -73,7 +83,6 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
   // including Laboratory — the staff-overview byOpd could mis-attribute lab to General).
   const byDesk = day?.byDesk || [];
   const avg = money.visits ? money.revenue / money.visits : 0;
-  const presencePct = snap.staffTotal ? Math.round((snap.presentCount / snap.staffTotal) * 100) : 0;
 
   // Super-Admin extras: staff collections + role distribution.
   const staffCollections = [...staff]
@@ -83,15 +92,13 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
   const roleCounts = staff.reduce((m, s) => { m[s.role] = (m[s.role] || 0) + 1; return m; }, {});
   const ROLE_COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#a855f7"];
 
-  const presenceChart = useMemo(() => ({
-    labels: ["Present", "Absent"],
-    datasets: [{ data: [snap.presentCount || 0, snap.absentCount || 0], backgroundColor: ["#16a34a", "#e5e7eb"], borderWidth: 0, hoverOffset: 4 }],
-  }), [snap.presentCount, snap.absentCount]);
-  const presenceOpts = { cutout: "74%", maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: true } } };
 
+  // "Active" / "No activity", NOT "Present" / "Absent". The system records no attendance: this flag
+  // only says whether the account signed in or handled a collection. Labelling that as Absent marked
+  // staff who were on duty at a shared desk, or on leave, as though they had not turned up.
   const statusBody = (r) => r.present
-    ? <Tag value="Present" severity="success" icon="pi pi-check-circle" />
-    : <Tag value="Absent" severity="danger" icon="pi pi-minus-circle" />;
+    ? <Tag value="Active today" severity="success" icon="pi pi-check-circle" />
+    : <Tag value="No activity" severity="secondary" icon="pi pi-minus-circle" />;
   const roleBody = (r) => { const t = ROLE_TAG[r.role] || { label: r.role, severity: "secondary" }; return <Tag value={t.label} severity={t.severity} />; };
   const staffBody = (r) => (
     <div className="flex items-center gap-2">
@@ -129,8 +136,8 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
       ) : (
         <>
           {/* KPI tiles — full width */}
-          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-4 gap-3">
-            <Tile label="Staff Present" value={`${snap.presentCount}/${snap.staffTotal}`} tone="#16a34a" icon="pi pi-users" hint={`${presencePct}% on duty · ${snap.absentCount} absent`} />
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-4 gap-3 auto-rows-fr">
+            <Tile label="Staff Accounts" value={`${snap.staffTotal}`} tone="#16a34a" icon="pi pi-users" hint="users who can sign in" />
             <Tile label="Visits" value={money.visits} tone="#a855f7" icon="pi pi-ticket" hint={`${snap.activeOpds} active OPDs`} />
             <Tile label="Revenue (collected)" value={pkr(money.revenue)} tone="#2563eb" icon="pi pi-wallet" hint={`Avg ${pkr(avg)}/visit`} />
             <Tile label="Cash" value={pkr(money.cash)} tone="#0891b2" icon="pi pi-money-bill" />
@@ -140,12 +147,12 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
             <Tile label="Active OPDs" value={snap.activeOpds} tone="#0ea5e9" icon="pi pi-building" />
           </div>
 
-          {/* Row 1 — staff table (2/3) + attendance & quick actions (1/3), equal height */}
+          {/* Row 1 — staff table (2/3) + quick actions (1/3), equal height */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
             <div className="card p-4 xl:col-span-2 flex flex-col">
               <SectionHeader
                 icon={extended ? "pi pi-chart-bar" : "pi pi-id-card"}
-                title="Staff Presence & Workload"
+                title="Staff Activity & Workload"
                 hint={data.isToday ? "Today" : `As of ${data.date}`}
               />
               {extended ? (
@@ -169,30 +176,23 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
                     </DataTable>
                   </div>
                   <p className="text-[11px] text-gray-400 mt-2">
-                    Presence is derived automatically — a member is <strong>Present</strong> if they logged in {data.isToday ? "today" : "that day"} or handled any collection.
+                    Activity is derived from the system's own records — an account shows as <strong>Active</strong> if it
+                    signed in {data.isToday ? "today" : "that day"} or handled a collection. This is not an attendance register.
                   </p>
                 </>
               )}
             </div>
 
-            {/* Sidebar: donut on top, quick actions pinned to the bottom so the card fills evenly */}
+            {/* Sidebar: quick actions */}
             <div className="card p-4 xl:col-span-1 flex flex-col">
-              <SectionHeader icon="pi pi-chart-pie" title="Attendance" />
-              <div className="relative mx-auto" style={{ height: 190, width: 190 }}>
-                <Chart type="doughnut" data={presenceChart} options={presenceOpts} style={{ height: "100%" }} />
-                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                  <div className="text-3xl font-extrabold" style={{ color: "#16a34a" }}>{presencePct}%</div>
-                  <div className="text-xs text-gray-400">on duty</div>
-                </div>
-              </div>
-              <div className="flex justify-center gap-4 mt-3 text-sm">
-                <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: "#16a34a" }} /> Present {snap.presentCount}</span>
-                <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full" style={{ background: "#e5e7eb" }} /> Absent {snap.absentCount}</span>
-              </div>
+              {/* No attendance panel. The system records no attendance — the doughnut was inferred from
+                  who had signed in today, which is not the same thing as who is on duty, and reading it
+                  as an attendance figure would have been wrong on any day a desk shared a login or a
+                  shift started late. Staff numbers live in User Management. */}
+              <SectionHeader icon="pi pi-bolt" title="Quick actions" />
 
               {quickActions.length > 0 && (
                 <div className="mt-auto pt-4">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">Quick actions</div>
                   <div className="grid grid-cols-2 gap-2">
                     {quickActions.map((a) => (
                       <button key={a.label} onClick={() => navigate(a.path)}
@@ -232,7 +232,9 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
             </div>
           </div>
 
-          {/* Row 3 — 7-day revenue trend (2/3) + payment mix (1/3) */}
+          {/* Row 3 — 7-day trends: money and people side by side, then the payment mix.
+              Two charts rather than two y-axes on one: revenue and visits are different scales, and a
+              dual axis makes their crossings look like events when they are an artifact of the scales. */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
             <div className="card p-4 xl:col-span-2 flex flex-col">
               <SectionHeader icon="pi pi-chart-line" title="Revenue — last 7 days"
@@ -247,6 +249,24 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
                 </div>
               )}
             </div>
+            <div className="card p-4 xl:col-span-1 flex flex-col">
+              {/* PATIENT ARRIVALS — the same seven days, counting people. The series is already loaded
+                  for the revenue chart, so this asks a second question of data that is already here. */}
+              <SectionHeader icon="pi pi-users" title="Arrivals — last 7 days"
+                hint={trend ? `${trend.visits.reduce((a, b) => a + b, 0)} visits` : ""} />
+              <div className="flex-1" style={{ minHeight: 220 }}>
+                {trend && <Chart type="line" data={lineData(trend.labels, trend.visits, "#7c3aed")} options={visitsOpts} style={{ height: "100%" }} />}
+              </div>
+              {trend && (
+                <div className="flex justify-between text-[11px] text-gray-400 mt-2">
+                  <span>Peak {Math.max(...trend.visits)} visits</span>
+                  <span>{Math.round((trend.visits.reduce((a, b) => a + b, 0) / 7) * 10) / 10} per day</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
             <div className="card p-4 xl:col-span-1 flex flex-col">
               <SectionHeader icon="pi pi-chart-pie" title="Payment mix" hint={data.isToday ? "today" : data.date} />
               <div className="relative mx-auto" style={{ height: 170, width: 170 }}>

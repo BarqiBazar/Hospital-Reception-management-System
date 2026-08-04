@@ -1,8 +1,7 @@
 import { TabView, TabPanel } from "primereact/tabview";
+import { Message } from "primereact/message";
 import { useAuth } from "@/hooks/useAuth";
 import { OpdDataTable } from "@/features/opds/components/OpdDataTable";
-import { VisitCategoryDataTable } from "@/features/visitcategories/components/VisitCategoryDataTable";
-import { LabTestDataTable } from "@/features/labtests/components/LabTestDataTable";
 import { ProcedureDataTable } from "@/features/procedures/components/ProcedureDataTable";
 import { LocationDataTable } from "@/features/locations/components/LocationDataTable";
 import { DoctorDataTable } from "@/features/doctors/components/DoctorDataTable";
@@ -18,15 +17,14 @@ const ConfigurationPage = () => {
   return (
     <div className="max-w-7xl mx-auto">
       <div className="text-2xl font-bold mb-3">Hospital Configuration</div>
+      {/* The reception desks read their lab prices, specialty fees and patient categories from Hospital
+          Setup — never from here. The old "Categories" and "Lab Tests" tabs edited separate collections
+          nothing charges against, so a price changed there simply never reached a desk. */}
+      <Message className="w-full justify-start mb-3" severity="info"
+        text="Lab test prices, specialty fees and patient categories are set in Hospital Setup — that is what the reception desks charge against." />
       <TabView>
         {can("opds") && (
           <TabPanel header="OPDs" leftIcon="pi pi-building mr-2"><OpdDataTable {...tableProps} /></TabPanel>
-        )}
-        {can("visitcategories") && (
-          <TabPanel header="Categories" leftIcon="pi pi-tags mr-2"><VisitCategoryDataTable {...tableProps} /></TabPanel>
-        )}
-        {can("labtests") && (
-          <TabPanel header="Lab Tests" leftIcon="pi pi-list mr-2"><LabTestDataTable {...tableProps} /></TabPanel>
         )}
         {can("procedures") && (
           <TabPanel header="Procedures" leftIcon="pi pi-briefcase mr-2"><ProcedureDataTable {...tableProps} /></TabPanel>
@@ -37,7 +35,7 @@ const ConfigurationPage = () => {
         {can("doctors") && (
           <TabPanel header="Doctors" leftIcon="pi pi-user-plus mr-2"><DoctorDataTable {...tableProps} /></TabPanel>
         )}
-        {(isAdmin || can("visitcategories")) && (
+        {(isAdmin || can("opds")) && (
           <TabPanel header="Receipt & Print" leftIcon="pi pi-print mr-2"><PrintSettingsEditor /></TabPanel>
         )}
       </TabView>

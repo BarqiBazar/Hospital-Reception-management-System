@@ -10,10 +10,8 @@ import { InputSwitch } from "primereact/inputswitch";
 
 import { usePatient } from "@/features/patients/hooks/usePatient";
 import { PatientForm } from "@/features/patients/components/PatientForm";
-import { useVisitCategory } from "@/features/visitcategories/hooks/useVisitCategory";
 import { useOpd } from "@/features/opds/hooks/useOpd";
 import { useDoctor } from "@/features/doctors/hooks/useDoctor";
-import { useLabTest } from "@/features/labtests/hooks/useLabTest";
 import { useProcedure } from "@/features/procedures/hooks/useProcedure";
 import { useFeeCollection } from "../hooks/useFeeCollection";
 import { useFeeReport } from "@/features/reports/hooks/useFeeReport";
@@ -58,10 +56,8 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
   const { settings } = useSettings();
   const opdFee = Number(settings?.opdFee ?? 0); // fixed General OPD fee (Super Admin sets it)
   const { getAllPatients } = usePatient();
-  const { getAllVisitCategories } = useVisitCategory();
   const { getAllOpds } = useOpd();
   const { getAllDoctors } = useDoctor();
-  const { getAllLabTests } = useLabTest();
   const { getAllProcedures } = useProcedure();
   const { collectFee, markReceived, isLoading } = useFeeCollection();
   const { getFeeReport } = useFeeReport();
@@ -71,7 +67,9 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
 
   const [type, setType] = useState(null);
   const [patients, setPatients] = useState([]);
-  const [categories, setCategories] = useState([]);
+  // Visit categories were a separate catalogue that nothing charges against any more; the desk's
+  // category is derived from the OPD it is collected at.
+  const categories = [];
   const [opds, setOpds] = useState([]);
   const [doctors, setDoctors] = useState([]);
   const [tests, setTests] = useState([]);
@@ -111,17 +109,15 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
 
   useEffect(() => {
     (async () => {
-      const [c, o, d, t, pr] = await Promise.all([
-        getAllVisitCategories(0, 200, "name", 1, ""),
+      // This form only offers General OPD (see TYPES) — the lab and health-card flows moved to the
+      // reception desk long ago, so their catalogues are no longer fetched.
+      const [o, d, pr] = await Promise.all([
         getAllOpds(0, 200, "name", 1, ""),
         getAllDoctors(0, 200, "name", 1, ""),
-        getAllLabTests(0, 500, "name", 1, ""),
         getAllProcedures(0, 500, "name", 1, ""),
       ]);
-      setCategories((c?.visitCategories || []).filter((x) => x.status !== "inactive"));
       setOpds((o?.opds || []).filter((x) => x.status !== "inactive"));
       setDoctors((d?.doctors || []).filter((x) => x.status !== "inactive"));
-      setTests((t?.labTests || []).filter((x) => x.status !== "inactive"));
       setProcedures((pr?.procedures || []).filter((x) => x.status !== "inactive"));
       const iso = toISODate(new Date());
       const rep = await getFeeReport(iso, iso);

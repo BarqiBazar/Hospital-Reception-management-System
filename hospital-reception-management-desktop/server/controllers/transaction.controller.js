@@ -5,10 +5,80 @@ const { generateTransactionRef, generateTokenNumber } = require("../utils/helper
 const { QUEUE_STATES, matchesFilter, canVoidTransaction } = require("../utils/txPolicy");
 const { isOpdAllowed } = require("../utils/opdScope");
 const { logError } = require("../utils/logger");
-const { dbPatients, dbProducts, dbTransactions, dbStock, dbExpenses, dbRefund } = require("../db/config");
+const { dbPatients, dbProducts, dbTransactions, dbStock, dbExpenses, dbRefund, dbSettings, dbClaims } = require("../db/config");
+const { claimFromTransaction, historyEntry, canTransition } = require("../utils/claims");
+const { generateClaimRef } = require("./claim.controller");
+const { computeBill } = require("../utils/feeEngine");
+const { isTenderMethod } = require("../utils/patientBilling");
+const { withFeeDefaults } = require("./settings.controller");
 const { createStockHistoryEntry } = require("./stockHistory.controller");
 const eventBus = require("../utils/eventBus");
 const rollup = require("../utils/rollup");
+
+/**
+ * RAISE THE CLAIM for a visit a card scheme owes for (or that the patient fronted against an inactive
+ * card). Server-side and idempotent: a claim is a demand for public money, so it is created here from
+ * the priced transaction, never from anything a client sent.
+ *
+ * Deliberately non-fatal. The visit and its receipt are what the patient is standing there waiting
+ * for; if the claim write fails, the transaction still stands and `claims/byTransaction` will show the
+ * gap rather than the desk losing a registration to a background ledger.
+ */
+const raiseClaim = async (txn, user) => {
+  try {
+    if (!txn || (!txn.fee?.programme && !txn.fee?.recovery)) return null;
+    // One claim per visit — a retried or replayed write must not bill the scheme twice.
+    const existing = await dbClaims.query("claims/byTransaction", { key: [txn.adminId, txn._id] });
+    if (existing.rows.length) return null;
+
+    const claim = claimFromTransaction(txn, { claimRef: await generateClaimRef(), user });
+    if (!claim) return null;
+    await dbClaims.put({ _id: uuidv4(), ...claim });
+    try { eventBus.broadcast("claims"); } catch (e) { /* non-fatal */ }
+    return claim;
+  } catch (err) {
+    logError("TRANSACTION CONTROLLER - RAISE CLAIM: ", err.message);
+    return null;
+  }
+};
+
+/**
+ * Put the claim's reference ON THE VISIT, so the patient's slip can print it as their voucher number.
+ *
+ * The claim is raised after the transaction is written (it is built FROM the saved transaction), so
+ * this is a second small write rather than a field set up front. Non-fatal on failure: the claim still
+ * exists and is still traceable by receipt number — the voucher is a convenience for the patient.
+ */
+const stampClaimRef = async (txn, claim) => {
+  try {
+    if (!claim?.claimRef) return txn;
+    const fresh = await dbTransactions.get(txn._id);
+    const updated = { ...fresh, claimRef: claim.claimRef, updatedAt: new Date().toISOString() };
+    await dbTransactions.put(updated);
+    return updated;
+  } catch (err) {
+    logError("TRANSACTION CONTROLLER - STAMP CLAIM REF: ", err.message);
+    return txn;
+  }
+};
+
+/** A cancelled visit owes nobody: its claim stops being money without leaving the audit trail. */
+const voidClaimsFor = async (txn, user, reason) => {
+  try {
+    const r = await dbClaims.query("claims/byTransaction", { key: [txn.adminId, txn._id], include_docs: true });
+    const docs = r.rows.map((x) => x.doc).filter(Boolean).filter((c) => canTransition(c.status, "voided"));
+    if (!docs.length) return;
+    await dbClaims.bulkDocs(docs.map((c) => ({
+      ...c,
+      status: "voided",
+      history: [...(c.history || []), historyEntry(c.status, "voided", user, `Visit voided — ${reason || "no reason given"}`)],
+      updatedAt: new Date().toISOString(),
+    })));
+    try { eventBus.broadcast("claims"); } catch (e) { /* non-fatal */ }
+  } catch (err) {
+    logError("TRANSACTION CONTROLLER - VOID CLAIM: ", err.message);
+  }
+};
 
 // Drop the affected day's precomputed rollup so reports recompute it fresh on next read (fire-and-forget).
 const invalidateRollup = (adminId, createdAt) => {
@@ -27,9 +97,18 @@ const createTransaction = async (req, res) => {
     opd = null, // { id, name } snapshot
     doctor = null, // { id, name, specialization } snapshot
     fee = {}, // { base, tests[], discount, total }
-    paymentMethod = "cash", // cash | bank_transfer | digital_wallet | health_card
-    paymentStatus = "paid", // paid | unpaid | partial | health_card
-    healthCard = null, // { number, beneficiary } — set for Health Card (program-paid) visits
+    // The AMOUNT is never read from the request — the server prices the visit from its own settings
+    // (see computeBill / settle). The desk may only say HOW the patient handed over their share:
+    //   paymentMethod: cash | card | bank_transfer | digital_wallet   (a tender; validated below)
+    //   paymentRef:    the POS slip / transfer reference for a non-cash tender
+    // "health_card" is not a tender — it means the card scheme owes the money, which the patient's
+    // category decides. Resulting status: paid | health_card | partial | free.
+    paymentMethod,
+    paymentRef = "",
+    // { number, beneficiary, status } — set for Health Card visits. `status` is what the desk found on
+    // the card TODAY: an inactive card cannot be billed to the scheme, so the patient pays instead and
+    // the hospital recovers it for them (see utils/patientBilling · splitDue).
+    healthCard = null,
     tokenNumber, // optional; generated per OPD/day when absent
     orderNumber, // optional; used as the receipt number when provided (e.g. reprint/link)
     emergencyLevel = null, // P1..P5 for Emergency OPD (feeds the daily emergency report)
@@ -54,28 +133,14 @@ const createTransaction = async (req, res) => {
   };
 
   try {
-    // ---- Normalize + validate the fee snapshot
-    const base = Number(fee?.base) || 0;
-    const tests = Array.isArray(fee?.tests)
-      ? fee.tests.map((t) => ({ name: t?.name || "", price: Number(t?.price) || 0 }))
-      : [];
-    const testsTotal = tests.reduce((s, t) => s + (Number(t.price) || 0), 0);
-    const discount = Number(fee?.discount) || 0;
-    const total =
-      fee?.total !== undefined && fee?.total !== null
-        ? Number(fee.total) || 0
-        : Math.max(0, base + testsTotal - discount);
-
     if (!category) {
       return res.status(400).json({ message: "A visit category is required." });
-    }
-    if (total < 0) {
-      return res.status(400).json({ message: "Fee total cannot be negative." });
     }
 
     // OPD desk scoping: a receptionist may only collect under the OPD(s) they were assigned. Everyone
     // else (Super Admin, MS, Accountant) is unrestricted. Non-OPD collections (e.g. pure lab) pass.
-    if (!isOpdAllowed(req.user, opd?.id)) {
+    // Desk code first (that is how assignments are expressed now), OPD id for legacy assignments.
+    if (!isOpdAllowed(req.user, opd?.id, category?.code)) {
       return res.status(403).json({ message: "You are not assigned to this OPD desk. Choose one of your assigned OPDs." });
     }
 
@@ -86,6 +151,7 @@ const createTransaction = async (req, res) => {
       patient_father: "", patient_age: null, patient_gender: "",
       patient_type: "", patient_card: "", patient_card_holder: "", patient_card_relation: "", patient_district: "",
     };
+    let patientDoc = null;
     if (patient_id && patient_id !== "walk-in") {
       const pResp = await dbPatients.query("patients/byUserIdAndId", {
         key: [adminId, patient_id],
@@ -95,6 +161,7 @@ const createTransaction = async (req, res) => {
         return res.status(404).json({ message: "Patient not found" });
       }
       const p = pResp.rows[0].doc;
+      patientDoc = p;
       patientSnapshot = {
         patient_name: p?.name || "Unknown",
         patient_phone: p?.phone || "",
@@ -110,6 +177,41 @@ const createTransaction = async (req, res) => {
         patient_district: p?.location?.district || "",
       };
     }
+
+    // ---- PRICE THE VISIT HERE. The desk says what was sold; the server says what it costs, using its
+    // own settings. Anything the client sent in `fee`/`paymentMethod`/`paymentStatus` is advisory only.
+    const sResp = await dbSettings.query("settings/byUserId", { key: adminId, include_docs: true });
+    const hospitalSettings = withFeeDefaults(sResp.rows.length ? sResp.rows[0].doc : {});
+
+    // The one-time registration fee (private hospitals) belongs to a patient's FIRST visit — decided
+    // by the ledger, not by whether the desk happened to have the patient loaded.
+    let isNewPatient = false;
+    if (patientSnapshot.patient_ref && hospitalSettings.hospitalType === "private") {
+      const prior = await dbTransactions.query("transactions/byPatient", {
+        startkey: [adminId, patientSnapshot.patient_ref, ""],
+        endkey: [adminId, patientSnapshot.patient_ref, {}],
+        limit: 1,
+      });
+      isNewPatient = prior.rows.length === 0;
+    }
+
+    const priced = computeBill(hospitalSettings, patientDoc, {
+      deskCode: category?.code,
+      specialtyName: category?.code === "specialist" ? category?.name : "",
+      testNames: (Array.isArray(fee?.tests) ? fee.tests : []).map((t) => t?.name).filter(Boolean),
+      isNewPatient,
+      // Anything that is not a valid tender is ignored, so a bad value falls back to the desk's rule
+      // rather than being written to the ledger.
+      tender: isTenderMethod(paymentMethod) ? paymentMethod : undefined,
+      // The desk holds the card in its hand; the record only remembers the last answer.
+      cardStatus: healthCard?.status || patientDoc?.cardStatus,
+    });
+    if (priced.warnings.length) {
+      logError("TRANSACTION CONTROLLER - PRICING: ", new Error(priced.warnings.join(" | ")));
+    }
+    const { base, tests, discount, total, recovery } = priced.fee;
+    const testsTotal = tests.reduce((s, t) => s + (Number(t.price) || 0), 0);
+    const settlement = priced.settlement;
 
     // ---- Server-side numbering (collision-safe across desks)
     const receiptNumber = orderNumber || (await generateTransactionRef());
@@ -131,19 +233,34 @@ const createTransaction = async (req, res) => {
       category,
       opd,
       doctor,
-      fee: { base, tests, discount, total },
+      // `programme` is what a card scheme OWES the hospital; `collected` is money actually taken at
+      // the desk. A mixed bill (scheme-covered tests + one charged exception) keeps both, so reports
+      // never have to guess from a single payment method.
+      // `recovery` is the slice of `collected` the patient only fronted because their card was not
+      // active — it is NOT added to the total, and it is what the claim ledger will refund to them.
+      fee: { base, tests, discount, total, programme: settlement.programme, collected: settlement.collected, recovery },
       subTotal: base + testsTotal,
       discount,
       grandTotal: total,
-      paidAmount: paymentStatus === "paid" ? total : Number(req.body.paidAmount) || 0,
-      paymentMethod,
-      paymentStatus,
-      // Health Card (program-paid) identifier snapshot; null for cash/bank/wallet visits.
+      paidAmount: settlement.collected,
+      paymentMethod: settlement.method,
+      paymentStatus: settlement.status,
+      // POS slip / transfer reference for a non-cash tender, so a payment can be traced back.
+      paymentRef: settlement.collected > 0 && settlement.method !== "cash" ? `${paymentRef || ""}`.trim() : "",
+      // Health Card snapshot — kept whenever a scheme is billed OR the patient fronted the money for
+      // an inactive card, because both cases owe the ledger a claim. `status` is what the desk found
+      // on the card at the time, so a later reactivation cannot rewrite why this visit was priced so.
       healthCard:
-        paymentMethod === "health_card" && healthCard
-          ? { number: healthCard.number || "", beneficiary: healthCard.beneficiary || "" }
+        settlement.programme > 0 || recovery > 0
+          ? {
+            number: healthCard?.number || patientSnapshot.patient_card || "",
+            beneficiary: healthCard?.beneficiary || patientSnapshot.patient_card_holder || patientSnapshot.patient_name || "",
+            status: priced.cardStatus,
+          }
           : null,
-      status: "paid", // recorded financial entry; paymentStatus carries paid/unpaid/partial nuance
+      // Why this bill is what it is — the category and the rule behind every line, for later audit.
+      billing: priced.audit,
+      status: "paid", // recorded financial entry; paymentStatus carries paid/health_card/partial/free
       // OPD queue: an OPD visit joins the day's queue as "waiting"; non-OPD (e.g. pure lab) gets no token flow.
       queueStatus: opd && opd.id ? "waiting" : null,
       // Emergency triage level (P1..P5) + outcome (set later) — feed the daily emergency report.
@@ -166,6 +283,10 @@ const createTransaction = async (req, res) => {
     };
 
     await dbTransactions.put(transaction);
+    // A scheme-billed (or inactive-card) visit becomes a claim the accountant can chase — and its
+    // reference goes back onto the visit so the slip can print it as the patient's voucher number.
+    const raised = await raiseClaim(transaction, req.user);
+    const saved = raised ? await stampClaimRef(transaction, raised) : transaction;
     invalidateRollup(adminId, nowIso);
     // Live-refresh: a new fee affects the queue, transactions list, dashboard, reports & closing.
     eventBus.broadcast("transactions");
@@ -173,7 +294,8 @@ const createTransaction = async (req, res) => {
 
     return res.status(201).json({
       message: "Fee recorded successfully",
-      transaction,
+      // The stamped copy — it carries the voucher (claim) number the slip prints.
+      transaction: saved,
     });
   } catch (err) {
     console.error(err);
@@ -189,9 +311,16 @@ const TX_SEARCH_CAP = 500;
 // on every call (measured: 28s over 250k rows), while a keys-only scan of the same range costs ~0.1ms
 // per row. So the count is bounded — past COUNT_CAP rows the total is reported as capped and the UI
 // shows "N+". Every page itself stays index-exact, so paging is unaffected.
-const COUNT_CAP = 5000;
+//
+// Measured here on 250k rows: counting to 5000 costs ~900ms, and because every recorded fee clears
+// this cache, a busy desk paid that again on the next filter change. 1500 is 100+ pages at the usual
+// 10 rows — far more than anyone scrolls — and the page itself is still index-exact, so the only thing
+// lost past the cap is knowing whether "1500+" is 1600 or 90,000.
+const COUNT_CAP = 1500;
 const countCache = new Map(); // rangeKey -> { at, total, capped }
-const COUNT_TTL_MS = 20_000;
+// Long enough that changing a filter, paging and coming back does not re-count. Any new/voided fee
+// clears the cache outright (invalidateRollup), so a stale total cannot outlive an actual change.
+const COUNT_TTL_MS = 120_000;
 
 // ---------------------------------------------------------------- Report window memo
 // The report + statistics endpoints aggregate a whole date window. Reading that window out of the
@@ -219,12 +348,12 @@ const readTxWindow = async (adminId, loKey, hiKey) => {
   return rows;
 };
 
-const countFacetRange = async (startkey, endkey) => {
-  const cacheKey = JSON.stringify([startkey, endkey]);
+const countFacetRange = async (startkey, endkey, view = "transactions/facets") => {
+  const cacheKey = JSON.stringify([view, startkey, endkey]);
   const hit = countCache.get(cacheKey);
   if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit;
 
-  const resp = await dbTransactions.query("transactions/facets", {
+  const resp = await dbTransactions.query(view, {
     startkey, endkey, reduce: false, limit: COUNT_CAP + 1,
   });
   const capped = resp.rows.length > COUNT_CAP;
@@ -241,18 +370,24 @@ const countFacetRange = async (startkey, endkey) => {
  * The range is [adminId, facet, lo] … [adminId, facet, hi], so skip/limit page it DB-side and only the
  * requested rows are turned into documents (measured: ~11-32ms for a page, at any table size).
  */
-const sendFacetPage = async (res, { adminId, facet, page, rows, sortField, sortOrder, date, startDate, endDate }) => {
+const sendFacetPage = async (res, opts) => {
+  const { adminId, facet, page, rows, sortField, sortOrder, date, startDate, endDate } = opts;
+  // Any [owner, key, createdAt] index can be paged this way — the caller may name its own.
+  const view = opts.view || "transactions/facets";
+  // `listByDate`/`byCategoryDate` emit the document itself; asking for include_docs as well would
+  // fetch every row twice.
+  const emitsDoc = !!opts.emitsDoc;
   const lo = date || startDate || "";
   const hi = date ? date + "￿" : (endDate ? endDate + "￿" : "￿");
-  const startkey = [adminId, facet, lo];
-  const endkey = [adminId, facet, hi];
+  const startkey = opts.startkey || [adminId, facet, lo];
+  const endkey = opts.endkey || [adminId, facet, hi];
   const descending = sortOrder === -1;
 
   const [count, pageResp] = await Promise.all([
-    countFacetRange(startkey, endkey),
-    dbTransactions.query("transactions/facets", {
+    countFacetRange(startkey, endkey, view),
+    dbTransactions.query(view, {
       reduce: false,
-      include_docs: true,
+      include_docs: !emitsDoc,
       startkey: descending ? endkey : startkey,
       endkey: descending ? startkey : endkey,
       descending,
@@ -261,7 +396,7 @@ const sendFacetPage = async (res, { adminId, facet, page, rows, sortField, sortO
     }),
   ]);
 
-  const transactions = pageResp.rows.map((r) => r.doc).filter(Boolean);
+  const transactions = pageResp.rows.map((r) => r.doc || r.value).filter(Boolean);
   return res.status(200).json({
     transactions,
     totalTransactions: count.total,
@@ -279,7 +414,7 @@ const sendFacetPage = async (res, { adminId, facet, page, rows, sortField, sortO
  * @returns {{rows: object[], complete: boolean}} complete=false means the walk hit its scan budget,
  *          so the caller should report the total as capped rather than final.
  */
-const scanFacetRange = async (startkey, endkey, { descending, predicate, need, scanCap = 20000 }) => {
+const scanFacetRange = async (startkey, endkey, { descending, predicate, need, scanCap = 20000, view = "transactions/facets", emitsDoc = false }) => {
   const CHUNK = 500;
   const out = [];
   let skip = 0;
@@ -287,9 +422,9 @@ const scanFacetRange = async (startkey, endkey, { descending, predicate, need, s
   let exhausted = false;
 
   while (out.length < need && scanned < scanCap && !exhausted) {
-    const resp = await dbTransactions.query("transactions/facets", {
+    const resp = await dbTransactions.query(view, {
       reduce: false,
-      include_docs: true,
+      include_docs: !emitsDoc,
       startkey: descending ? endkey : startkey,
       endkey: descending ? startkey : endkey,
       descending,
@@ -299,7 +434,8 @@ const scanFacetRange = async (startkey, endkey, { descending, predicate, need, s
     if (resp.rows.length < CHUNK) exhausted = true;
     skip += resp.rows.length;
     scanned += resp.rows.length;
-    for (const r of resp.rows) if (r.doc && predicate(r.doc)) out.push(r.doc);
+    // `facets`/`byPatientTypeDate` emit null (+include_docs); `byCategoryDate` emits the doc itself.
+    for (const r of resp.rows) { const d = r.doc || r.value; if (d && predicate(d)) out.push(d); }
   }
   return { rows: out, complete: exhausted };
 };
@@ -383,6 +519,16 @@ const getAllTransactions = async (req, res) => {
     const filter = (req.query.filter || "").toLowerCase();
     const handover = (req.query.handover || "").toLowerCase(); // "" | "received" | "pending"
     const category = (req.query.category || "").trim(); // e.g. "emergency" — read only that category
+    // Patient category the visit was billed under (Civil / Health Card / …). Indexed as a "p:" facet,
+    // so this narrows a key range rather than filtering the whole ledger in memory.
+    const patientType = (req.query.patientType || "").toLowerCase().trim();
+    // A visit recorded before "Service Card" was folded into "Government Employee" still carries the
+    // old name on its snapshot; the index emits both, and this keeps the in-memory pass consistent.
+    const matchesPatientType = (t) => {
+      if (!patientType) return true;
+      const got = `${t?.patient_type || ""}`.toLowerCase().trim();
+      return got === patientType || (patientType === "government employee" && got === "service card");
+    };
 
     const V = "transactions/listByDate";
     const rangeStart = [adminId];
@@ -396,15 +542,90 @@ const getAllTransactions = async (req, res) => {
       : handover === "received" ? "h:1"
         : handover === "pending" ? "h:0"
           : null;
-    // Only when this facet is the ONLY narrowing left — a category filter or a second facet still
-    // needs the general path below, or it would be silently ignored.
-    if (facet && !filter && !patientId && !category && sortField === "createdAt" && !(ownOnly && handover)) {
-      return await sendFacetPage(res, { adminId, facet, page, rows, sortField, sortOrder, date, startDate, endDate });
+
+    // ---- INDEXED NARROWINGS, resolved as one rule instead of a branch per combination.
+    //
+    // Each active narrowing that has an index contributes a candidate key-range. The NARROWEST one
+    // drives a bounded, early-stopping walk and every other narrowing becomes an in-memory predicate,
+    // so adding a filter can only ever make the read smaller. Nothing here is unbounded, and — unlike
+    // the old branch chain — a filter can never be silently dropped because no branch happened to
+    // mention it. (`category` used to fall straight through the fast path below and do nothing.)
+    const lo = date || startDate || "";
+    const hi = date ? date + "￿" : (endDate ? endDate + "￿" : "￿");
+    const candidates = [];
+    if (patientType) {
+      candidates.push({
+        name: "patientType", view: "transactions/byPatientTypeDate",
+        startkey: [adminId, patientType, lo], endkey: [adminId, patientType, hi],
+        predicate: matchesPatientType,
+      });
+    }
+    if (category) {
+      candidates.push({
+        name: "category", view: "transactions/byCategoryDate",
+        startkey: [adminId, category, lo], endkey: [adminId, category, hi],
+        predicate: (t) => (t?.category?.code || "") === category,
+      });
+    }
+    if (facet) {
+      candidates.push({
+        name: "facet", view: "transactions/facets",
+        startkey: [adminId, facet, lo], endkey: [adminId, facet, hi],
+        predicate: ownOnly
+          ? (t) => (t.createdBy || t.createdByUser?._id) === ownOnly
+          : handover === "received"
+            ? (t) => !!t.handedOver
+            : (t) => !t.handedOver && (t.status || "") !== "delete",
+      });
+    }
+
+    // A date window with nothing else: [adminId, createdAt] is itself a key range, so page it rather
+    // than reading every row in the window. This is what "Last 30 days" hits, and on a 250k ledger
+    // that window is ~120k rows — materialising it was what made the request fail.
+    if (!candidates.length && (date || startDate || endDate)) {
+      candidates.push({
+        name: "date", view: V, emitsDoc: true,
+        startkey: [adminId, lo], endkey: [adminId, hi],
+        predicate: () => true,
+      });
+    }
+
+    // Two or more indexed narrowings (e.g. Laboratory + Health Card): walk the smaller range and test
+    // the rest as we go, stopping at the end of the requested page.
+    if (candidates.length > 1 && !filter && !patientId && sortField === "createdAt") {
+      const counts = await Promise.all(candidates.map((c) => countFacetRange(c.startkey, c.endkey, c.view)));
+      let pick = 0;
+      counts.forEach((c, i) => { if (c.total < counts[pick].total) pick = i; });
+      const driver = candidates[pick];
+      const others = candidates.filter((_, i) => i !== pick);
+      const need = page * rows + rows;
+      const { rows: hits, complete } = await scanFacetRange(driver.startkey, driver.endkey, {
+        view: driver.view,
+        emitsDoc: !!driver.emitsDoc,
+        descending: sortOrder === -1,
+        predicate: (t) => others.every((o) => o.predicate(t)),
+        need,
+      });
+      return res.status(200).json({
+        transactions: hits.slice(page * rows, (page + 1) * rows),
+        totalTransactions: hits.length,
+        totalIsCapped: !complete,
+        pageInfo: { page, rows, sortField, sortOrder },
+      });
+    }
+
+    // Exactly one indexed narrowing → page it straight off its own index, DB-side.
+    if (candidates.length === 1 && !filter && !patientId && sortField === "createdAt") {
+      const c = candidates[0];
+      return await sendFacetPage(res, {
+        adminId, facet, page, rows, sortField, sortOrder, date, startDate, endDate,
+        view: c.view, emitsDoc: !!c.emitsDoc, startkey: c.startkey, endkey: c.endkey,
+      });
     }
 
     // FAST PATH: default view (sorted by createdAt), no search/handover filter → page DB-side.
     // Only the requested page of LIGHT rows is materialised, and the total comes from the reduce.
-    if (!filter && !handover && sortField === "createdAt" && !ownOnly && !patientId && !date && !startDate && !endDate) {
+    if (!filter && !handover && !patientType && !category && sortField === "createdAt" && !ownOnly && !patientId && !date && !startDate && !endDate) {
       const descending = sortOrder === -1;
       // Total for pagination: use the DB's own doc_count (O(1)) instead of a full-range `reduce`, which
       // PouchDB's leveldb adapter re-traverses on EVERY call (≈45s at 250k). doc_count is off only by the
@@ -430,6 +651,11 @@ const getAllTransactions = async (req, res) => {
     // FILTERED PATH: pick the NARROWEST DB-side range first (by patient or by date), so we never load
     // the whole ledger into memory just to throw most of it away. Only the remaining light filters
     // (ownOnly / handover / text search) run in memory, over the already-small result set.
+    //
+    // Whatever range is chosen, it is HARD-CAPPED: reachable only by combinations the indexed rules
+    // above do not cover (a non-date sort, say), and no such combination is worth an out-of-memory
+    // failure. Hitting the cap reports the total as capped rather than pretending it is final.
+    const RANGE_CAP = 20000;
     let rangeResp;
     if (filter && !patientId && !category) {
       // TEXT SEARCH: resolved through the receipt-number facet + the patient search index, never by
@@ -440,6 +666,7 @@ const getAllTransactions = async (req, res) => {
       if (ownOnly) list = list.filter((t) => (t.createdBy || t.createdByUser?._id) === ownOnly);
       if (handover === "received") list = list.filter((t) => !!t.handedOver);
       else if (handover === "pending") list = list.filter((t) => !t.handedOver && (t.status || "") !== "delete");
+      if (patientType) list = list.filter(matchesPatientType);
       if (date) list = list.filter((t) => (t.createdAt || "").slice(0, 10) === date);
       if (startDate) list = list.filter((t) => (t.createdAt || "").slice(0, 10) >= startDate);
       if (endDate) list = list.filter((t) => (t.createdAt || "").slice(0, 10) <= endDate);
@@ -463,7 +690,7 @@ const getAllTransactions = async (req, res) => {
     if (patientId) {
       // One patient's whole history — a tiny key range on the byPatient index.
       rangeResp = await dbTransactions.query("transactions/byPatient", {
-        startkey: [adminId, patientId], endkey: [adminId, patientId, {}], reduce: false,
+        startkey: [adminId, patientId], endkey: [adminId, patientId, {}], reduce: false, limit: RANGE_CAP + 1,
       });
     } else if (category) {
       // One CATEGORY over a date window — reads only that category's key-range (byCategoryDate index),
@@ -471,16 +698,16 @@ const getAllTransactions = async (req, res) => {
       const lo = date || startDate || "";
       const hi = date ? date : (endDate || "9999-12-31");
       rangeResp = await dbTransactions.query("transactions/byCategoryDate", {
-        startkey: [adminId, category, lo], endkey: [adminId, category, hi + "￿"], reduce: false,
+        startkey: [adminId, category, lo], endkey: [adminId, category, hi + "￿"], reduce: false, limit: RANGE_CAP + 1,
       });
     } else if (date) {
       // A single day — [adminId, "YYYY-MM-DD"] … prefix-matches that day's createdAt values.
       rangeResp = await dbTransactions.query(V, {
-        startkey: [adminId, date], endkey: [adminId, date + "￿"], reduce: false,
+        startkey: [adminId, date], endkey: [adminId, date + "￿"], reduce: false, limit: RANGE_CAP + 1,
       });
     } else if (startDate || endDate) {
       rangeResp = await dbTransactions.query(V, {
-        startkey: [adminId, startDate || ""], endkey: [adminId, (endDate || "9999-12-31") + "￿"], reduce: false,
+        startkey: [adminId, startDate || ""], endkey: [adminId, (endDate || "9999-12-31") + "￿"], reduce: false, limit: RANGE_CAP + 1,
       });
     } else if (ownOnly && handover) {
       // Own collections AND the handover tab. No single index range expresses both, so walk whichever
@@ -492,9 +719,10 @@ const getAllTransactions = async (req, res) => {
 
       const useHandoverRange = hN.total < cN.total;
       const [sk, ek] = useHandoverRange ? hRange : cRange;
-      const predicate = useHandoverRange
+      const base = useHandoverRange
         ? (t) => (t.createdBy || t.createdByUser?._id) === ownOnly
         : (t) => (wantReceived ? !!t.handedOver : (!t.handedOver && (t.status || "") !== "delete"));
+      const predicate = (t) => base(t) && matchesPatientType(t);
 
       const need = page * rows + rows;
       const { rows: hits, complete } = await scanFacetRange(sk, ek, {
@@ -513,19 +741,24 @@ const getAllTransactions = async (req, res) => {
       const hi = date ? date + "￿" : (endDate ? endDate + "￿" : "￿");
       rangeResp = await dbTransactions.query("transactions/facets", {
         startkey: [adminId, `c:${ownOnly}`, lo], endkey: [adminId, `c:${ownOnly}`, hi],
-        reduce: false, include_docs: true,
+        reduce: false, include_docs: true, limit: RANGE_CAP + 1,
       });
     } else {
-      rangeResp = await dbTransactions.query(V, { startkey: rangeStart, endkey: rangeEnd, reduce: false });
+      rangeResp = await dbTransactions.query(V, { startkey: rangeStart, endkey: rangeEnd, reduce: false, limit: RANGE_CAP + 1 });
     }
     // facets emits a null value + include_docs; the other views emit the document as the value.
-    let list = rangeResp.rows.map((r) => r.value || r.doc).filter(Boolean);
+    const rangeCapped = rangeResp.rows.length > RANGE_CAP;
+    let list = rangeResp.rows.slice(0, RANGE_CAP).map((r) => r.value || r.doc).filter(Boolean);
 
     // patient / date already applied at the DB level above.
     if (ownOnly) list = list.filter((t) => (t.createdBy || t.createdByUser?._id) === ownOnly);
 
     if (handover === "received") list = list.filter((t) => !!t.handedOver);
     else if (handover === "pending") list = list.filter((t) => !t.handedOver && (t.status || "") !== "delete");
+
+    // Applied here as well as in the index: a date/category/patient range above may have been the
+    // narrower one, in which case the "p:" facet was never read.
+    if (patientType) list = list.filter(matchesPatientType);
 
     if (filter) list = list.filter((t) => matchesFilter(t, filter));
 
@@ -541,7 +774,8 @@ const getAllTransactions = async (req, res) => {
     const totalTransactions = list.length;
     const paginated = list.slice(page * rows, (page + 1) * rows);
     return res.status(200).json({
-      transactions: paginated, totalTransactions, pageInfo: { page, rows, sortField, sortOrder },
+      transactions: paginated, totalTransactions, totalIsCapped: rangeCapped,
+      pageInfo: { page, rows, sortField, sortOrder },
     });
   } catch (err) {
     console.error("Error at getAllTransactions:", err);
@@ -574,6 +808,8 @@ const voidTransaction = async (req, res) => {
     tx.voidedAt = new Date().toISOString();
     tx.updatedAt = tx.voidedAt;
     await dbTransactions.put(tx);
+    // The scheme is no longer owed for a visit that did not happen.
+    await voidClaimsFor(tx, req.user, reason);
     invalidateRollup(adminId, tx.createdAt);
     eventBus.broadcast("transactions");
     eventBus.broadcast("queue");
@@ -1148,8 +1384,12 @@ const getTransactionsReport = async (req, res) => {
       endDate,
     } = req.query;
 
-    const start = startDate ? parseISO(startDate) : startOfDay(new Date());
-    const end = endDate ? parseISO(endDate) : endOfDay(new Date());
+    // A plain "YYYY-MM-DD" parses to MIDNIGHT, so passing the same date as start and end produced a
+    // zero-width window and a same-day report came back empty. A date means the WHOLE day; an explicit
+    // date-time is still honoured to the second.
+    const hasTime = (v) => typeof v === "string" && v.includes("T");
+    const start = startDate ? (hasTime(startDate) ? parseISO(startDate) : startOfDay(parseISO(startDate))) : startOfDay(new Date());
+    const end = endDate ? (hasTime(endDate) ? parseISO(endDate) : endOfDay(parseISO(endDate))) : endOfDay(new Date());
 
     const page = parseInt(_page ?? "0", 10) || 0;
     const rows = parseInt(_rows ?? "10", 10) || 10;

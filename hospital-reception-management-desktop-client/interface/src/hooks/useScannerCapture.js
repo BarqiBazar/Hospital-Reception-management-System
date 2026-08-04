@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { createBurstReader } from "@/hooks/scannerBurst";
 
 /**
  * Catch a USB QR / barcode scanner ANYWHERE on the screen, without the user aiming at a field first.
@@ -33,15 +34,12 @@ export const useScannerCapture = (onScan, {
   useEffect(() => {
     if (!enabled) return undefined;
 
-    // Characters allowed into the focused field before the burst can be confirmed as machine-typed.
-    const GRACE = 2;
-    let buf = "";
-    let last = 0;
-    let locked = false;          // confirmed a scanner; from here the keystrokes are ours
+    // The "machine or human?" decision lives in `scannerBurst` so it can be tested without a DOM;
+    // everything below is the DOM half — which field leaked, and how to put it back.
+    const reader = createBurstReader({ maxGapMs, minLength });
     let leakEl = null;           // the field the first characters slipped into
-    let leaked = "";
 
-    const reset = () => { buf = ""; locked = false; leakEl = null; leaked = ""; };
+    const reset = () => { reader.reset(); leakEl = null; };
 
     /**
      * Put back a field we borrowed characters from.
@@ -50,7 +48,7 @@ export const useScannerCapture = (onScan, {
      * next render. Going through the prototype's native setter and then dispatching `input` is what
      * makes React see the change as if the user had made it.
      */
-    const repair = () => {
+    const repair = (leaked) => {
       if (!leakEl || !leaked) return;
       const el = leakEl;
       const isField = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
@@ -68,12 +66,12 @@ export const useScannerCapture = (onScan, {
       if (skip && document.activeElement === skip) { reset(); return; }
 
       if (e.key === "Enter") {
-        if (locked && buf.length >= minLength) {
+        const { code, leaked } = reader.enter();
+        if (code) {
           e.preventDefault();
           e.stopPropagation();     // must not also submit the form the user was filling in
-          const code = buf;
-          repair();
-          reset();
+          repair(leaked);
+          leakEl = null;
           onScanRef.current?.(code);
         } else {
           reset();
@@ -85,24 +83,15 @@ export const useScannerCapture = (onScan, {
       if (e.key.length !== 1) return;          // Shift, Tab, arrows — not part of the payload
 
       const now = (typeof performance !== "undefined" ? performance.now() : Date.now());
-      if (buf.length && now - last > maxGapMs) reset();   // too slow to be a machine: start over
-      last = now;
+      const { capture, started } = reader.key(e.key, now);
 
-      if (!buf.length) {
+      if (started) {
         const el = document.activeElement;
         const isField = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA");
         leakEl = isField ? el : null;
-        leaked = "";
       }
-
-      buf += e.key;
-
-      if (buf.length > GRACE) {
-        locked = true;
-        e.preventDefault();                    // confirmed: keep the rest out of the focused field
-      } else if (leakEl) {
-        leaked += e.key;                       // still unconfirmed — note what we will have to undo
-      }
+      // Confirmed: keep the rest out of the focused field.
+      if (capture) e.preventDefault();
     };
 
     // Capture phase: get in before React's handlers and before a form's own Enter-to-submit.

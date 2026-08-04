@@ -67,7 +67,8 @@ const Stat = ({ label, value, tone = "#334155", hint }) => (
   <div className="rounded-lg p-3 border" style={{ borderColor: "#e5e7eb", background: "#fff" }}>
     <div className="text-xs text-gray-500">{label}</div>
     <div className="text-lg font-bold" style={{ color: tone }}>{value}</div>
-    {hint ? <div className="text-[11px] text-gray-400 mt-0.5">{hint}</div> : null}
+    {/* Reserved even when empty, so every stat in the row is the same height. */}
+    <div className="text-[11px] text-gray-400 mt-0.5">{hint || " "}</div>
   </div>
 );
 

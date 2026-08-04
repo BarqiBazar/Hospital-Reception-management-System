@@ -1,26 +1,31 @@
 const { v4: uuidv4 } = require("uuid");
 const { dbSettings, dbAppointments } = require("../db/config");
+const { DEFAULT_PATIENT_TYPES, normalizePatientTypes, withItemIds } = require("../utils/patientBilling");
+const eventBus = require("../utils/eventBus");
 
-// Paper-slip model defaults. Patient types (Super-Admin editable); card types capture a card number.
-const DEFAULT_PATIENT_TYPES = [
-  { name: "Civil", requiresCard: false },
-  { name: "Government Employee", requiresCard: false },
-  { name: "Health Card", requiresCard: true },
-  { name: "Service Card", requiresCard: true },
-  { name: "Free", requiresCard: false },
-];
+// Fees, categories and print text drive what every desk charges and prints. Push the change out so
+// open desk clients refetch instead of running on a cache until they are restarted.
+const announceSettings = () => { try { eventBus.broadcast("settings"); } catch (e) { /* non-fatal */ } };
 
 // Ensure the fee/type config always has sensible values for the client (back-fills older settings docs).
-const withFeeDefaults = (s) => ({
+const withFeeDefaults = (s) => {
+  // Patient categories carry a per-service billing matrix; normalizing on READ migrates docs saved
+  // before it existed (and drops the retired "Free" category) without a separate migration step.
+  const types = normalizePatientTypes(s.patientTypes);
+  return {
   ...s,
   opdFee: s.opdFee ?? s.hospitalFee ?? 0,
-  specialtyTypes: Array.isArray(s.specialtyTypes) ? s.specialtyTypes : [],
-  // Laboratory test catalogue (name + price), set by the Super Admin — used by the Laboratory OPD desk.
-  labTests: Array.isArray(s.labTests) ? s.labTests : [],
-  patientTypes: Array.isArray(s.patientTypes) && s.patientTypes.length ? s.patientTypes : DEFAULT_PATIENT_TYPES,
+  // Stamped with a stable id on read as well as write, so catalogues saved before ids existed get
+  // one the first time they are loaded rather than only when the Super Admin next saves.
+  specialtyTypes: withItemIds(s.specialtyTypes),
+  labTests: withItemIds(s.labTests),
+  patientTypes: types.length ? types : DEFAULT_PATIENT_TYPES,
+  // Everyone pays the General OPD fee unless a hospital explicitly said otherwise.
+  opdFeeUniversal: s.opdFeeUniversal !== false,
   // Official day-end closing time (24h HH:mm). If the accountant closes before this, a reason is required.
   closingTime: /^([01]\d|2[0-3]):([0-5]\d)$/.test(s.closingTime || "") ? s.closingTime : "18:00",
-});
+  };
+};
 
 const createSettings = async (req, res) => {
   const {
@@ -141,6 +146,7 @@ const createSettings = async (req, res) => {
       await dbSettings.put(settingsData);
     }
 
+    announceSettings();
     res.status(200).json({ message: "Settings saved successfully" });
   } catch (err) {
     console.error(err.message);
@@ -231,6 +237,7 @@ const updateHospitalNiche = async (req, res) => {
     doc.updatedAt = new Date().toISOString();
 
     await dbSettings.put(doc);
+    announceSettings();
     res.status(200).json({ message: "Hospital type saved", settings: doc });
   } catch (err) {
     console.error(err.message);
@@ -265,6 +272,7 @@ const updatePrintSettings = async (req, res) => {
     doc.updatedAt = new Date().toISOString();
 
     await dbSettings.put(doc);
+    announceSettings();
     res.status(200).json({ message: "Print settings saved", settings: doc });
   } catch (err) {
     console.error(err.message);
@@ -276,7 +284,8 @@ const updatePrintSettings = async (req, res) => {
  * Fixed-fee & type configuration (paper-slip model) — SUPER ADMIN ONLY.
  *   opdFee: number                      the fixed General OPD fee
  *   specialtyTypes: [{ name, fee }]     Specialist OPD types + their fees (e.g. Skin Specialist = 200)
- *   patientTypes: [{ name, requiresCard }]  civil / govt employee / health card / service card / free
+ *   patientTypes: [{ name, requiresCard, cardLabel, billing }]  civil / govt employee (service card) / health card
+ *       `billing` prices the category per service — see utils/patientBilling.js.
  * Emergency is free (no fee stored). Kept separate from createSettings so it needs no appointment fields.
  */
 const updateFeeConfig = async (req, res) => {
@@ -284,31 +293,46 @@ const updateFeeConfig = async (req, res) => {
     if (req.user.role !== "admin") {
       return res.status(403).json({ message: "Only the Super Admin can set fees and patient types." });
     }
-    const { opdFee, specialtyTypes, patientTypes, labTests } = req.body;
+    const { opdFee, specialtyTypes, patientTypes, labTests, opdFeeUniversal } = req.body;
     const key = req.user._id;
 
     const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
     let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
 
     if (opdFee !== undefined) doc.opdFee = Number(opdFee) || 0;
+    // The hospital rule that every category pays the General OPD fee. On unless deliberately turned
+    // off, which is why it is stored as an explicit false rather than left absent.
+    if (opdFeeUniversal !== undefined) doc.opdFeeUniversal = !!opdFeeUniversal;
     if (Array.isArray(specialtyTypes)) {
-      doc.specialtyTypes = specialtyTypes
-        .map((s) => ({ name: `${s?.name || ""}`.trim(), fee: Number(s?.fee) || 0 }))
-        .filter((s) => s.name);
+      doc.specialtyTypes = withItemIds(
+        specialtyTypes
+          .map((s) => ({ id: s?.id, name: `${s?.name || ""}`.trim(), fee: Number(s?.fee) || 0 }))
+          .filter((s) => s.name)
+      );
     }
     if (Array.isArray(labTests)) {
-      doc.labTests = labTests
-        .map((t) => ({ name: `${t?.name || ""}`.trim(), price: Number(t?.price) || 0 }))
-        .filter((t) => t.name);
+      doc.labTests = withItemIds(
+        labTests
+          .map((t) => ({ id: t?.id, name: `${t?.name || ""}`.trim(), price: Number(t?.price) || 0 }))
+          .filter((t) => t.name)
+      );
     }
     if (Array.isArray(patientTypes)) {
-      doc.patientTypes = patientTypes
-        .map((p) => ({ name: `${p?.name || ""}`.trim(), requiresCard: !!p?.requiresCard }))
-        .filter((p) => p.name);
+      // Keeps the billing matrix well-formed (and refuses a "Free" category — exemption is a mode).
+      const normalized = normalizePatientTypes(patientTypes);
+      if (!normalized.length) {
+        return res.status(400).json({ message: "At least one patient category is required." });
+      }
+      const names = normalized.map((p) => p.name.toLowerCase());
+      if (new Set(names).size !== names.length) {
+        return res.status(400).json({ message: "Patient category names must be unique." });
+      }
+      doc.patientTypes = normalized;
     }
     doc.updatedAt = new Date().toISOString();
 
     await dbSettings.put(doc);
+    announceSettings();
     res.status(200).json({ message: "Fees & patient types saved", settings: withFeeDefaults(doc) });
   } catch (err) {
     console.error(err.message);
@@ -338,6 +362,7 @@ const updateClosingConfig = async (req, res) => {
     doc.updatedAt = new Date().toISOString();
 
     await dbSettings.put(doc);
+    announceSettings();
     res.status(200).json({ message: "Closing time saved", settings: withFeeDefaults(doc) });
   } catch (err) {
     console.error(err.message);
@@ -346,6 +371,8 @@ const updateClosingConfig = async (req, res) => {
 };
 
 module.exports = {
+  // Exported so the fee engine can price a visit against the same back-filled settings the desks read.
+  withFeeDefaults,
   createSettings,
   getSettings,
   updateHospitalNiche,

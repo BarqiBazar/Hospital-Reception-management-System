@@ -19,10 +19,15 @@ async function buildBase(hash, uuid, nowIso) {
   const records = [];
   const add = (base, doc) => records.push({ base, doc });
 
-  // ONE default password for every seeded account. A hospital that has to remember six different
-  // starter passwords writes them on a sticky note, which is worse than a single well-known one that
-  // the README shouts about changing. Every account is forced through a change on first use.
-  const DEFAULT_PASSWORD = "Admin@123";
+  // The starter passwords, one per role. These are the credentials the release notes document and the
+  // ones already in the field, so they are kept exactly as they are — a login that is written down in
+  // a hospital and works is worth more than a tidier scheme that does not.
+  const PW = {
+    admin: "Admin@123",
+    ms: "Ms@12345",
+    accountant: "Accounts@123",
+    reception: "Reception@123",
+  };
 
   // ---- SUPER ADMIN (IT / DoonKhav) — top account; owns the data scope; manages users, permissions,
   // system config and hospital identity. role stays "admin" (backend scoping) + isSuperAdmin flag.
@@ -30,8 +35,8 @@ async function buildBase(hash, uuid, nowIso) {
   add("admin", {
     _id: adminId,
     name: "Super Admin (IT)",
-    email: "admin@hospital.tec",
-    password: await hash(DEFAULT_PASSWORD),
+    email: "admin@hospital.test",
+    password: await hash(PW.admin),
     role: "admin",
     isSuperAdmin: true,
     createdAt: nowIso,
@@ -53,9 +58,9 @@ async function buildBase(hash, uuid, nowIso) {
     // No CNIC or phone: those belong to a real person and are filled in by the hospital in User
     // Management. Seeding invented ones puts fake identity data into a live medical system.
     _id: "staff-ms", adminId, name: "Medical Superintendent", cnic: "", contactNumber: "",
-    username: "ms", password: await hash(DEFAULT_PASSWORD),
+    username: "ms", password: await hash(PW.ms),
     staffRole: "admin", department: null,
-    salary: 120000, lastLogin: "N/A", createdAt: nowIso,
+    lastLogin: "N/A", createdAt: nowIso,
     permissions: {
       opds: { create: true, view: true, edit: true, delete: true },
       visitcategories: { create: true, view: true, edit: true, delete: true },
@@ -87,29 +92,27 @@ async function buildBase(hash, uuid, nowIso) {
     dashboard: { view: true },
     settings: { view: true },
   };
-  // Usernames follow ONE pattern — reception + desk — so a receptionist moved between desks knows the
-  // login without being told. No underscores: they are typed at a counter dozens of times a day.
   const RECEPTIONS = [
-    { id: "staff-reception-general", username: "receptiongeneral", name: "Reception General", opdType: "general" },
-    { id: "staff-reception-emergency", username: "receptionemergency", name: "Reception Emergency", opdType: "emergency" },
-    { id: "staff-reception-specialist", username: "receptionspecialist", name: "Reception Specialist", opdType: "specialist" },
-    { id: "staff-reception-laboratory", username: "receptionlaboratory", name: "Reception Laboratory", opdType: "laboratory" },
+    { id: "staff-reception-general", username: "reception_general", name: "Reception General", opdType: "general" },
+    { id: "staff-reception-emergency", username: "reception_emergency", name: "Reception Emergency", opdType: "emergency" },
+    { id: "staff-reception-specialist", username: "reception_specialist", name: "Reception Specialist", opdType: "specialist" },
+    { id: "staff-reception-laboratory", username: "reception_laboratory", name: "Reception Laboratory", opdType: "laboratory" },
   ];
   for (const r of RECEPTIONS) {
     add("staff", {
       _id: r.id, adminId, name: r.name, cnic: "", contactNumber: "",
-      username: r.username, password: await hash(DEFAULT_PASSWORD),
+      username: r.username, password: await hash(PW.reception),
       staffRole: "receptionist", opdType: r.opdType,
-      salary: 40000, lastLogin: "N/A", createdAt: nowIso, permissions: recPerms,
+      lastLogin: "N/A", createdAt: nowIso, permissions: recPerms,
     });
   }
 
   // ---- Accountant — day-end reconciliation + financial reports.
   add("staff", {
     _id: "staff-accountant", adminId, name: "Accountant", cnic: "", contactNumber: "",
-    username: "accountant", password: await hash(DEFAULT_PASSWORD),
+    username: "accountant", password: await hash(PW.accountant),
     staffRole: "accountant", department: null,
-    salary: 55000, lastLogin: "N/A", createdAt: nowIso,
+    lastLogin: "N/A", createdAt: nowIso,
     permissions: {
       transactions: { create: false, view: true },
       reconciliation: { create: true, view: true },
@@ -117,6 +120,12 @@ async function buildBase(hash, uuid, nowIso) {
       salesummary: { create: true, view: true },
       dashboard: { view: true },
       settings: { view: true },
+      // Chasing what the card schemes owe, and refunding patients whose card was not active, is the
+      // accountant's day-to-day work — not the Super Admin's.
+      healthcard: { create: true, view: true },
+      // Arrivals by hour/desk. Read-only management view; deliberately its own key so this does not
+      // require "staff.view", which would also open user management.
+      patientflow: { view: true },
     },
   });
 
@@ -151,13 +160,9 @@ async function buildBase(hash, uuid, nowIso) {
       { name: "Psychiatry", fee: 350 },
       { name: "Dental", fee: 300 },
     ],
-    patientTypes: [
-      { name: "Civil", requiresCard: false },
-      { name: "Government Employee", requiresCard: false },
-      { name: "Health Card", requiresCard: true },
-      { name: "Service Card", requiresCard: true },
-      { name: "Free", requiresCard: false },
-    ],
+    // Patient categories + their per-service billing (see server/utils/patientBilling.js). Card
+    // programmes are program-paid, so the patient pays nothing at the desk.
+    patientTypes: require("../utils/patientBilling").DEFAULT_PATIENT_TYPES,
     // Default laboratory tests + prices (editable in Hospital Setup → Laboratory Tests & Prices).
     labTests: [
       { name: "CBC (Complete Blood Count)", price: 400 },

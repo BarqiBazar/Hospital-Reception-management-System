@@ -8,6 +8,7 @@ import { usePatient } from "../hooks/usePatient";
 import { useSettings } from "@/hooks/useSettings";
 import { LocationCascade } from "@/features/locations/components/LocationCascade";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { normalizePatientTypes, resolvePatientTypeName, cardFieldLabel } from "@/features/settings/utils/patientBilling";
 
 const GENDER_OPTIONS = [
   { label: "Male", value: "male" },
@@ -42,8 +43,12 @@ export const PatientForm = ({
   const { settings } = useSettings();
 
   // Patient categories are configured by the Super Admin (Hospital Setup); card types capture a card number.
-  const patientTypeOptions = (settings?.patientTypes || []).map((t) => ({ label: t.name, value: t.name }));
-  const selectedType = (settings?.patientTypes || []).find((t) => t.name === formData.patientType);
+  const patientTypes = normalizePatientTypes(settings?.patientTypes);
+  const patientTypeOptions = patientTypes.map((t) => ({ label: t.name, value: t.name }));
+  // A record saved under a retired category ("Service Card") reads as its replacement ("Government
+  // Employee"), so the dropdown never shows a blank selection — and saves the current name back.
+  const patientType = resolvePatientTypeName(patientTypes, formData.patientType);
+  const selectedType = patientTypes.find((t) => t.name === patientType);
   const needsCard = !!selectedType?.requiresCard;
 
   const set = (patch) => setFormData((prev) => ({ ...prev, ...patch }));
@@ -53,9 +58,10 @@ export const PatientForm = ({
 
     try {
       let createdPatient = null;
+      const payload = { ...formData, patientType };
 
       if (mode === "edit" && initialData?._id) {
-        const response = await updatePatient(initialData._id, formData);
+        const response = await updatePatient(initialData._id, payload);
         showGlobalToast({
           severity: "success",
           summary: "Success",
@@ -63,7 +69,7 @@ export const PatientForm = ({
           life: 3000,
         });
       } else {
-        const response = (createdPatient = await createPatient(formData));
+        const response = (createdPatient = await createPatient(payload));
         showGlobalToast({
           severity: "success",
           summary: "Success",
@@ -167,7 +173,7 @@ export const PatientForm = ({
             <label htmlFor="patientType" className="font-semibold">Patient Type</label>
             <Dropdown
               id="patientType"
-              value={formData.patientType}
+              value={patientType}
               options={patientTypeOptions}
               onChange={(e) => set({ patientType: e.value, cardNumber: "" })}
               placeholder="Select patient type"
@@ -175,7 +181,7 @@ export const PatientForm = ({
           </div>
           {needsCard && (
             <div className="flex flex-col gap-2">
-              <label htmlFor="cardNumber" className="font-semibold">{formData.patientType} Number</label>
+              <label htmlFor="cardNumber" className="font-semibold">{cardFieldLabel(selectedType)}</label>
               <InputText
                 id="cardNumber"
                 value={formData.cardNumber}

@@ -58,14 +58,15 @@ const boundsFor = (range, customDates) => {
 };
 
 const StatTile = ({ label, value, sub, icon, tone }) => (
-  <div className="card p-3 flex items-center gap-3">
+  <div className="card p-3 h-full flex items-center gap-3">
     <span className="flex items-center justify-center h-10 w-10 rounded-lg shrink-0" style={{ background: tone.bg, color: tone.fg }}>
       <i className={`pi ${icon}`} style={{ fontSize: "1.15rem" }} />
     </span>
     <div className="min-w-0">
       <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</div>
       <div className="text-xl font-bold leading-tight truncate">{value}</div>
-      {sub ? <div className="text-xs text-gray-400 truncate">{sub}</div> : null}
+      {/* Reserved even when empty — a card a line shorter than its neighbours drags the row ragged. */}
+      <div className="text-xs text-gray-400 truncate">{sub || " "}</div>
     </div>
   </div>
 );
@@ -324,7 +325,7 @@ export const ExpenseDataTable = () => {
     <div className="w-full space-y-4">
       <ConfirmDialog />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 auto-rows-fr">
         <StatTile label={`Total · ${periodLabel}`} value={fmtMoney(totalAmount)} icon="pi-chart-line" tone={{ bg: "#fee2e2", fg: "#dc2626" }} />
         <StatTile label="Records" value={recordCount} icon="pi-list" tone={{ bg: "#e0e7ff", fg: "#4f46e5" }} />
         <StatTile label="Avg / expense" value={fmtMoney(avg)} icon="pi-calculator" tone={{ bg: "#dcfce7", fg: "#16a34a" }} />

@@ -2,31 +2,36 @@ import { apiClient } from '../../../utils/api/apiClient';
 
 /**
  * Patient API service
+ *
+ * WHY THERE IS NO FIELD LIST HERE ANY MORE
+ * These calls used to destructure an explicit set of fields and rebuild the payload from it. Anything
+ * a caller sent that was not named in that list was dropped — no error, no warning, the value simply
+ * never reached the server. It cost us CNIC and the card-holder fields, then the whole card block, then
+ * the remembered payment method: three separate "it looks saved but isn't" bugs from one pattern.
+ *
+ * The payload is passed through now, minus a few keys that are client-side state. Adding a field to a
+ * patient record needs no change here, which is the entire point.
  */
+
+// Local form/table state that has no business on the wire.
+const CLIENT_ONLY = ["_id", "_rev", "id"];
+
+export const patientPayload = (formData, extra = {}) => {
+    const out = { ...(formData || {}), ...extra };
+    for (const key of CLIENT_ONLY) {
+        if (!(key in extra)) delete out[key];
+    }
+    return out;
+};
+
 export const patientApi = {
-    // Keep these field lists in step with patient.controller.js — anything omitted here is silently
-    // dropped, which is how CNIC and the card-holder fields were being lost on save.
     create: async (formData) => {
-        const {
-            patientName, patientPhone, fatherHusbandName, cnic, gender, age, dob, location,
-            patientType, cardNumber, cardHolderName, cardHolderRelation,
-        } = formData;
-        const response = await apiClient.post('patients', {
-            patientName, patientPhone, fatherHusbandName, cnic, gender, age, dob, location,
-            patientType, cardNumber, cardHolderName, cardHolderRelation,
-        });
+        const response = await apiClient.post('patients', patientPayload(formData));
         return response.data;
     },
 
     update: async (id, formData) => {
-        const {
-            patientName, patientPhone, fatherHusbandName, cnic, gender, age, dob, location,
-            patientType, cardNumber, cardHolderName, cardHolderRelation,
-        } = formData;
-        const response = await apiClient.put('patients', {
-            id, patientName, patientPhone, fatherHusbandName, cnic, gender, age, dob, location,
-            patientType, cardNumber, cardHolderName, cardHolderRelation,
-        });
+        const response = await apiClient.put('patients', patientPayload(formData, { id }));
         return response.data;
     },
 

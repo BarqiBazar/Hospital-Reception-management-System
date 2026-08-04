@@ -77,13 +77,14 @@ const fieldPair = (l1, v1, l2, v2, at, placeholder = "-") => {
  * the slip, and three hand-maintained copies had already drifted (the laboratory receipt was missing
  * the district and carried a test COUNT instead).
  *
- * No money appears here or anywhere else on a slip. Fees are the transaction's business and are shown
- * to the receptionist on screen; the paper the patient carries states who they are, not what they paid.
+ * Identity only, and deliberately short. No fee, no tender, no card holder, no refund notice: money is
+ * the receptionist's business and lives on the transaction, and anything a refund or a claim needs is
+ * traced by the RECEIPT NUMBER already printed above.
  */
 const patientLines = (t, settings) => {
   const lines = [
     field("Name:", t.patient_name),
-    field("S/O-D/O-W/O:", t.patient_father),
+    field("S-D-W/o:", t.patient_father),
     fieldPair("Age:", t.patient_age != null ? `${t.patient_age}` : "", "Sex:", sexOf(t), 18),
     field("District:", t.patient_district || settings?.clinicLocation || ""),
     field("Category:", t.patient_type || ""),
@@ -91,11 +92,12 @@ const patientLines = (t, settings) => {
   if (t.patient_cnic) lines.push(field("CNIC:", t.patient_cnic));
   const isHealth = /health/i.test(t.patient_type || "");
   const isService = /service/i.test(t.patient_type || "");
-  if (isService || isHealth) {
-    lines.push(field(`${isHealth ? "Health" : "Service"} Card #:`, t.patient_card));
-    const holder = [t.patient_card_holder, t.patient_card_relation].filter(Boolean).join(" - ");
-    if (holder) lines.push(field("Card Holder:", holder));
-  }
+  // The card NUMBER only. The holder's name is desk and claim detail — the patient's copy carries the
+  // reference, and the receipt number ties it to everything else.
+  if (isService || isHealth) lines.push(field(`${isHealth ? "Health" : "Service"} Card #:`, t.patient_card));
+  // The claim's own reference, printed as the patient's VOUCHER. On a card visit this is the number
+  // that identifies the money owed for it — the one to quote when asking what happened to a refund.
+  if (t.claimRef) lines.push(field("Voucher No.:", t.claimRef));
   return lines;
 };
 
@@ -267,6 +269,8 @@ export const opdTicketEscpos = (t, settings, options) => {
   const lines = patientLines(t, settings);
 
   detailBlock(p, head, lines, t.patient_ref, opts);
+
+
   writingArea(p, opts.writingInches);
 
   return footer(p, settings).build();
@@ -327,6 +331,7 @@ export const labReceiptEscpos = (t, settings, options) => {
       parts.slice(1).forEach((l) => p.text("    " + l));
     });
   }
+
   p.center().font(1).text("results collected at the laboratory").font(0).left();
 
   return footer(p, settings).build();

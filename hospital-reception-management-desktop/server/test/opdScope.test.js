@@ -50,3 +50,38 @@ test("isOpdAllowed: unrestricted roles may use any OPD", () => {
   assert.equal(isOpdAllowed({ staffRole: "accountant" }, "anything"), true);
   assert.equal(isOpdAllowed({ staffRole: "receptionist" }, "anything"), true); // unassigned → unrestricted
 });
+
+// ---- Desk-code assignments (the shape the staff form actually produces) ----
+
+test("a desk-code assignment restricts by desk, not by OPD document id", () => {
+  const user = { staffRole: "receptionist", allowedOpds: ["general", "laboratory"] };
+  assert.equal(isOpdAllowed(user, "opd-1", "general"), true);
+  assert.equal(isOpdAllowed(user, "opd-1", "laboratory"), true);
+  assert.equal(isOpdAllowed(user, "opd-1", "emergency"), false);
+  assert.equal(isOpdAllowed(user, "opd-1", "specialist"), false);
+});
+
+test("desk codes match case-insensitively and ignore stray spacing", () => {
+  const user = { staffRole: "receptionist", allowedOpds: [" General ", "LABORATORY"] };
+  assert.equal(isOpdAllowed(user, null, "general"), true);
+  assert.equal(isOpdAllowed(user, null, "Laboratory"), true);
+  assert.equal(isOpdAllowed(user, null, "emergency"), false);
+});
+
+test("a single-desk account saved before multi-desk (opdType only) is still restricted", () => {
+  const user = { staffRole: "receptionist", opdType: "emergency" };
+  assert.equal(isOpdAllowed(user, null, "emergency"), true);
+  assert.equal(isOpdAllowed(user, null, "general"), false);
+});
+
+test("legacy OPD-document assignments keep matching on id", () => {
+  const user = { staffRole: "receptionist", allowedOpds: [{ id: "opd-a", name: "General OPD" }] };
+  assert.equal(isOpdAllowed(user, "opd-a", "general"), true);
+  assert.equal(isOpdAllowed(user, "opd-b", "general"), false);
+});
+
+test("unrestricted roles are unaffected by desk codes", () => {
+  for (const user of [{ role: "admin" }, { staffRole: "admin" }, { staffRole: "accountant" }]) {
+    assert.equal(isOpdAllowed(user, "opd-x", "emergency"), true);
+  }
+});

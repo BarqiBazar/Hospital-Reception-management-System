@@ -113,9 +113,22 @@ const loginAdmin = async (req, res) => {
       }
     );
 
+    // MORE THAN ONE DEVICE MAY BE SIGNED IN.
+    //
+    // Only the newest token used to be stored, and validation demanded an exact match — so signing in
+    // anywhere silently threw every other session back to the login screen. On a LAN where the server
+    // station and a desk can both be open under the same account, that reads as a random logout.
+    // A short list of live tokens is kept instead; the oldest drops off once the limit is reached.
+    const MAX_SESSIONS = 5;
+    const liveTokens = [token, ...(Array.isArray(admin.tokens) ? admin.tokens : [admin.token])]
+      .filter(Boolean)
+      .filter((t, i, arr) => arr.indexOf(t) === i)
+      .slice(0, MAX_SESSIONS);
+
     const updatedAdmin = {
       ...admin,
-      token,
+      token,          // the most recent session, kept for anything that still reads a single token
+      tokens: liveTokens,
       updatedAt: new Date().toISOString()
     };
     
@@ -157,6 +170,47 @@ const loginAdmin = async (req, res) => {
  * @param {import('express').Response} res 
  * @returns {Promise<void>}
  */
+/**
+ * Resolve a Super Admin token to their account — the SAME checks /admin/validate performs, callable
+ * in-process.
+ *
+ * The auth middleware used to do this over HTTP, asking the server to validate against itself on every
+ * single authenticated request. That put a whole round trip (plus a 10s timeout) in front of every
+ * query, and under load — several desks, open SSE streams, a heavy report — those self-calls contend
+ * for sockets and start timing out, which surfaces as a spurious 401 and bounces the user to the login
+ * screen mid-session.
+ *
+ * @returns {{status: number, message?: string, user?: object}}
+ */
+const resolveAdminFromToken = async (token) => {
+  if (!token) return { status: 401, message: 'Access token is missing or invalid' };
+
+  let decodedToken;
+  try {
+    decodedToken = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+  } catch (err) {
+    // TokenExpiredError extends JsonWebTokenError, so it has to be tested first.
+    if (err instanceof jwt.TokenExpiredError) return { status: 401, message: 'Token has expired' };
+    if (err instanceof jwt.JsonWebTokenError) return { status: 401, message: 'Invalid token' };
+    return { status: 500, message: 'Internal server error' };
+  }
+
+  const admin = await dbAdmin.query('admin/byEmail', {
+    key: `${decodedToken.email || ''}`.toLowerCase(),
+    include_docs: true,
+  });
+  if (admin.rows.length === 0) return { status: 403, message: 'Invalid user' };
+
+  const adminDoc = admin.rows[0].doc;
+  // Any of the account's live sessions is valid (see loginAdmin). `token` alone is the fallback for
+  // accounts that signed in before multiple sessions were allowed.
+  const live = Array.isArray(adminDoc.tokens) && adminDoc.tokens.length ? adminDoc.tokens : [adminDoc.token];
+  if (!live.includes(token)) return { status: 401, message: 'Invalid token' };
+
+  const { password, token: storedToken, ...safeAdminInfo } = adminDoc;
+  return { status: 200, user: safeAdminInfo };
+};
+
 const validateAdminToken = async (req, res) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader?.split(' ')[1]; 
@@ -185,7 +239,8 @@ const validateAdminToken = async (req, res) => {
 
     const adminDoc = admin.rows[0].doc;
     
-    if (adminDoc.token !== token) {
+    const liveTokens = Array.isArray(adminDoc.tokens) && adminDoc.tokens.length ? adminDoc.tokens : [adminDoc.token];
+    if (!liveTokens.includes(token)) {
       logError('ADMIN VALIDATION: Token mismatch', decodedToken.email);
       return res.status(401).json({ message: 'Invalid token' });
     }
@@ -281,6 +336,7 @@ module.exports = {
   registerAdmin,
   loginAdmin,
   validateAdminToken,
+  resolveAdminFromToken,
   changeAdminPassword,
   updateAdminAccount,
 };

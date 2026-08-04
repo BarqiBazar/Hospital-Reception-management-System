@@ -16,15 +16,9 @@ import CreateDoctor from "./doctors/create";
 import DoctorsIndex from "./doctors";
 import CreateOpd from "./opds/create";
 import OpdsIndex from "./opds";
-import CreateVisitCategory from "./visitcategories/create";
-import VisitCategoriesIndex from "./visitcategories";
-import CreateLabTest from "./labtests/create";
-import LabTestsIndex from "./labtests";
 import CreateLocation from "./locations/create";
 import LocationsIndex from "./locations";
 import FeeCollectionPage from "./feecollection";
-import LabCollectionPage from "./labcollection";
-import HealthCardPage from "./healthcard";
 import DashboardPage from "./dashboard";
 import ReconciliationPage from "./reconciliation";
 import DoctorSchedulePage from "./doctor-schedule";
@@ -55,15 +49,9 @@ export {
     DoctorsIndex,
     CreateOpd,
     OpdsIndex,
-    CreateVisitCategory,
-    VisitCategoriesIndex,
-    CreateLabTest,
-    LabTestsIndex,
     CreateLocation,
     LocationsIndex,
     FeeCollectionPage,
-    LabCollectionPage,
-    HealthCardPage,
     DashboardPage,
     ReconciliationPage,
     DoctorSchedulePage,

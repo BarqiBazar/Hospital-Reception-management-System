@@ -70,6 +70,7 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
         {tests.length} test{tests.length === 1 ? "" : "s"} ordered · results collected at the laboratory
       </div>
 
+
       {settings?.receiptFooter ? (
         <div style={{ fontSize: s.xs, textAlign: "center", fontWeight: 600, marginTop: 2 }}>{settings.receiptFooter}</div>
       ) : null}

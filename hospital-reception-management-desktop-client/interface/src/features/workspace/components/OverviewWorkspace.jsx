@@ -96,7 +96,7 @@ export const OverviewWorkspace = ({ quickActions = [], dimension = "byReceptioni
       ) : (
         <>
           {/* KPIs */}
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 auto-rows-fr">
             <Tile label="Revenue (collected)" value={pkr(t.revenue)} tone="#16a34a" icon="pi pi-wallet" hint={<Delta current={t.revenue} previous={yesterdayRev} />} />
             <Tile label="Cash" value={pkr(t.cash)} tone="#2563eb" icon="pi pi-money-bill" hint={`${collected ? Math.round((t.cash / collected) * 100) : 0}% of collected`} />
             <Tile label="Digital / Bank" value={pkr(t.digital)} tone="#06b6d4" icon="pi pi-credit-card" hint={`${collected ? Math.round((t.digital / collected) * 100) : 0}% of collected`} />

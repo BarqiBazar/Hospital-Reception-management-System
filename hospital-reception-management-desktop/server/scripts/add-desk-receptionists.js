@@ -44,7 +44,7 @@ const recPerms = {
       await dbStaff.put({
         _id: uuid(), adminId, name: r.name, cnic: r.cnic, contactNumber: r.contact,
         username: r.username, password: await bcrypt.hash("Reception@123", 10),
-        staffRole: "receptionist", opdType: r.opdType, salary: 40000, lastLogin: "N/A", createdAt: nowIso,
+        staffRole: "receptionist", opdType: r.opdType, lastLogin: "N/A", createdAt: nowIso,
         permissions: recPerms,
       });
       added += 1;

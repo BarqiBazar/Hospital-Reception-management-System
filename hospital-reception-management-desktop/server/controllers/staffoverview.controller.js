@@ -60,15 +60,20 @@ const getStaffOverview = async (req, res) => {
       const method = t.paymentMethod || "cash";
       const ts = new Date(t.createdAt || 0).getTime();
 
-      if (method === "health_card") program += amount;
-      else if (method === "cash") cash += amount;
-      else digital += amount;
-      if (method !== "health_card") revenue += amount;
+      // A bill can be part scheme-billed and part collected, so read the split off the transaction;
+      // older rows have no split and fall back to the method they were recorded under.
+      const programAmt = t.fee?.programme != null ? Number(t.fee.programme) || 0 : (method === "health_card" ? amount : 0);
+      const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - programAmt);
+
+      program += programAmt;
+      if (collected > 0) { if (method === "cash") cash += collected; else digital += collected; }
+      revenue += collected;
 
       const uid = t.createdByUser?._id || t.createdBy || "unknown";
       const s = byStaff[uid] || { visits: 0, cash: 0, digital: 0, program: 0, total: 0, first: null, last: null };
       s.visits += 1; s.total += amount;
-      if (method === "health_card") s.program += amount; else if (method === "cash") s.cash += amount; else s.digital += amount;
+      s.program += programAmt;
+      if (collected > 0) { if (method === "cash") s.cash += collected; else s.digital += collected; }
       s.first = s.first == null ? ts : Math.min(s.first, ts);
       s.last = s.last == null ? ts : Math.max(s.last, ts);
       byStaff[uid] = s;

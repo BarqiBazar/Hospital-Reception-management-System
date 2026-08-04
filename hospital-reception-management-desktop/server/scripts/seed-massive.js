@@ -68,7 +68,7 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
         contactNumber: phone(), username: `reception${i + 1}`, password: await bcrypt.hash("Reception@123", 10),
         staffRole: "receptionist",
         opdType: homeOpd.kind === "emergency" ? "emergency" : "general", // paper-slip desk type
-        salary: randInt(30000, 50000), lastLogin: nowIso, createdAt: nowIso,
+        lastLogin: nowIso, createdAt: nowIso,
         permissions: { feecollection: { create: true, view: true }, labcollection: { create: true, view: true }, healthcard: { create: true, view: true }, patients: { create: true, view: true, edit: true }, appointments: { create: true, view: true }, dashboard: { view: true }, settings: { view: true } },
       });
     }
@@ -84,8 +84,9 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
       pid += 1;
       const gender = chance(0.5) ? "male" : "female";
       const name = fullName(gender);
-      const ptype = rand(["Civil", "Civil", "Civil", "Government Employee", "Health Card", "Service Card", "Free"]);
-      const needsCard = ptype === "Health Card" || ptype === "Service Card";
+      // Government Employee carries the service card; Health Card is the other card programme.
+      const ptype = rand(["Civil", "Civil", "Civil", "Government Employee", "Government Employee", "Health Card"]);
+      const needsCard = ptype === "Health Card" || ptype === "Government Employee";
       patients.push({
         _id: uuid(), patient_id: `P-${String(pid).padStart(6, "0")}`, name,
         fatherHusbandName: `${rand(FIRST_M)} ${rand(LAST)}`, gender, age: randInt(1, 85), phone: phone(),

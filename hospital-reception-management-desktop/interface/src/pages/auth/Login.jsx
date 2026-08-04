@@ -11,6 +11,7 @@ import { AuthShell } from "@/components/auth/AuthShell";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { resolveLandingRoute, hasAnyPermission } from "@/conf/routePermissions";
 import { clearAuthCache } from "@/utils/auth/authStore";
+import { AUTH_CHANGED_EVENT } from "@/providers/SettingsProvider";
 
 // One login form — the role comes from the credentials, not a selector:
 //   • an email  → Super Admin        → /admin/login (localhost)
@@ -218,6 +219,10 @@ export default function Login() {
           token: d.token || "",
         });
         clearAuthCache();
+        // Settings (fees, patient categories) were fetched before this session existed and 401'd.
+        // Tell the provider to load them now, or the registration desk opens with no patient types
+        // until the app is reloaded.
+        window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
         showGlobalToast({ severity: "success", summary: "Welcome", detail: d.message || "Login successful" });
         navigate("/");
         return;
@@ -253,6 +258,8 @@ export default function Login() {
       // still carries the PREVIOUS session's token, the server answers 401, and the 401 handler wipes
       // the session and bounces straight back to this screen — a successful login that "doesn't stick".
       clearAuthCache();
+      // As above: this session's settings have not been loaded yet.
+      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
       showGlobalToast({ severity: "success", summary: "Welcome", detail: d.message || "Login successful" });
 
       // An account with no permissions at all still lands on its role's home (a receptionist gets the

@@ -118,6 +118,10 @@ const dbClosings = new pouchDB(path.join(appDataPath, "closings"));
 // Per-employee cash ledger: an append-only stream of entries (shortfall / excess / settlement /
 // adjustment) that produces each receptionist's running outstanding balance across days.
 const dbLedger = new pouchDB(path.join(appDataPath, "ledger"));
+// Health Card / card-scheme CLAIMS: one per scheme-funded (or recoverable) visit line, carrying the
+// money from "the scheme owes us" through submission, receipt, and — where the patient fronted it
+// because their card was inactive — the refund back to that patient.
+const dbClaims = new pouchDB(path.join(appDataPath, "claims"));
 // Precomputed DAILY ROLLUP summaries (one doc per day per hospital) — the materialized aggregates that
 // let reports/dashboards read O(days) instead of scanning O(transactions). Invalidated on each write.
 const dbRollups = new pouchDB(path.join(appDataPath, "rollups"));
@@ -200,6 +204,7 @@ syncDatabase(dbProcedures, "procedures");
 syncDatabase(dbLocations, "locations");
 syncDatabase(dbClosings, "closings");
 syncDatabase(dbLedger, "ledger");
+syncDatabase(dbClaims, "claims");
 syncDatabase(dbRollups, "rollups");
 
 
@@ -231,5 +236,6 @@ module.exports = {
   dbLocations,
   dbClosings,
   dbLedger,
+  dbClaims,
   dbRollups,
 }

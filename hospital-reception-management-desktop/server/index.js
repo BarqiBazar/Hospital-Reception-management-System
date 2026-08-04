@@ -158,8 +158,9 @@ const routes = [
   './routes/doctor.routes',
   // Government-hospital configuration routes (Phase 3)
   './routes/opd.routes',
-  './routes/visitcategory.routes',
-  './routes/labtest.routes',
+  // Visit categories and the separate lab-test catalogue are retired: fees are priced from Hospital
+  // Setup (settings.labTests / specialtyTypes) and the visit's category comes from the desk it was
+  // collected at. Their databases are still created and backed up, so existing data is untouched.
   './routes/procedure.routes',
   // Location hierarchy (Phase 4)
   './routes/location.routes',
@@ -167,6 +168,8 @@ const routes = [
   './routes/feereport.routes',
   './routes/closing.routes',
   './routes/ledger.routes',
+  './routes/claim.routes',
+  './routes/patientflow.routes',
   './routes/staffoverview.routes',
   // System administration: backup/restore/info (Phase 11)
   './routes/system.routes',
@@ -185,6 +188,9 @@ async function warmViews() {
     await Promise.allSettled([
       db.dbTransactions.query('transactions/listByDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/byCategoryDate', { limit: 1, reduce: false }),
+      // Patient-category filter on the ledger. Measured cold on 250k rows: ~3 MINUTES to build — so the
+      // first person to pick a patient type must never be the one who triggers it.
+      db.dbTransactions.query('transactions/byPatientTypeDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/byPatient', { limit: 1, reduce: false }),
       db.dbPatients.query('patients/byPatientRef', { limit: 1, reduce: false }),
       db.dbPatients.query('patients/search', { limit: 1, reduce: false }),
@@ -250,6 +256,20 @@ async function startServer() {
       // Ensure every desk type has an OPD record (adds a missing Laboratory desk on older installs).
       const opdRes = await bootstrap.ensureOpdDesks();
       if (opdRes.added) console.log(`[Bootstrap] Added ${opdRes.added} missing OPD desk(s).`);
+
+      // Accountants gained Health Card claims + Patient Flow. Existing installs keep the account they
+      // were created with, so the permission has to be added here or the screens stay unreachable.
+      const perm = await bootstrap.ensureAccountantPermissions();
+      if (perm.updated) console.log(`[Bootstrap] Granted Health Card + Patient Flow to ${perm.updated} accountant account(s).`);
+
+      // Bring SEEDED accounts on an already-synced install onto the documented defaults. Seeding above
+      // only runs on an empty database, so without this a machine that has ever synced keeps whatever
+      // usernames and starter passwords an older build created — and the release notes describe
+      // credentials that do not exist. Only untouched accounts are changed; see accountMigration.
+      const acct = await requireFromBase('./utils/accountMigration').reconcileSeededAccounts();
+      if (acct.renamed.length || acct.reset.length) {
+        console.log(`[Accounts] Reconciled defaults — renamed ${acct.renamed.length}, password restored ${acct.reset.length}, left alone ${acct.skipped.length}.`);
+      }
     } catch (e) {
       console.error('[Bootstrap] Base-account seed failed (non-fatal):', e.message);
     }
