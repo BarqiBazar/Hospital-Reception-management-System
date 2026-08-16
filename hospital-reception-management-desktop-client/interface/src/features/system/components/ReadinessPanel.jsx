@@ -15,12 +15,12 @@ const MANUAL = [
   "Set a static LAN IP for the server and allow port 8100 through the firewall.",
   "Configure each station's default printer and test slip + A4 report printing.",
   "Establish a backup routine (Download Backup and/or live CouchDB sync).",
-  "Back up the server app-data (jwt.secret, env.json, admin.json) — these are not synced.",
+  "Back up the server app-data (jwt.secret, env.json) — these are not synced.",
 ];
 
 /**
  * Go-Live Readiness — turns the production checklist into a live view. Machine-checkable items are
- * verified against the running system (default passwords, passkey, environment, sync, identity); the
+ * verified against the running system (default passwords, environment, sync, identity); the
  * rest are shown as manual reminders. Read-only.
  */
 export const ReadinessPanel = () => {

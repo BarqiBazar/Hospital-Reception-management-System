@@ -93,11 +93,11 @@ const isServerHost = (ip) => {
 /**
  * createLoginLimiter({ windowMs, maxAttempts, maxFailures, lockMs }) — Express middleware for the
  * login routes. Counts requests + failed logins (HTTP 401) per client IP; after `maxFailures` failures
- * it returns 429 until the lock expires OR an admin unlocks it with the passkey. In-memory (resets on
+ * it returns 429 until the lock expires OR the user confirms an unlock. In-memory (resets on
  * restart), appropriate for a single LAN server. The server host itself is exempt entirely.
  *
  * The returned middleware also exposes:
- *   .unlock(ip)   — clear the lock + failure streak for one IP (used by the passkey-unlock route),
+ *   .unlock(ip)   — clear the lock + failure streak for one IP (used by the /login/unlock route),
  *   .lockInfo(ip) — { locked, retryAfterSec } for that IP.
  */
 const createLoginLimiter = (opts = {}) => {
@@ -110,8 +110,8 @@ const createLoginLimiter = (opts = {}) => {
   const lockPayload = (e, now) => ({
     locked: true,
     retryAfterSec: Math.max(0, Math.ceil((e.lockUntil - now) / 1000)),
-    canUnlock: true, // an admin passkey can lift the lock immediately (see /login/unlock)
-    message: `Too many login attempts. Enter the admin passkey to unlock now, or wait ${Math.ceil((e.lockUntil - now) / 60000)} minute(s).`,
+    canUnlock: true, // can be lifted immediately with a confirmation (see /login/unlock)
+    message: `Too many login attempts. Confirm to unlock now, or wait ${Math.ceil((e.lockUntil - now) / 60000)} minute(s).`,
   });
 
   const middleware = (req, res, next) => {
@@ -156,7 +156,7 @@ const createLoginLimiter = (opts = {}) => {
     next();
   };
   middleware._store = store; // exposed for tests
-  // Clear a lock + failure streak for one IP (passkey unlock).
+  // Clear a lock + failure streak for one IP (confirmed unlock).
   middleware.unlock = (ip) => {
     const e = store.get(keyOf(ip));
     if (e) { e.failures = []; e.attempts = []; e.lockUntil = 0; }

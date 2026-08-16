@@ -66,10 +66,9 @@ export default function Login() {
   }, [discovered, server, recents]);
 
   // Lockout after too many failed attempts: { until } epoch-ms. The server host is never locked; a
-  // locked desk can unlock instantly with the admin passkey, or wait out the countdown.
+  // locked desk can unlock instantly by confirming, or wait out the countdown.
   const [lock, setLock] = useState(null);
   const [remaining, setRemaining] = useState(0);
-  const [unlockKey, setUnlockKey] = useState("");
   const [unlocking, setUnlocking] = useState(false);
 
   useEffect(() => {
@@ -88,11 +87,11 @@ export default function Login() {
   const baseForCurrent = () => (identifier.includes("@") ? ADMIN_BASE : (normalizeServer(server) || ADMIN_BASE));
 
   const handleUnlock = async () => {
-    if (!unlockKey) return;
+    if (!window.confirm("Unlock login now instead of waiting for the timer?")) return;
     setUnlocking(true);
     try {
-      await axios.post(`${baseForCurrent()}/login/unlock`, { passkey: unlockKey });
-      setLock(null); setUnlockKey("");
+      await axios.post(`${baseForCurrent()}/login/unlock`, {});
+      setLock(null);
       showGlobalToast({ severity: "success", summary: "Unlocked", detail: "You can sign in now." });
     } catch (err) {
       showGlobalToast({ severity: "error", summary: "Unlock failed", detail: err?.response?.data?.message || "Could not unlock." });
@@ -276,12 +275,12 @@ export default function Login() {
       navigate(resolveLandingRoute(userData.permissions, userData.staffRole));
     } catch (error) {
       const status = error?.response?.status;
-      // Locked out after too many failed attempts — offer passkey-unlock + a countdown.
+      // Locked out after too many failed attempts — offer confirm-to-unlock + a countdown.
       if (status === 429) {
         const data = error?.response?.data || {};
         const sec = Number(data.retryAfterSec) || 900;
         setLock({ until: Date.now() + sec * 1000 });
-        showGlobalToast({ severity: "warn", summary: "Too many attempts", detail: data.message || "Locked. Enter the admin passkey or wait for the timer." });
+        showGlobalToast({ severity: "warn", summary: "Too many attempts", detail: data.message || "Locked. Confirm to unlock now, or wait for the timer." });
         return;
       }
       const detail =
@@ -390,26 +389,16 @@ export default function Login() {
           />
         </div>
 
-        {/* Lockout panel — after too many failed attempts. Passkey unlock OR wait out the timer. */}
+        {/* Lockout panel — after too many failed attempts. Confirm to unlock now, or wait out the timer. */}
         {lock && (
           <div className="rounded-lg p-3" style={{ background: "#fffbeb", border: "1px solid #fcd34d" }}>
             <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: "#92400e" }}>
               <i className="pi pi-lock" /> Too many attempts — locked
               <span className="ml-auto font-mono text-base" style={{ color: "#b45309" }}>{mmss(remaining)}</span>
             </div>
-            <div className="text-[11px] mt-1" style={{ color: "#b45309" }}>Enter the admin passkey to unlock now, or wait for the timer.</div>
+            <div className="text-[11px] mt-1" style={{ color: "#b45309" }}>Confirm to unlock now, or wait for the timer.</div>
             <div className="flex gap-2 mt-2">
-              <Password
-                value={unlockKey}
-                onChange={(e) => setUnlockKey(e.target.value)}
-                feedback={false}
-                toggleMask
-                placeholder="Admin passkey"
-                className="flex-1"
-                inputClassName="w-full"
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleUnlock(); } }}
-              />
-              <Button type="button" label="Unlock" icon="pi pi-lock-open" onClick={handleUnlock} loading={unlocking} disabled={!unlockKey} />
+              <Button type="button" label="Unlock" icon="pi pi-lock-open" onClick={handleUnlock} loading={unlocking} className="ml-auto" />
             </div>
           </div>
         )}

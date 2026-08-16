@@ -28,18 +28,19 @@ the backend + database; multiple **reception-desk clients** connect to it.
 - **Receptionist** (multiple, one per OPD desk) — registration + fee collection at their desk.
 
 ## Environments & data
-- **Local / Test / Production** are chosen in-app (**System → Server & Sync**) or via `HMS_ENV` in `server/.env`.
+- **Local / Production** are chosen in-app (**System → Server & Sync**) or via `HMS_ENV` in `server/.env`.
   Each keeps a **separate local data folder** so data never mixes. Switching env restarts the app.
 - Data is **local-first** (PouchDB); when a CouchDB target is set for the environment it **syncs live**
   (System → Server & Sync shows active/target/progress). A **first-boot bootstrap** seeds base accounts + setup
   (accounts, OPD desks, fees, lab tests) on any fresh install.
 - Backup: on-demand **Download Backup** (JSON) + Restore; CouchDB sync is the off-machine copy.
 
-### Sync status (2026-07-22)
-- **Test** CouchDB (VPS `156.67.221.183:5986`) is active and syncing.
-- **Production** CouchDB (`…:5987`) works locally but is **blocked by the hosting provider's firewall**
-  (BarqiBazar opened 5986 but not 5987) — deferred; production runs local-only until 5987 is opened (+ TLS
-  recommended before real patient data). See `development-utils/Project-Status.md`.
+### Sync status (2026-08-16)
+- **Production** CouchDB is `hms-couchdb-test` on VPS `156.67.221.183:5986` — the former Test instance,
+  wiped and promoted to be the single Production target after the old `hms-couchdb-prod` (port 5987)
+  turned out to be unreachable externally (blocked by the hosting provider's own firewall, separate
+  from `ufw`, which was never opened for 5987). The old container + volume were removed. See
+  `development-utils/Project-Status.md`.
 
 ## Default accounts (change before production — System → Go-Live Checklist)
 | Role | Login | Password |
@@ -49,7 +50,8 @@ the backend + database; multiple **reception-desk clients** connect to it.
 | Reception (per desk) | `reception_general` / `_emergency` / `_specialist` / `_laboratory` | `Reception@123` |
 | Accountant | `accountant` | `Accounts@123` |
 
-Danger-zone passkey (env switch / copy / reset / login-unlock): `khurrum@1234`.
+Danger-zone actions (env switch / copy / reset) and login-unlock now only require confirming in the
+UI — no passkey.
 
 ## Stack
 Electron 32 · React 18 + Vite · PrimeReact 10 (`lara-light-blue`) · TailwindCSS · Express ·
@@ -57,7 +59,7 @@ PouchDB (local) ⇄ CouchDB (sync) · JWT auth · react-router `HashRouter`.
 
 ## Run / setup
 1. `npm install` in the repo root, `interface/`, and `server/` (client: root + `interface/`).
-2. Configure `server/.env` — `PORT=8100` (clinic uses 8000), `HMS_ENV`, `COUCH_DB_URI_TEST` / `COUCH_DB_URI_PROD`.
+2. Configure `server/.env` — `PORT=8100` (clinic uses 8000), `HMS_ENV` (`local` | `production`), `COUCH_DB_URI_PROD`.
    Use a **different port + `hrms_`-prefixed CouchDB** than the clinic app, or the two will collide.
 3. `npm run build-interface`, then `npm run start` from the repo root. On the client, `npm run sync-interface`
    first (it copies the server app's `interface/src`), then build + start.

@@ -2,7 +2,6 @@ const path = require("path");
 const http = require("http");
 const https = require("https");
 const { URL } = require("url");
-const pouchDB = require("pouchdb");
 const bcrypt = require("bcryptjs");
 const {
   dbStaff, dbAdmin, dbAppointments, dbPatients, dbPatientsId, dbSettings,
@@ -15,12 +14,7 @@ const systemState = require("../utils/systemState");
 const backup = require("../utils/backup");
 const syncTracker = require("../utils/syncTracker");
 const envConfig = require("../utils/envConfig");
-const adminConfig = require("../utils/adminConfig");
 const bootstrap = require("../utils/bootstrap");
-
-// Danger-zone actions (switch environment, copy Production→Test, reset local DB) require the admin
-// passkey in the request body — a deliberate second gate on top of the Super Admin role.
-const passkeyOk = (req) => adminConfig.verify(req.body?.passkey);
 
 // System administration (Super Admin surface, Phase 11). Backup/restore covers the HRMS core
 // data databases (the legacy pharmacy plumbing DBs are intentionally excluded — Phase 10b removes them).
@@ -103,11 +97,6 @@ const getReadiness = async (req, res) => {
         add("superpw", "Super Admin password", "ok", "Custom Super Admin (default account not present).");
       }
     } catch (e) { add("superpw", "Super Admin password", "warn", "Could not verify."); }
-
-    // 2) Danger-zone passkey
-    add("passkey", "Danger-zone passkey changed", adminConfig.isDefault() ? "fail" : "ok",
-      adminConfig.isDefault() ? "Still the default khurrum@1234." : "Changed from the default.",
-      "System → Server & Sync → Change passkey");
 
     // 3) Staff default passwords
     try {
@@ -302,35 +291,28 @@ const getSyncStatus = async (req, res) => {
   res.status(200).json(syncTracker.snapshot());
 };
 
-// ---- Environment selection (Local / Test / Production) ----
+// ---- Environment selection (Local / Production) ----
 // Current environment + what each target is configured as. `active` = the env this running server
 // booted with; `selected` = the persisted choice (differs from active until the app is restarted).
 const getEnvConfig = async (req, res) => {
   if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  const test = (process.env.COUCH_DB_URI_TEST || "").trim();
   const prod = (process.env.COUCH_DB_URI_PROD || "").trim();
   res.status(200).json({
     active: HMS_ENV,
     selected: envConfig.getOverride() || HMS_ENV,
-    passkeyIsDefault: adminConfig.isDefault(),
     targets: {
       local: { configured: true },
-      test: { configured: !!test, url: test ? syncTracker.maskUrl(test) : "" },
       production: { configured: !!prod, url: prod ? syncTracker.maskUrl(prod) : "" },
     },
   });
 };
 
-// Persist the chosen environment. Takes effect on the next app restart. Passkey-gated.
+// Persist the chosen environment. Takes effect on the next app restart. Confirmation-gated (UI).
 const setEnvConfig = async (req, res) => {
   if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  if (!passkeyOk(req)) return res.status(403).json({ message: "Invalid passkey" });
   const env = (req.body?.env || "").toString().toLowerCase();
-  if (!["local", "test", "production"].includes(env)) {
-    return res.status(400).json({ message: "env must be local, test or production" });
-  }
-  if (env === "test" && !(process.env.COUCH_DB_URI_TEST || "").trim()) {
-    return res.status(400).json({ message: "The TEST CouchDB URL is not configured in server/.env (COUCH_DB_URI_TEST)." });
+  if (!["local", "production"].includes(env)) {
+    return res.status(400).json({ message: "env must be local or production" });
   }
   if (env === "production" && !(process.env.COUCH_DB_URI_PROD || "").trim()) {
     return res.status(400).json({ message: "The PRODUCTION CouchDB URL is not configured in server/.env (COUCH_DB_URI_PROD)." });
@@ -347,62 +329,23 @@ const setEnvConfig = async (req, res) => {
   }
 };
 
-// Ping each configured target so the UI can show working / not-working before switching.
+// Ping the configured target so the UI can show working / not-working before switching.
 const getEnvHealth = async (req, res) => {
   if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  const test = (process.env.COUCH_DB_URI_TEST || "").trim();
   const prod = (process.env.COUCH_DB_URI_PROD || "").trim();
-  const [t, p] = await Promise.all([
-    test ? pingUrl(test) : Promise.resolve({ ok: null }),
-    prod ? pingUrl(prod) : Promise.resolve({ ok: null }),
-  ]);
+  const p = prod ? await pingUrl(prod) : { ok: null };
   res.status(200).json({
     local: { configured: true, reachable: true },
-    test: { configured: !!test, reachable: test ? t.ok : null, status: t.status || null, error: t.error || null },
     production: { configured: !!prod, reachable: prod ? p.ok : null, status: p.status || null, error: p.error || null },
   });
 };
 
-// Copy the working data from PRODUCTION down into TEST (one-directional). Reads from prod, writes to
-// test — production is NEVER modified. Lets you pull real data into test to work with it safely.
-const copyProdToTest = async (req, res) => {
-  if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  if (!passkeyOk(req)) return res.status(403).json({ message: "Invalid passkey" });
-  const prod = (process.env.COUCH_DB_URI_PROD || "").trim();
-  const test = (process.env.COUCH_DB_URI_TEST || "").trim();
-  if (!prod || !test) {
-    return res.status(400).json({ message: "Both the TEST and PRODUCTION CouchDB URLs must be configured in server/.env." });
-  }
-  if (prod === test) {
-    return res.status(400).json({ message: "TEST and PRODUCTION point at the same CouchDB — nothing to copy." });
-  }
-  const pBase = prod.replace(/\/+$/, "");
-  const tBase = test.replace(/\/+$/, "");
-  const summary = {};
-  let copied = 0;
-  for (const base of Object.keys(CORE_DBS)) {
-    try {
-      const src = new pouchDB(`${pBase}/hrms_${base}`);
-      const dst = new pouchDB(`${tBase}/hrms_${base}`);
-      const r = await src.replicate.to(dst, { create_target: true });
-      const n = r && r.ok ? (r.docs_written || 0) : 0;
-      summary[base] = r && r.ok ? n : "failed";
-      copied += Number.isFinite(n) ? n : 0;
-    } catch (e) {
-      summary[base] = "error: " + (e.message || "").slice(0, 60);
-    }
-  }
-  res.status(200).json({ message: `Copied ${copied} document(s) from Production → Test.`, copied, summary });
-};
-
-// Reset the LOCAL database: wipe all data and re-seed only the default accounts + setup. Passkey-gated.
-// Blocked in Production (protects real hospital data). In Test the change replicates to the Test
-// CouchDB — that is intentional and clearly warned in the UI.
+// Reset the LOCAL database: wipe all data and re-seed only the default accounts + setup. Confirmation-gated (UI).
+// Blocked in Production (protects real hospital data).
 const resetLocalDatabase = async (req, res) => {
   if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  if (!passkeyOk(req)) return res.status(403).json({ message: "Invalid passkey" });
   if (HMS_ENV === "production") {
-    return res.status(400).json({ message: "Reset is disabled in Production to protect real data. Switch to Local or Test first." });
+    return res.status(400).json({ message: "Reset is disabled in Production to protect real data. Switch to Local first." });
   }
   try {
     // 1) Wipe every core data DB (design docs preserved).
@@ -424,20 +367,6 @@ const resetLocalDatabase = async (req, res) => {
   } catch (err) {
     logError("SYSTEM CONTROLLER - RESET LOCAL: ", err.message);
     res.status(500).json({ message: err.message || "Reset failed" });
-  }
-};
-
-// Change the danger-zone passkey (requires the current one).
-const changePasskey = async (req, res) => {
-  if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  const current = req.body?.current;
-  const next = req.body?.next;
-  if (!adminConfig.verify(current)) return res.status(403).json({ message: "Current passkey is incorrect" });
-  try {
-    adminConfig.setPasskey(next);
-    res.status(200).json({ ok: true, message: "Passkey updated" });
-  } catch (e) {
-    res.status(400).json({ message: e.message || "Could not update passkey" });
   }
 };
 
@@ -526,5 +455,5 @@ module.exports = {
   getBackupConfig, updateBackupConfig, runBackupNow, listBackupFiles,
   getDevices, blockDeviceHandler, unblockDeviceHandler,
   getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus,
-  getEnvConfig, setEnvConfig, getEnvHealth, copyProdToTest, resetLocalDatabase, changePasskey,
+  getEnvConfig, setEnvConfig, getEnvHealth, resetLocalDatabase,
 };

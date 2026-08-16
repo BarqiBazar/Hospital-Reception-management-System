@@ -105,17 +105,14 @@ app.use((req, res, next) => {
 });
 
 // Brute-force protection on the login endpoints (per-IP failed-attempt lockout). The server host is
-// exempt; a locked-out desk can be released immediately with the admin passkey (below).
+// exempt; a locked-out desk can be released immediately by confirming the unlock (below).
 const loginLimiter = security.createLoginLimiter();
 app.use('/admin/login', loginLimiter);
 app.use('/staff/login', loginLimiter);
 
-// Passkey unlock (public, no auth — a locked-out user can't authenticate). Lifts the login lockout for
-// the caller's device when the correct admin passkey is supplied; otherwise the wait timer stands.
-const adminConfig = requireFromBase('./utils/adminConfig');
+// Unlock (public, no auth — a locked-out user can't authenticate). Lifts the login lockout for the
+// caller's device once the user confirms they want to unlock now instead of waiting out the timer.
 app.post('/login/unlock', (req, res) => {
-  const ok = adminConfig.verify(req.body && req.body.passkey);
-  if (!ok) return res.status(403).json({ message: 'Invalid passkey.' });
   loginLimiter.unlock(req._deviceIp);
   return res.status(200).json({ ok: true, message: 'Unlocked. You can sign in now.' });
 });

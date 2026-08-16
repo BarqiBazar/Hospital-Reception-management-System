@@ -1,14 +1,14 @@
 /**
  * Live CouchDB replication tracker. The db layer feeds replication events here; the System → Sync UI
- * polls a snapshot to show whether sync is active, which target (Test VPS / Production / Local / Custom),
+ * polls a snapshot to show whether sync is active, which target (Production / Local / Custom),
  * and how much has synced vs. how much is still pending — per database and overall.
  */
 
 const state = {
   enabled: false,
-  env: "test",        // HMS_ENV this server runs as: "production" | "test"
-  target: "",         // password-masked URL
-  targetKind: "off",  // "test" | "production" | "local" | "custom" | "off"
+  env: "local",        // HMS_ENV this server runs as: "production" | "local"
+  target: "",          // password-masked URL
+  targetKind: "off",   // "production" | "local" | "custom" | "off"
   startedAt: null,
   dbs: {},            // name -> { status, written, pending, error, lastAt }
 };
@@ -18,10 +18,8 @@ const maskUrl = (u) => (u || "").replace(/\/\/([^:@/]+):([^@/]+)@/, "//$1:••
 const classify = (u) => {
   try {
     const url = new URL(u);
-    if (url.port === "5986") return "test";
-    if (url.port === "5987") return "production";
     if (/^(localhost|127\.0\.0\.1|\[?::1\]?)$/i.test(url.hostname)) return "local";
-    return "custom";
+    return "production";
   } catch { return "custom"; }
 };
 

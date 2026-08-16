@@ -15,29 +15,25 @@ const { logInfo, logError } = require("../utils/logger");
 const syncTracker = require("../utils/syncTracker");
 
 // ----------------------------------------------------------------------------------------------
-// Environment: "local" | "test" | "production". Chosen in the System screen (persisted via
-// utils/envConfig) which takes precedence over HMS_ENV in server/.env; falls back to "test".
+// Environment: "local" | "production". Chosen in the System screen (persisted via utils/envConfig)
+// which takes precedence over HMS_ENV in server/.env; any other/legacy value falls back to "production".
 //   local      -> no CouchDB sync (standalone PouchDB only)
-//   test       -> syncs to COUCH_DB_URI_TEST
 //   production -> syncs to COUCH_DB_URI_PROD
-// The environment drives BOTH which CouchDB we sync to AND a separate local data folder, so local,
-// test and production data can never mix on the same machine. A machine never touches production
-// unless it explicitly opts in.
+// The environment drives BOTH which CouchDB we sync to AND a separate local data folder, so local and
+// production data can never mix on the same machine. A machine never touches production unless it
+// explicitly opts in.
 // ----------------------------------------------------------------------------------------------
 const envConfig = require("../utils/envConfig");
-const RAW_ENV = (envConfig.getOverride() || process.env.HMS_ENV || "test").trim().toLowerCase();
-const HMS_ENV =
-  RAW_ENV === "production" || RAW_ENV === "prod" ? "production" :
-  RAW_ENV === "local" ? "local" : "test";
-const IS_PROD = HMS_ENV === "production";
+const RAW_ENV = (envConfig.getOverride() || process.env.HMS_ENV || "production").trim().toLowerCase();
+const HMS_ENV = RAW_ENV === "local" ? "local" : "production";
 const IS_LOCAL = HMS_ENV === "local";
 
 // CouchDB sync is OPTIONAL. In "local" mode (or when no URI resolves) the app runs entirely on the
-// local PouchDB — no Docker, no CouchDB required. Resolution precedence for test/production:
-//   1) the env-specific COUCH_DB_URI_PROD / COUCH_DB_URI_TEST (preferred, set per environment),
+// local PouchDB — no Docker, no CouchDB required. Resolution precedence for production:
+//   1) COUCH_DB_URI_PROD (preferred),
 //   2) a legacy single COUCH_DB_URI (back-compat with older .env files).
 const COUCH_DB_URI = IS_LOCAL ? "" : (
-  (IS_PROD ? process.env.COUCH_DB_URI_PROD : process.env.COUCH_DB_URI_TEST) ||
+  process.env.COUCH_DB_URI_PROD ||
   process.env.COUCH_DB_URI ||
   ""
 ).trim();
@@ -62,24 +58,35 @@ if (!fs.existsSync(appDataPath)) {
   fs.mkdirSync(appDataPath, { recursive: true });
 }
 
-// One-time migration: earlier builds stored the DBs flat in `databases/` (no env subfolder). If we
-// find that legacy layout and this is the TEST env (the legacy data was always test), move the DB
-// folders under `databases/test/` so existing local data is preserved rather than orphaned. Runs
-// before any PouchDB is opened, so the folders aren't locked. Production never inherits legacy data.
-if (HMS_ENV === "test") {
+// One-time migration, on first boot as PRODUCTION with an empty production folder: this app used to
+// default to a separate "test" environment (`databases/test/`), and even earlier builds stored the DBs
+// flat in `databases/` with no env subfolder at all. Promote whichever of those already has local data
+// so nothing is lost now that Local/Production is the only choice. Runs before any PouchDB is opened,
+// so the folders aren't locked.
+if (HMS_ENV === "production") {
   try {
-    const LEGACY_DBS = [
-      "staff", "admin", "appointments", "patients", "patients_id", "settings", "transactions",
-      "transactions_ref", "expenses", "expensecategories", "products", "stock", "stockHistory",
-      "refund", "refundRef", "doctor", "opds", "visitcategories", "labtests", "procedures",
-      "locations", "closings",
-    ];
-    for (const name of LEGACY_DBS) {
-      const from = path.join(dbRoot, name);
-      const to = path.join(appDataPath, name);
-      if (fs.existsSync(from) && fs.statSync(from).isDirectory() && !fs.existsSync(to)) {
-        fs.renameSync(from, to);
-        console.log(`[DB] Migrated legacy database "${name}" -> ${HMS_ENV}/`);
+    const isEmpty = fs.readdirSync(appDataPath).length === 0;
+    if (isEmpty) {
+      const legacyTestDir = path.join(dbRoot, "test");
+      if (fs.existsSync(legacyTestDir) && fs.statSync(legacyTestDir).isDirectory() && fs.readdirSync(legacyTestDir).length > 0) {
+        fs.rmdirSync(appDataPath);
+        fs.renameSync(legacyTestDir, appDataPath);
+        console.log('[DB] Migrated local data from the legacy "test" environment -> production/');
+      } else {
+        const LEGACY_DBS = [
+          "staff", "admin", "appointments", "patients", "patients_id", "settings", "transactions",
+          "transactions_ref", "expenses", "expensecategories", "products", "stock", "stockHistory",
+          "refund", "refundRef", "doctor", "opds", "visitcategories", "labtests", "procedures",
+          "locations", "closings",
+        ];
+        for (const name of LEGACY_DBS) {
+          const from = path.join(dbRoot, name);
+          const to = path.join(appDataPath, name);
+          if (fs.existsSync(from) && fs.statSync(from).isDirectory() && !fs.existsSync(to)) {
+            fs.renameSync(from, to);
+            console.log(`[DB] Migrated legacy database "${name}" -> production/`);
+          }
+        }
       }
     }
   } catch (e) {
@@ -179,7 +186,7 @@ console.log(`[DB] Environment: ${HMS_ENV.toUpperCase()} (data dir: ${appDataPath
 if (SYNC_ENABLED) {
   console.log(`[DB] Local PouchDB + CouchDB sync ENABLED → ${COUCH_DB_URI.replace(/\/\/[^@]*@/, "//***@")}`);
 } else {
-  console.log("[DB] Running in LOCAL-ONLY mode (local PouchDB, no CouchDB/Docker required). Set COUCH_DB_URI_TEST/PROD to enable sync.");
+  console.log("[DB] Running in LOCAL-ONLY mode (local PouchDB, no CouchDB/Docker required). Set COUCH_DB_URI_PROD to enable sync.");
 }
 
 syncDatabase(dbStaff, "staff");

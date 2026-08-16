@@ -1,5 +1,5 @@
 /**
- * Persisted environment selection. The Super Admin can pick Local / Test / Production from the System
+ * Persisted environment selection. The Super Admin can pick Local / Production from the System
  * screen; the choice is written here (writable app-data, survives reinstalls) and read by db/config.js
  * at startup — taking precedence over HMS_ENV in .env. Switching environments needs an app restart,
  * because the local PouchDB paths and CouchDB sync are wired up once at boot.
@@ -9,7 +9,7 @@ const path = require("path");
 const { appDataBase, ensureDir } = require("./paths");
 
 const FILE = path.join(appDataBase, "env.json");
-const VALID = ["local", "test", "production"];
+const VALID = ["local", "production"];
 
 /** The persisted environment override, or null if none/invalid. */
 function getOverride() {

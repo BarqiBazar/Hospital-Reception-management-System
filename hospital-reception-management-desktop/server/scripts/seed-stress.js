@@ -7,7 +7,7 @@
  *   - daily expenses.
  *
  * It FORCES the "local" environment (a separate data folder, NO CouchDB sync), so it never touches the
- * shared VPS. Your existing "test" data is untouched — switch back via System → Environment → Test.
+ * shared VPS. Your existing Production data is untouched — switch back via System → Environment → Production.
  *
  * Run with the desktop app STOPPED (PouchDB is single-writer):
  *     node scripts/seed-stress.js            (defaults: 250000 txns / 30000 patients / 540 days)
@@ -20,7 +20,6 @@ const envConfig = require("../utils/envConfig");
 try { envConfig.setOverride("local"); } catch (e) { /* ignore */ }
 process.env.HMS_ENV = "local";
 process.env.COUCH_DB_URI = "";
-process.env.COUCH_DB_URI_TEST = "";
 process.env.COUCH_DB_URI_PROD = "";
 
 const { v4: uuid } = require("uuid");
@@ -181,7 +180,7 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
 
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     console.log(`\n=== STRESS SEED OK in ${secs}s — ${made.toLocaleString()} transactions, ${PATIENTS.toLocaleString()} patients, ${receptionists.length} receptionists (LOCAL env). ===`);
-    console.log("Start the app (it now boots in LOCAL). Switch back to Test via System → Environment.\n");
+    console.log("Start the app (it now boots in LOCAL). Switch back to Production via System → Environment.\n");
     process.exit(0);
   } catch (e) {
     console.error("STRESS SEED FAILED:", e && e.stack ? e.stack : e);

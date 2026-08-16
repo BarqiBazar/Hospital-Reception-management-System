@@ -1,16 +1,12 @@
 import { useState, useEffect, useContext, useRef } from "react";
 import { Button } from "primereact/button";
-import { Tag } from "primereact/tag";
 import { Dialog } from "primereact/dialog";
-import { Password } from "primereact/password";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { systemApi } from "../api/systemApi";
 
 const ENVS = [
   { key: "local", label: "Local", icon: "pi pi-desktop", color: "#1e40af", bg: "#eff6ff", border: "#93c5fd",
     hint: "This machine only · no sync" },
-  { key: "test", label: "Test", icon: "pi pi-wrench", color: "#b45309", bg: "#fffbeb", border: "#fcd34d",
-    hint: "Syncs to Test CouchDB" },
   { key: "production", label: "Production", icon: "pi pi-cloud", color: "#15803d", bg: "#f0fdf4", border: "#86efac",
     hint: "Syncs to Production · real data" },
 ];
@@ -28,10 +24,9 @@ const health = (h) => {
 };
 
 /**
- * Compact environment selector + database tools. Pick Local / Test / Production, see live target
- * health, copy Production→Test and reset the local database. The destructive actions are gated behind
- * the admin passkey — collected in a single reusable Dialog. The pending action lives in a ref so the
- * dialog's own visibility state never has to carry a function.
+ * Compact environment selector + database tools. Pick Local / Production, see live target health, and
+ * reset the local database. The destructive actions are gated behind a plain confirmation Dialog. The
+ * pending action lives in a ref so the dialog's own visibility state never has to carry a function.
  */
 export const EnvSelector = ({ onChanged }) => {
   const { showGlobalToast } = useContext(GlobalToastContext);
@@ -39,19 +34,13 @@ export const EnvSelector = ({ onChanged }) => {
   const [hp, setHp] = useState(null);
   const [choice, setChoice] = useState(null);
   const [awaitingRestart, setAwaitingRestart] = useState(false);
-  const [copyResult, setCopyResult] = useState(null);
   const pollRef = useRef(null);
 
-  // Passkey gate: `gate` holds only display data (title/message/…); the action is kept in a ref.
+  // Confirmation gate: `gate` holds only display data (title/message/…); the action is kept in a ref.
   const [gate, setGate] = useState(null);
-  const [gKey, setGKey] = useState("");
   const [gBusy, setGBusy] = useState(false);
   const [gErr, setGErr] = useState("");
   const actionRef = useRef(null);
-
-  // Change-passkey dialog
-  const [pkOpen, setPkOpen] = useState(false);
-  const [pkCur, setPkCur] = useState(""); const [pkNext, setPkNext] = useState(""); const [pkBusy, setPkBusy] = useState(false);
 
   const isServer = typeof window !== "undefined" && window.electronAPI?.appMode === "server";
 
@@ -67,47 +56,35 @@ export const EnvSelector = ({ onChanged }) => {
   const active = cfg?.active;
   const targets = cfg?.targets || {};
   const dirty = choice && active && choice !== active;
-  const canCopy = targets?.test?.configured && targets?.production?.configured;
 
-  // --- Passkey gate plumbing ---
-  const openGate = (opts, run) => { actionRef.current = run; setGKey(""); setGErr(""); setGate(opts); };
+  // --- Confirmation gate plumbing ---
+  const openGate = (opts, run) => { actionRef.current = run; setGErr(""); setGate(opts); };
   const closeGate = () => { if (!gBusy) { setGate(null); actionRef.current = null; } };
   const submitGate = async () => {
     const run = actionRef.current;
-    if (!run || !gKey) return;
+    if (!run) return;
     setGBusy(true); setGErr("");
-    try { await run(gKey); setGate(null); actionRef.current = null; setGKey(""); }
+    try { await run(); setGate(null); actionRef.current = null; }
     catch (e) { setGErr(e?.response?.data?.message || e?.message || "Action failed"); }
     finally { setGBusy(false); }
   };
 
   const doApply = () => openGate(
     { title: `Switch to ${choice}`, confirm: "Apply", danger: false, icon: "pi pi-sync",
-      msg: `Switch this machine from “${active}” to “${choice}”. ${choice === "local" ? "Sync turns off." : `Syncs with ${choice} CouchDB after restart.`}` },
-    async (passkey) => {
-      const r = await systemApi.setEnv(choice, passkey);
+      msg: `Switch this machine from “${active}” to “${choice}”. ${choice === "local" ? "Sync turns off." : "Syncs with Production CouchDB after restart."}` },
+    async () => {
+      const r = await systemApi.setEnv(choice);
       await loadCfg();
       if (r.restartRequired) { setAwaitingRestart(true); showGlobalToast({ severity: "success", summary: "Environment set", detail: `Restart to switch to ${choice}.`, life: 4000 }); }
       else showGlobalToast({ severity: "info", summary: "No change", detail: r.message, life: 3000 });
       onChanged?.();
     });
 
-  const doCopy = () => openGate(
-    { title: "Copy Production → Test", confirm: "Copy", danger: false, icon: "pi pi-copy",
-      msg: "Copy all Production data into Test. Production is only read — never modified." },
-    async (passkey) => {
-      setCopyResult(null);
-      const r = await systemApi.copyProdToTest(passkey);
-      setCopyResult(r);
-      showGlobalToast({ severity: "success", summary: "Copy complete", detail: r.message, life: 5000 });
-      loadHealth();
-    });
-
   const doReset = () => openGate(
     { title: "Reset database", confirm: "Reset everything", danger: true, icon: "pi pi-trash",
-      msg: `${active === "test" ? "Wipes local data AND (Test is syncing) the Test CouchDB." : "Wipes all data on this machine."} Only default accounts remain. This cannot be undone.` },
-    async (passkey) => {
-      const r = await systemApi.resetLocal(passkey);
+      msg: "Wipes all data on this machine. Only default accounts remain. This cannot be undone." },
+    async () => {
+      const r = await systemApi.resetLocal();
       showGlobalToast({ severity: "success", summary: "Reset complete", detail: "Defaults restored — signing out…", life: 3000 });
       setTimeout(() => { try { window.location.reload(); } catch { /* noop */ } }, 1600);
       return r;
@@ -118,20 +95,10 @@ export const EnvSelector = ({ onChanged }) => {
     catch { showGlobalToast({ severity: "warn", summary: "Restart", detail: "Please close and reopen the app.", life: 4000 }); }
   };
 
-  const submitChangePasskey = async () => {
-    setPkBusy(true);
-    try {
-      await systemApi.changePasskey(pkCur, pkNext);
-      showGlobalToast({ severity: "success", summary: "Passkey updated", detail: "Use the new passkey next time.", life: 4000 });
-      setPkOpen(false); setPkCur(""); setPkNext(""); loadCfg();
-    } catch (e) { showGlobalToast({ severity: "error", summary: "Error", detail: e?.response?.data?.message || "Could not update passkey", life: 4000 }); }
-    finally { setPkBusy(false); }
-  };
-
   return (
     <div className="space-y-3">
       {/* Environment cards — compact */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         {ENVS.map((e) => {
           const on = choice === e.key;
           const isActive = active === e.key;
@@ -189,58 +156,26 @@ export const EnvSelector = ({ onChanged }) => {
         </div>
       )}
 
-      {/* Tools strip — copy + reset + change passkey, all compact */}
+      {/* Tools strip — reset, compact */}
       <div className="rounded-lg border p-2.5 flex flex-wrap items-center gap-2" style={{ borderColor: "#e5e7eb" }}>
-        <Button label="Copy Prod → Test" icon="pi pi-copy" size="small" text disabled={!canCopy} onClick={doCopy}
-          tooltip={canCopy ? "Copy Production data into Test (Production is never modified)" : "Both Test & Production URLs must be set"} tooltipOptions={{ position: "top" }} />
-        <span className="text-gray-200">|</span>
         <Button label="Reset to defaults" icon="pi pi-trash" size="small" text severity="danger"
           disabled={active === "production"} onClick={doReset}
           tooltip={active === "production" ? "Disabled in Production" : "Wipe all data, keep only default accounts"} tooltipOptions={{ position: "top" }} />
-        <button type="button" className="text-[11px] text-gray-400 hover:text-gray-600 underline ml-auto flex items-center gap-1" onClick={() => setPkOpen(true)}>
-          <i className="pi pi-key text-[0.65rem]" /> Passkey{cfg?.passkeyIsDefault ? " (default)" : ""}
-        </button>
       </div>
 
-      {copyResult && (
-        <div className="text-[11px] rounded-md px-3 py-2" style={{ background: "#f0fdf4", border: "1px solid #bbf7d0" }}>
-          <span className="font-medium text-green-700">{copyResult.message}</span>
-          <span className="text-gray-500"> · {Object.entries(copyResult.summary || {}).map(([db, n]) => `${db}:${n}`).join("  ")}</span>
-        </div>
-      )}
-
-      {/* ===== Passkey gate dialog ===== */}
+      {/* ===== Confirmation dialog ===== */}
       <Dialog visible={!!gate} modal dismissableMask style={{ width: "23rem" }} appendTo={typeof document !== "undefined" ? document.body : undefined}
         onHide={closeGate}
-        header={<span className="flex items-center gap-2 text-base"><i className={gate?.icon || "pi pi-lock"} style={{ color: gate?.danger ? "#dc2626" : "#2563eb" }} />{gate?.title || "Confirm"}</span>}
+        header={<span className="flex items-center gap-2 text-base"><i className={gate?.icon || "pi pi-question-circle"} style={{ color: gate?.danger ? "#dc2626" : "#2563eb" }} />{gate?.title || "Confirm"}</span>}
         footer={
           <div className="flex justify-end gap-2">
             <Button label="Cancel" text size="small" onClick={closeGate} disabled={gBusy} />
             <Button label={gate?.confirm || "Confirm"} icon="pi pi-check" size="small" severity={gate?.danger ? "danger" : "primary"}
-              loading={gBusy} disabled={!gKey} onClick={submitGate} />
+              loading={gBusy} onClick={submitGate} />
           </div>
         }>
-        <p className="text-sm text-gray-600 mb-3">{gate?.msg}</p>
-        <label className="block text-xs font-medium text-gray-500 mb-1">Passkey</label>
-        <Password value={gKey} onChange={(ev) => setGKey(ev.target.value)} feedback={false} toggleMask autoFocus
-          className="w-full" inputClassName="w-full" placeholder="Enter passkey"
-          onKeyDown={(ev) => { if (ev.key === "Enter") submitGate(); }} />
+        <p className="text-sm text-gray-600 mb-1">{gate?.msg}</p>
         {gErr && <div className="text-xs text-red-600 mt-2 flex items-center gap-1"><i className="pi pi-times-circle text-[0.7rem]" />{gErr}</div>}
-      </Dialog>
-
-      {/* ===== Change passkey dialog ===== */}
-      <Dialog header="Change passkey" visible={pkOpen} modal dismissableMask style={{ width: "22rem" }}
-        appendTo={typeof document !== "undefined" ? document.body : undefined} onHide={() => !pkBusy && setPkOpen(false)}
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button label="Cancel" text size="small" onClick={() => setPkOpen(false)} disabled={pkBusy} />
-            <Button label="Update" icon="pi pi-check" size="small" loading={pkBusy} disabled={!pkCur || pkNext.length < 4} onClick={submitChangePasskey} />
-          </div>
-        }>
-        <label className="block text-xs font-medium text-gray-500 mb-1">Current passkey</label>
-        <Password value={pkCur} onChange={(e) => setPkCur(e.target.value)} feedback={false} toggleMask className="w-full mb-3" inputClassName="w-full" />
-        <label className="block text-xs font-medium text-gray-500 mb-1">New passkey (min 4 chars)</label>
-        <Password value={pkNext} onChange={(e) => setPkNext(e.target.value)} feedback={false} toggleMask className="w-full" inputClassName="w-full" />
       </Dialog>
     </div>
   );
