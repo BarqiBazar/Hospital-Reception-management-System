@@ -11,6 +11,7 @@ import { feeReportApi } from "../api/feeReportApi";
 import { expenseApi } from "../../expenses/api/expenseApi";
 import { ReportShell, FilterField } from "../shared/ReportShell";
 import { ReportDocument } from "./ReportDocument";
+import { PagePrintDialog } from "../shared/PagePrintDialog";
 import { ProgressLoader } from "@/components/common/ProgressLoader";
 
 const REPORT_STAGES = [
@@ -45,6 +46,7 @@ const Kpi = ({ label, value, accent, bg }) => (
 export const FinancialReport = () => {
   const { settings } = useSettings();
   const printRef = useRef(null);
+  const [formDialogOpen, setFormDialogOpen] = useState(false);
 
   const [mode, setMode] = useState("daily");
   const [anchor, setAnchor] = useState(new Date());
@@ -171,6 +173,8 @@ export const FinancialReport = () => {
       </div>
 
       <Button label="Print report" icon="pi pi-print" onClick={onPrint} disabled={!report} loading={loading} className="w-full" />
+      <Button label="A4/A5 form" icon="pi pi-file-pdf" text onClick={() => setFormDialogOpen(true)} disabled={!report} className="w-full"
+        tooltip="Print or save at real paper size, with a printer picker" tooltipOptions={{ position: "top" }} />
     </>
   );
 
@@ -200,6 +204,10 @@ export const FinancialReport = () => {
             periodType={win.type} periodLabel={win.label} generatedBy={preparedBy} />
         </div>
       </div>
+
+      <PagePrintDialog visible={formDialogOpen} onHide={() => setFormDialogOpen(false)} defaultPageSize="A4"
+        html={printRef.current?.innerHTML} filename={`Financial-Report-${(settings?.clinicName || "Hospital").replace(/[^\w-]+/g, "-")}-${startKey}_to_${endKey}.pdf`}
+        title="Financial Report" />
     </ReportShell>
   );
 };

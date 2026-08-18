@@ -25,6 +25,7 @@ import { printElement, printEscpos } from "@/utils/printReceipt";
 import { daybookEscpos, settlementReceiptEscpos } from "../escposReports";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 import { SettlementReceipt } from "./SettlementReceipt";
+import { PagePrintDialog } from "../shared/PagePrintDialog";
 
 const pkr = (n) =>
   new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR", maximumFractionDigits: 0 }).format(Number(n) || 0);
@@ -200,6 +201,7 @@ const DaybookPrintable = ({ data, title, subtitle, settings }) => {
 const Daybook = ({ data, title, subtitle, onCollect, busy = false }) => {
   const { settings } = useSettings();
   const printRef = useRef(null);
+  const [formDialogOpen, setFormDialogOpen] = useState(false);
   const rows = data?.rows || [];
   const [picked, setPicked] = useState([]);
   // Only days that still hold cash can be collected; ticking a settled day would post a zero entry.
@@ -241,6 +243,8 @@ const Daybook = ({ data, title, subtitle, onCollect, busy = false }) => {
           ) : null}
           <Button label="CSV" icon="pi pi-download" size="small" text onClick={exportCsv} disabled={!rows.length} />
           <Button label="Print" icon="pi pi-print" size="small" text onClick={print} disabled={!rows.length} />
+          <Button label="A4/A5 form" icon="pi pi-file-pdf" size="small" text onClick={() => setFormDialogOpen(true)} disabled={!rows.length}
+            tooltip="Print or save at real paper size, with a printer picker" tooltipOptions={{ position: "top" }} />
         </div>
       </div>
       <DataTable value={rows} dataKey="date" size="small" showGridlines stripedRows rowHover paginator={rows.length > 15} rows={15}
@@ -270,6 +274,10 @@ const Daybook = ({ data, title, subtitle, onCollect, busy = false }) => {
       <div style={{ position: "absolute", left: "-99999px", top: 0, width: "190mm" }} aria-hidden="true">
         <div ref={printRef}><DaybookPrintable data={data} title={title} subtitle={subtitle} settings={settings} /></div>
       </div>
+
+      <PagePrintDialog visible={formDialogOpen} onHide={() => setFormDialogOpen(false)}
+        html={printRef.current?.innerHTML} filename={`Ledger-${(title || "Employee").replace(/[^\w-]+/g, "-")}.pdf`}
+        title={`Employee Ledger${title ? ` — ${title}` : ""}`} />
     </div>
   );
 };

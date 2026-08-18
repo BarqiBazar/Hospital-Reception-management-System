@@ -841,6 +841,96 @@ ipcMain.handle("print-html", async (_evt, payload) => {
   });
 });
 
+// Real paper sizes for full-page government forms (e.g. the Emergency "Daily Progress Report") — as
+// opposed to the 80mm thermal roll above, which every other slip/report prints on. `size` is passed
+// straight through to Electron's `print`/`printToPDF` (which accept these exact strings); `css` states
+// the same size for the page's own `@page` box so the layout doesn't get silently rescaled to fit.
+const PAGE_SIZES = {
+  A5: { css: "148mm 210mm", size: "A5", margin: 8 },
+  A4: { css: "210mm 297mm", size: "A4", margin: 10 },
+  Legal: { css: "216mm 356mm", size: "Legal", margin: 10 }, // "A4 big"
+};
+
+// Render inline-styled HTML at a real, fixed page size in an offscreen window, resolving once loaded
+// (fonts + images settled). Shared by print-page and save-pdf below — they differ only in what they do
+// with the rendered window.
+const renderPageWindow = (html, pageSize) => new Promise((resolve, reject) => {
+  const { css, margin } = PAGE_SIZES[pageSize] || PAGE_SIZES.A4;
+  let win;
+  try {
+    win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+  } catch (e) {
+    return reject(e);
+  }
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>` +
+    `@page{size:${css};margin:${margin}mm}` +
+    `*{-webkit-print-color-adjust:exact;print-color-adjust:exact}` +
+    `html,body{margin:0;font-family:Arial,Helvetica,sans-serif}` +
+    `</style></head><body>${html}</body></html>`;
+  win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(doc)).catch((e) => reject(e));
+  win.webContents.once("did-finish-load", async () => {
+    try {
+      await win.webContents.executeJavaScript(`(async () => {
+        try { await document.fonts.ready; } catch (e) {}
+        await Promise.all([...document.images].map((img) => img.complete
+          ? Promise.resolve()
+          : new Promise((r) => { img.onload = img.onerror = r; })));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
+      resolve(win);
+    } catch (e) { reject(e); }
+  });
+  win.webContents.once("did-fail-load", (_e, _c, desc) => reject(new Error(desc || "load-failed")));
+});
+
+// Print inline-styled HTML at a real page size (A5/A4/Legal), silently, to an explicitly chosen
+// printer — used by the government-form print/download picker, where the printer was already picked
+// in-app, so a second OS dialog would be redundant. Distinct from print-html above, which always uses
+// the 80mm thermal-roll geometry for ordinary receipts/slips.
+ipcMain.handle("print-page", async (_evt, payload) => {
+  const { html, deviceName, pageSize = "A4" } = payload || {};
+  if (!html) return { success: false, reason: "no-content" };
+  let win;
+  try {
+    win = await renderPageWindow(html, pageSize);
+    const { size } = PAGE_SIZES[pageSize] || PAGE_SIZES.A4;
+    const opts = { silent: true, printBackground: true, margins: { marginType: "none" }, pageSize: size };
+    if (deviceName) opts.deviceName = deviceName;
+    return await new Promise((resolve) => {
+      win.webContents.print(opts, (success, reason) => resolve({ success, reason: reason || null }));
+    });
+  } catch (e) {
+    logError(`Page print failed: ${e.message}`);
+    return { success: false, reason: e.message };
+  } finally {
+    setTimeout(() => { try { win && win.close(); } catch (e) { /* ignore */ } }, 800);
+  }
+});
+
+// Render inline-styled HTML to a PDF at a real page size and let the user Save As — used by the same
+// government-form picker as print-page.
+ipcMain.handle("save-pdf", async (_evt, payload) => {
+  const { html, pageSize = "A4", filename = "report.pdf" } = payload || {};
+  if (!html) return { success: false, reason: "no-content" };
+  let win;
+  try {
+    win = await renderPageWindow(html, pageSize);
+    const { size } = PAGE_SIZES[pageSize] || PAGE_SIZES.A4;
+    const data = await win.webContents.printToPDF({ pageSize: size, printBackground: true, margins: { marginType: "none" } });
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      title: "Save PDF", defaultPath: filename, filters: [{ name: "PDF", extensions: ["pdf"] }],
+    });
+    if (canceled || !filePath) return { success: false, reason: "cancelled" };
+    await fs.promises.writeFile(filePath, data);
+    return { success: true, path: filePath };
+  } catch (e) {
+    logError(`Save PDF failed: ${e.message}`);
+    return { success: false, reason: e.message };
+  } finally {
+    setTimeout(() => { try { win && win.close(); } catch (e) { /* ignore */ } }, 800);
+  }
+});
+
 // -------------------------------
 // Global error handling
 // -------------------------------

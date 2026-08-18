@@ -16,6 +16,7 @@ import { emergencyReportEscpos } from "../escposReports";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReportShell, FilterField } from "../shared/ReportShell";
 import { ReportSheet } from "../shared/ReportSheet";
+import { PagePrintDialog } from "../shared/PagePrintDialog";
 
 const LEVELS = ["P1", "P2", "P3", "P4", "P5"];
 const LEVEL_OPTS = LEVELS.map((l) => ({ label: l, value: l }));
@@ -51,6 +52,7 @@ export const EmergencyDailyReport = () => {
   const [statusFilter, setStatusFilter] = useState("all");
   const [levelFilter, setLevelFilter] = useState("all");
   const sheetRef = useRef(null);
+  const [formDialogOpen, setFormDialogOpen] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -166,6 +168,11 @@ export const EmergencyDailyReport = () => {
 
   const fmtLong = (d) => d.toLocaleDateString("en-PK", { day: "2-digit", month: "long", year: "numeric" });
   const dateStr = mode === "range" ? `${fmtLong(rangeFrom)} – ${fmtLong(rangeTo)}` : fmtLong(date);
+  const pdfFilename = () => {
+    const stamp = mode === "range" ? `${toISODate(rangeFrom)}_to_${toISODate(rangeTo)}` : toISODate(date);
+    const hospital = (settings?.clinicName || "Hospital").replace(/[^\w-]+/g, "-");
+    return `Emergency-Report-${hospital}-${stamp}.pdf`;
+  };
 
   const th = { border: "1px solid #000", padding: "5px 6px", fontSize: 11, fontWeight: 700, background: "#f2f2f2" };
   const td = { border: "1px solid #000", padding: "5px 6px", fontSize: 12, textAlign: "center", fontVariantNumeric: "tabular-nums" };
@@ -309,6 +316,8 @@ export const EmergencyDailyReport = () => {
       report={reportPanel} reportLabel="form" defaultShowReport={false}
       actions={<>
         <Button size="small" text label="Export CSV" icon="pi pi-download" onClick={exportCsv} disabled={!visible.length} />
+        <Button size="small" text label="A4/A5 form" icon="pi pi-file-pdf" onClick={() => setFormDialogOpen(true)} disabled={!visible.length}
+          tooltip="Print or save the official govt. form at real paper size, with a printer picker" tooltipOptions={{ position: "top" }} />
         <Button size="small" label="Print report" icon="pi pi-print" onClick={print} disabled={!visible.length} />
       </>}>
       {/* WORK: record outcomes (table + bulk actions) + P1–P5 breakdown */}
@@ -421,6 +430,10 @@ export const EmergencyDailyReport = () => {
       <div style={{ position: "absolute", left: "-99999px", top: 0, width: "190mm" }} aria-hidden="true">
         <div ref={sheetRef}>{officialSheet(false)}</div>
       </div>
+
+      <PagePrintDialog visible={formDialogOpen} onHide={() => setFormDialogOpen(false)}
+        html={sheetRef.current?.innerHTML} filename={pdfFilename()}
+        title="Daily Progress Report — Emergency" />
     </ReportShell>
   );
 };

@@ -18,6 +18,7 @@ import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { REASONS, reasonByCode, HAS_VAR } from "../cashVariance";
 import { claimApi } from "@/features/healthcard/api/claimApi";
 import { ReportSheet, sheetStyles } from "../shared/ReportSheet";
+import { PagePrintDialog } from "../shared/PagePrintDialog";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { printElement, printEscpos } from "@/utils/printReceipt";
@@ -88,6 +89,7 @@ export const Reconciliation = () => {
   const [histBusy, setHistBusy] = useState(false);
   const [settleAmt, setSettleAmt] = useState(null); // amount to settle against the desk's outstanding
   const closingRef = useRef(null); // printable closing document (logo'd)
+  const [formDialogOpen, setFormDialogOpen] = useState(false);
   // Cash each desk already handed to the accountant TODAY, outside this closing.
   const [handedEarly, setHandedEarly] = useState({});
   // Desks the user has typed into but not yet saved. A live refresh must not overwrite those, or a
@@ -774,6 +776,8 @@ export const Reconciliation = () => {
           <Calendar value={date} onChange={(e) => setDate(e.value)} dateFormat="dd M yy" showButtonBar maxDate={new Date()} />
           <Button label="Load" icon="pi pi-search" size="small" severity="secondary" outlined onClick={load} loading={isLoading} />
           <Button label="Print" icon="pi pi-print" size="small" text onClick={printClosing} disabled={!rows.length} />
+          <Button label="A4/A5 form" icon="pi pi-file-pdf" size="small" text onClick={() => setFormDialogOpen(true)} disabled={!rows.length}
+            tooltip="Print or save at real paper size, with a printer picker" tooltipOptions={{ position: "top" }} />
           <Button label="Export" icon="pi pi-download" size="small" text onClick={exportCsv} disabled={!rows.length} />
         </div>
       </div>
@@ -929,6 +933,9 @@ export const Reconciliation = () => {
       <div style={{ position: "absolute", left: "-99999px", top: 0, width: "190mm" }} aria-hidden="true">
         <div ref={closingRef}>{closingDoc(false)}</div>
       </div>
+
+      <PagePrintDialog visible={formDialogOpen} onHide={() => setFormDialogOpen(false)}
+        html={closingRef.current?.innerHTML} filename={`Daily-Closing-${iso}.pdf`} title="Daily Cash Closing" />
 
       {/* Early-close reason dialog */}
       <Dialog header="Closing before the official time" visible={earlyOpen} onHide={() => setEarlyOpen(false)}

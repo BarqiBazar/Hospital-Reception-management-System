@@ -176,3 +176,19 @@ export const printReceipt = () => {
     const printContent = document.getElementById('recipt-content');
     if (printContent) printHTML(printContent.innerHTML, "Receipt");
 };
+
+// ---- Full-page (A5/A4/Legal) printing — for government forms, not the 80mm receipt roll ----
+// Unlike printHTML above, this always prints at a real, fixed page size to an EXPLICITLY chosen
+// printer (no silent default, no roll-height math) — used by PagePrintDialog.
+
+/** Silently print `innerHTML` to `deviceName` at a real page size (default A5). */
+export const printPage = async (innerHTML, { deviceName, pageSize = "A5" } = {}) => {
+    if (!innerHTML || !window.electronAPI?.printPage) return { success: false, reason: "unavailable" };
+    return window.electronAPI.printPage({ html: innerHTML, deviceName, pageSize });
+};
+
+/** Render `innerHTML` to a PDF at a real page size and let the user Save As. */
+export const downloadPdf = async (innerHTML, { pageSize = "A5", filename = "report.pdf" } = {}) => {
+    if (!innerHTML || !window.electronAPI?.savePDF) return { success: false, reason: "unavailable" };
+    return window.electronAPI.savePDF({ html: innerHTML, pageSize, filename });
+};
