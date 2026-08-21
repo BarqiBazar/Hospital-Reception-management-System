@@ -95,6 +95,11 @@ const patientLines = (t, settings) => {
   // The card NUMBER only. The holder's name is desk and claim detail — the patient's copy carries the
   // reference, and the receipt number ties it to everything else.
   if (isService || isHealth) lines.push(field(`${isHealth ? "Health" : "Service"} Card #:`, t.patient_card));
+  // A relative using the holder's entitlement is printed on the record; "Self" (or blank) = the
+  // holder themselves, and nothing extra is printed.
+  if ((isService || isHealth) && t.patient_card_relation && !/^self$/i.test(t.patient_card_relation)) {
+    lines.push(field("Card holder:", `${t.patient_card_holder || ""}${t.patient_card_holder ? " — " : ""}patient is ${t.patient_card_relation}`));
+  }
   // The claim's own reference, printed as the patient's VOUCHER. On a card visit this is the number
   // that identifies the money owed for it — the one to quote when asking what happened to a refund.
   if (t.claimRef) lines.push(field("Voucher No.:", t.claimRef));

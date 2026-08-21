@@ -59,6 +59,9 @@ import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
 import { ReceptionAnalytics } from "./features/workspace/components/ReceptionAnalytics.jsx";
 import { EmergencyDailyReport } from "./features/reports/components/EmergencyDailyReport.jsx";
+import { DepartmentReports } from "./features/reports/components/DepartmentReports.jsx";
+import { DailyPatientList } from "./features/reports/components/DailyPatientList.jsx";
+import { LabDetails } from "./features/reports/components/LabDetails.jsx";
 import { FinancialReport } from "./features/reports/financialReport/FinancialReport.jsx";
 import { RegistrationWorkspace } from "./features/feecollection/components/RegistrationWorkspace.jsx";
 
@@ -366,6 +369,33 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/emergency-report">
                 <EmergencyDailyReport />
+              </AuthLayout>
+            ),
+            errorElement: <ErrorPage />,
+          },
+          {
+            path: "/department-reports",
+            element: (
+              <AuthLayout path="/department-reports">
+                <DepartmentReports />
+              </AuthLayout>
+            ),
+            errorElement: <ErrorPage />,
+          },
+          {
+            path: "/patient-list",
+            element: (
+              <AuthLayout path="/patient-list">
+                <DailyPatientList />
+              </AuthLayout>
+            ),
+            errorElement: <ErrorPage />,
+          },
+          {
+            path: "/lab-details",
+            element: (
+              <AuthLayout path="/lab-details">
+                <LabDetails />
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,

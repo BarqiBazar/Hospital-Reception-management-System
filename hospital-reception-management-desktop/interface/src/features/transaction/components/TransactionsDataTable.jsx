@@ -21,11 +21,12 @@ import { useAuth } from "@/hooks/useAuth";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useTransaction } from "../hooks/useTransaction";
 import { ViewTransactionsDialog } from "./ViewTransactionDialog";
+import { RefundDialog } from "./RefundDialog";
 import { ReceiptModal } from "@/features/feecollection/components/ReceiptModal";
 import { OutDoorTicket } from "@/features/feecollection/components/OutDoorTicket";
 import { PatientHistorySheet } from "@/features/feecollection/components/PatientHistorySheet";
 import { LabTicket } from "@/features/feecollection/components/LabTicket";
-import { printElement, printEscpos, escposLayout } from "@/utils/printReceipt";
+import { printThermalDoc } from "@/utils/printDocument";
 import { escposForTransaction } from "@/features/feecollection/escposSlips";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
@@ -85,10 +86,12 @@ export const TransactionsDataTable = () => {
     const label = isEmergency ? "Patient History Sheet" : code === "laboratory" ? "Laboratory Receipt" : "Out-Door Patient Ticket";
     const id = setTimeout(async () => {
       try {
-        // Raw ESC/POS first (see ReceiptModal for why); the offscreen HTML slip is the fallback.
-        if (!(await printEscpos(escposForTransaction(directPrint, settings, await escposLayout())))) {
-          printElement(printRef.current, label);
-        }
+        // Shared thermal pipeline: raw ESC/POS first, the offscreen HTML slip as the fallback.
+        await printThermalDoc({
+          build: (layout) => escposForTransaction(directPrint, settings, layout),
+          htmlEl: printRef.current,
+          label,
+        });
       } catch { showGlobalToast({ severity: "error", summary: "Print failed", detail: "Could not print the token." }); }
       setDirectPrint(null);
     }, 60);
@@ -114,6 +117,8 @@ export const TransactionsDataTable = () => {
   // Void (correction) dialog state
   const [voidTarget, setVoidTarget] = useState(null);
   const [voidReason, setVoidReason] = useState("");
+  // Refund dialog state — same roles as void; the server enforces both again.
+  const [refundTarget, setRefundTarget] = useState(null);
 
   // staff options (for "Created By" filter)
   const [staffMembers, setStaffMembers] = useState([]);
@@ -288,6 +293,18 @@ export const TransactionsDataTable = () => {
     if (status === "void" && rowData?.voidReason) {
       return <span title={`Voided by ${rowData.voidedByName || "staff"}: ${rowData.voidReason}`}>{tag}</span>;
     }
+    // A partially refunded fee stays "paid" — say how much has gone back so the row explains itself.
+    const refunded = Number(rowData?.refundedTotal) || 0;
+    if (refunded > 0) {
+      return (
+        <div className="flex flex-col gap-0.5">
+          {tag}
+          <span className="text-xs" style={{ color: "#b45309" }} title="Amount refunded to the patient">
+            −{money(refunded)} refunded
+          </span>
+        </div>
+      );
+    }
     return tag;
   };
 
@@ -386,6 +403,18 @@ export const TransactionsDataTable = () => {
           tooltip="View details" tooltipOptions={{ position: "bottom" }}
           onClick={() => setViewTransaction(rowData)}
         />
+        {/* Refund — permitted roles only, and only while collected money remains refundable. The
+            server re-checks the role, the headroom, and duplicate submissions. */}
+        {canVoid && !isVoided && !isDeleted &&
+          (Number(rowData?.fee?.collected ?? rowData?.paidAmount) || 0) - (Number(rowData?.refundedTotal) || 0) > 0 && (
+            <Button
+              icon="pi pi-replay"
+              severity="help"
+              outlined rounded
+              tooltip="Refund" tooltipOptions={{ position: "bottom" }}
+              onClick={() => setRefundTarget(rowData)}
+            />
+          )}
         {/* Void (correction) — permitted roles only, on a live (non-void, non-deleted) fee */}
         {canVoid && !isVoided && !isDeleted && (
           <Button
@@ -658,6 +687,14 @@ export const TransactionsDataTable = () => {
           loadTransactions(pageIndex, rows, sortField, sortOrder, filter);
         }}
       />
+
+      {/* Refund — partial/full against the collected amount, with printed signature receipt. The
+          table refreshes itself through the live-refresh stream when the refund is recorded. */}
+      <RefundDialog transaction={refundTarget} onHide={() => {
+        setRefundTarget(null);
+        const pageIndex = first / rows;
+        loadTransactions(pageIndex, rows, sortField, sortOrder, filter);
+      }} />
 
       {/* Preview the token/slip before printing — view + Print only (no receive step). */}
       <ReceiptModal

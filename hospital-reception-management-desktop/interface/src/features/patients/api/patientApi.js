@@ -35,10 +35,12 @@ export const patientApi = {
         return response.data;
     },
 
-    getAll: async (page = 0, rows = 10, sortField, sortOrder, filter) => {
-        const response = await apiClient.get(
-            `patients?page=${page}&rows=${rows}&sortField=${sortField}&sortOrder=${sortOrder}&filter=${filter}`
-        );
+    // `extra` carries the structured filters the server resolves index-side where it can:
+    // { patientType, gender, district, startDate, endDate } — all optional, combinable with `filter`.
+    getAll: async (page = 0, rows = 10, sortField, sortOrder, filter, extra = {}) => {
+        const params = new URLSearchParams({ page, rows, sortField, sortOrder, filter: filter || "" });
+        for (const [k, v] of Object.entries(extra || {})) if (v) params.set(k, v);
+        const response = await apiClient.get(`patients?${params.toString()}`);
         return response.data;
     },
 

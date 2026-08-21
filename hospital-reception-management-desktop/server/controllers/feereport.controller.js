@@ -1,4 +1,4 @@
-const { dbTransactions } = require("../db/config");
+const { dbTransactions, dbRefund } = require("../db/config");
 const { logError } = require("../utils/logger");
 const { startOfDay, endOfDay, parseISO } = require("date-fns");
 const rollup = require("../utils/rollup");
@@ -29,6 +29,32 @@ const bump = (map, key, label, amount, method, programAmt, collected) => {
   if (got > 0) { if (method === "cash") row.cash += got; else row.digital += got; }
 };
 
+/**
+ * Money handed BACK over a window (completed refunds, by refund date). Reported beside gross
+ * revenue so every financial report can show gross → refunds → net. Read from the refund ledger
+ * (not the transaction stamps): a refund is attributed to the day it was PAID OUT, which may be
+ * days after the visit it reverses.
+ */
+const refundTotals = async (adminId, startIso, endIso) => {
+  try {
+    const r = await dbRefund.query("refunds/byAdminAndDate", {
+      startkey: [adminId, startIso],
+      endkey: [adminId, endIso + "￰"],
+      include_docs: true,
+    });
+    let amount = 0;
+    let count = 0;
+    for (const row of r.rows) {
+      const d = row.doc;
+      if (d && d.status === "completed") { amount += Number(d.amount) || 0; count += 1; }
+    }
+    return { amount, count };
+  } catch (e) {
+    logError("FEE REPORT - REFUND TOTALS: ", e.message);
+    return { amount: 0, count: 0 };
+  }
+};
+
 const getFeeReport = async (req, res) => {
   try {
     const adminId = req.user.role === "admin" ? req.user._id : req.user.adminId;
@@ -46,9 +72,10 @@ const getFeeReport = async (req, res) => {
     // monthly/yearly financial report is a handful of tiny doc reads instead of aggregating 250k rows.
     if (!receptionistFilter && !opdFilter) {
       const r = await rollup.getRange(adminId, ymdLocal(start), ymdLocal(end));
+      const rf = await refundTotals(adminId, start.toISOString(), end.toISOString());
       return res.status(200).json({
         window: { startDate: start.toISOString(), endDate: end.toISOString() },
-        totals: r.totals,
+        totals: { ...r.totals, refunds: rf.amount, refundCount: rf.count, net: (Number(r.totals?.revenue) || 0) - rf.amount },
         byCategory: r.byCategory, byDesk: r.byDesk, byOpd: r.byOpd,
         byReceptionist: r.byReceptionist, byDoctor: [], byPaymentMethod: r.byPaymentMethod,
         // Per-day [{ date, revenue, visits }] so the dashboard can plot a trend and re-bucket by week/month.
@@ -142,6 +169,7 @@ const getFeeReport = async (req, res) => {
       series.push(seriesMap[k] || { date: k, revenue: 0, visits: 0 });
     }
 
+    const rf = await refundTotals(adminId, start.toISOString(), end.toISOString());
     res.status(200).json({
       window: { startDate: start.toISOString(), endDate: end.toISOString() },
       totals: {
@@ -150,6 +178,9 @@ const getFeeReport = async (req, res) => {
         digital,
         program, // health-card / non-cash
         visits: txns.length,
+        refunds: rf.amount,
+        refundCount: rf.count,
+        net: revenue - rf.amount,
       },
       byCategory: sortDesc(byCategory),
       byDesk: sortDesc(byDesk),
@@ -166,4 +197,207 @@ const getFeeReport = async (req, res) => {
   }
 };
 
-module.exports = { getFeeReport };
+/**
+ * GET /reports/departments?startDate&endDate[&opd=<id|code>]
+ *
+ * Per-DEPARTMENT operational report over a window — the numbers a department head or the MS asks
+ * for: how many patients came, how many visits, what was collected, what the schemes owe, how many
+ * were free/card services, and how much of the day's work is handed over vs still pending.
+ *
+ * One bounded window read off the [adminId, createdAt] index (same discipline as the fee report's
+ * filtered path) — never a full-history scan. Voids/deletes are excluded; refunds over the same
+ * window come from the refund ledger and are reported per department by the visit they reverse.
+ */
+const getDepartmentReport = async (req, res) => {
+  try {
+    const adminId = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const end = req.query.endDate ? endOfDay(parseISO(req.query.endDate)) : endOfDay(new Date());
+    const start = req.query.startDate ? startOfDay(parseISO(req.query.startDate)) : startOfDay(end);
+    const startMs = start.getTime();
+    const endMs = end.getTime();
+    const opdFilter = `${req.query.opd || ""}`;
+
+    const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const resp = await dbTransactions.query("transactions/listByDate", {
+      startkey: [adminId, dayKey(startMs - 86400000)],
+      endkey: [adminId, dayKey(endMs + 86400000) + "￿"],
+      reduce: false,
+    });
+    const txns = resp.rows
+      .map((r) => r.value)
+      .filter(Boolean)
+      .filter((t) => {
+        const ms = new Date(t.createdAt || 0).getTime();
+        return ms >= startMs && ms <= endMs && t.status !== "void" && t.status !== "delete" && t.status !== "pending";
+      });
+
+    // Refunds in the window, attributed to the department of the visit they reverse.
+    const refundResp = await dbRefund.query("refunds/byAdminAndDate", {
+      startkey: [adminId, start.toISOString()],
+      endkey: [adminId, end.toISOString() + "￰"],
+      include_docs: true,
+    });
+    const refundsByTx = {};
+    for (const row of refundResp.rows) {
+      const d = row.doc;
+      if (d && d.status === "completed") refundsByTx[d.transactionId] = (refundsByTx[d.transactionId] || 0) + (Number(d.amount) || 0);
+    }
+    const txDept = {}; // transactionId -> dept key (for refund attribution)
+
+    const DESK_LABELS = { general: "General OPD", emergency: "Emergency OPD", specialist: "Specialist OPD", laboratory: "Laboratory" };
+    const departments = {};
+    const deptOf = (t) => {
+      const key = t.opd?.id || t.category?.code || "other";
+      const name = t.opd?.name || DESK_LABELS[t.category?.code] || t.category?.name || "Other";
+      if (!departments[key]) {
+        departments[key] = {
+          key, name,
+          visits: 0, patients: new Set(),
+          revenue: 0, programme: 0, refunds: 0,
+          freeVisits: 0, cardVisits: 0,
+          handedOver: 0, pending: 0,
+          byCategory: {},
+        };
+      }
+      departments[key].name = name; // latest snapshot name wins
+      return departments[key];
+    };
+
+    for (const t of txns) {
+      const d = deptOf(t);
+      txDept[t._id] = d.key;
+      d.visits += 1;
+      if (t.patient_ref) d.patients.add(t.patient_ref);
+      const amount = Number(t.grandTotal ?? t.fee?.total) || 0;
+      const programme = t.fee?.programme != null ? Number(t.fee.programme) || 0 : (t.paymentMethod === "health_card" ? amount : 0);
+      const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - programme);
+      d.revenue += collected;
+      d.programme += programme;
+      if ((t.paymentStatus || "") === "free" || (amount === 0 && collected === 0 && programme === 0)) d.freeVisits += 1;
+      if (programme > 0) d.cardVisits += 1;
+      if (t.handedOver) d.handedOver += 1; else d.pending += 1;
+      const cat = t.category?.name || t.category?.code || "Other";
+      d.byCategory[cat] = (d.byCategory[cat] || 0) + 1;
+    }
+    for (const [txId, amt] of Object.entries(refundsByTx)) {
+      const key = txDept[txId];
+      if (key && departments[key]) departments[key].refunds += amt;
+    }
+
+    let rows = Object.values(departments).map((d) => ({
+      ...d,
+      patients: d.patients.size,
+      net: d.revenue - d.refunds,
+      byCategory: Object.entries(d.byCategory).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+    })).sort((a, b) => b.visits - a.visits);
+    if (opdFilter) rows = rows.filter((d) => d.key === opdFilter);
+
+    const totals = rows.reduce(
+      (a, d) => ({
+        visits: a.visits + d.visits,
+        patients: a.patients + d.patients,
+        revenue: a.revenue + d.revenue,
+        programme: a.programme + d.programme,
+        refunds: a.refunds + d.refunds,
+        net: a.net + d.net,
+        freeVisits: a.freeVisits + d.freeVisits,
+        cardVisits: a.cardVisits + d.cardVisits,
+        handedOver: a.handedOver + d.handedOver,
+        pending: a.pending + d.pending,
+      }),
+      { visits: 0, patients: 0, revenue: 0, programme: 0, refunds: 0, net: 0, freeVisits: 0, cardVisits: 0, handedOver: 0, pending: 0 }
+    );
+
+    return res.status(200).json({
+      window: { startDate: start.toISOString(), endDate: end.toISOString() },
+      departments: rows,
+      totals,
+    });
+  } catch (err) {
+    logError("FEE REPORT CONTROLLER - DEPARTMENTS: ", err.message);
+    console.error(err);
+    return res.status(500).json({ message: "Error building department report", error: err.message });
+  }
+};
+
+/**
+ * GET /reports/lab?startDate&endDate[&test=<name>]
+ *
+ * Laboratory activity over a window: per-TEST counts and amounts (from the server-priced test lines
+ * stored on each visit), plus lab totals (visits, tests, money collected, scheme-billed, refunds on
+ * lab visits). `test` narrows to visits that include one named test. Same bounded-window read as the
+ * department report — never a full-history scan.
+ */
+const getLabReport = async (req, res) => {
+  try {
+    const adminId = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const end = req.query.endDate ? endOfDay(parseISO(req.query.endDate)) : endOfDay(new Date());
+    const start = req.query.startDate ? startOfDay(parseISO(req.query.startDate)) : startOfDay(end);
+    const startMs = start.getTime();
+    const endMs = end.getTime();
+    const testFilter = `${req.query.test || ""}`.trim().toLowerCase();
+
+    const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const resp = await dbTransactions.query("transactions/listByDate", {
+      startkey: [adminId, dayKey(startMs - 86400000)],
+      endkey: [adminId, dayKey(endMs + 86400000) + "￿"],
+      reduce: false,
+    });
+    let labs = resp.rows
+      .map((r) => r.value)
+      .filter(Boolean)
+      .filter((t) => {
+        const ms = new Date(t.createdAt || 0).getTime();
+        return (
+          ms >= startMs && ms <= endMs &&
+          t.status !== "void" && t.status !== "delete" && t.status !== "pending" &&
+          (t.category?.code === "laboratory" || (Array.isArray(t.fee?.tests) && t.fee.tests.length > 0))
+        );
+      });
+    if (testFilter) {
+      labs = labs.filter((t) => (t.fee?.tests || []).some((x) => `${x?.name || ""}`.toLowerCase() === testFilter));
+    }
+
+    // Lab-visit refunds in the window (by refund date, attributed to lab category snapshots).
+    const refundResp = await dbRefund.query("refunds/byAdminAndDate", {
+      startkey: [adminId, start.toISOString()],
+      endkey: [adminId, end.toISOString() + "￰"],
+      include_docs: true,
+    });
+    const labRefunds = refundResp.rows
+      .map((r) => r.doc)
+      .filter((d) => d && d.status === "completed" && d.category?.code === "laboratory")
+      .reduce((s, d) => s + (Number(d.amount) || 0), 0);
+
+    const byTest = {};
+    const totals = { labVisits: 0, testsPerformed: 0, revenue: 0, programme: 0, refunds: labRefunds, patients: new Set() };
+    for (const t of labs) {
+      totals.labVisits += 1;
+      if (t.patient_ref) totals.patients.add(t.patient_ref);
+      const amount = Number(t.grandTotal ?? t.fee?.total) || 0;
+      const programme = t.fee?.programme != null ? Number(t.fee.programme) || 0 : (t.paymentMethod === "health_card" ? amount : 0);
+      const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - programme);
+      totals.revenue += collected;
+      totals.programme += programme;
+      for (const x of t.fee?.tests || []) {
+        const name = `${x?.name || "Unknown test"}`;
+        totals.testsPerformed += 1;
+        if (!byTest[name]) byTest[name] = { name, count: 0, amount: 0 };
+        byTest[name].count += 1;
+        byTest[name].amount += Number(x?.price) || 0;
+      }
+    }
+
+    return res.status(200).json({
+      window: { startDate: start.toISOString(), endDate: end.toISOString() },
+      totals: { ...totals, patients: totals.patients.size, net: totals.revenue - labRefunds },
+      byTest: Object.values(byTest).sort((a, b) => b.count - a.count),
+    });
+  } catch (err) {
+    logError("FEE REPORT CONTROLLER - LAB: ", err.message);
+    console.error(err);
+    return res.status(500).json({ message: "Error building lab report", error: err.message });
+  }
+};
+
+module.exports = { getFeeReport, getDepartmentReport, getLabReport };

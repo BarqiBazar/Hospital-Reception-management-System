@@ -18,6 +18,8 @@ const {
   CLAIM_STATUSES, OPEN_STATUSES, canTransition, statusAfterReceipt, refundableAmount, historyEntry,
 } = require("../utils/claims");
 
+const { canRefund } = require("../utils/txPolicy");
+
 const scopeOf = (user) => (user.role === "admin" ? user._id : user.adminId);
 const num = (n) => Math.max(0, Math.round(Number(n) || 0));
 const announce = () => { try { eventBus.broadcast("claims"); } catch (e) { /* non-fatal */ } };
@@ -212,6 +214,9 @@ const claimDay = async (req, res) => {
 
 /** POST /claims/submit — send a batch to the scheme. */
 const submitClaims = async (req, res) => {
+  if (!canRefund(req.user)) {
+    return res.status(403).json({ message: "Only an Accountant, the Medical Superintendent or the Super Admin may do this." });
+  }
   const ref = `${req.body?.batchRef || ""}`.trim();
   if (!ref) return res.status(400).json({ message: "A batch reference is required — it is how the scheme's reply is matched back." });
   const submittedAt = `${req.body?.submittedAt || ""}`.trim() || new Date().toISOString();
@@ -233,6 +238,9 @@ const submitClaims = async (req, res) => {
  * is, and the claim still moves on — the shortfall is visible rather than rounded away.
  */
 const receiveClaims = async (req, res) => {
+  if (!canRefund(req.user)) {
+    return res.status(403).json({ message: "Only an Accountant, the Medical Superintendent or the Super Admin may do this." });
+  }
   const receivedAt = `${req.body?.receivedAt || ""}`.trim() || new Date().toISOString();
   const paymentRef = `${req.body?.paymentRef || ""}`.trim();
   const amounts = req.body?.amounts && typeof req.body.amounts === "object" ? req.body.amounts : {};
@@ -268,6 +276,9 @@ const receiveClaims = async (req, res) => {
  */
 const refundClaim = async (req, res) => {
   try {
+  if (!canRefund(req.user)) {
+    return res.status(403).json({ message: "Only an Accountant, the Medical Superintendent or the Super Admin may do this." });
+  }
     const owner = scopeOf(req.user);
     const [claim] = await loadScoped(owner, [req.params.id]);
     if (!claim) return res.status(404).json({ message: "Claim not found." });
@@ -326,8 +337,11 @@ const refundClaim = async (req, res) => {
 };
 
 /** POST /claims/reject — the scheme refused it. Recoverable: a fixed claim can be resubmitted. */
-const rejectClaims = async (req, res) =>
-  applyBulk(req, res, {
+const rejectClaims = async (req, res) => {
+  if (!canRefund(req.user)) {
+    return res.status(403).json({ message: "Only an Accountant, the Medical Superintendent or the Super Admin may do this." });
+  }
+  return applyBulk(req, res, {
     ids: req.body?.ids,
     to: "rejected",
     label: `Rejected by the scheme${req.body?.reason ? ` — ${req.body.reason}` : ""}`,
@@ -336,9 +350,13 @@ const rejectClaims = async (req, res) =>
     logError("CLAIM CONTROLLER - REJECT: ", err);
     return res.status(500).json({ message: "Could not reject the claims." });
   });
+};
 
 /** POST /claims/write-off — stop chasing it. A reason is required; this is public money. */
 const writeOffClaims = async (req, res) => {
+  if (!canRefund(req.user)) {
+    return res.status(403).json({ message: "Only an Accountant, the Medical Superintendent or the Super Admin may do this." });
+  }
   const reason = `${req.body?.reason || ""}`.trim();
   if (!reason) return res.status(400).json({ message: "A reason is required to write off a claim." });
   return applyBulk(req, res, {

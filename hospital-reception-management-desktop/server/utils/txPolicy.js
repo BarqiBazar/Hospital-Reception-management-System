@@ -23,10 +23,14 @@ const matchesFilter = (row, filter) => {
 const canVoidTransaction = (user) =>
   !!user && (user.role === "admin" || user.staffRole === "admin" || user.staffRole === "accountant");
 
+// Who may refund collected money: the same three roles that may void. Gated on role/staffRole because
+// staff token validation strips the granular `permissions` object from req.user (see middlewares/auth).
+const canRefund = canVoidTransaction;
+
 // A transaction counts toward revenue only if it is neither soft-deleted nor voided.
 const isRevenueStatus = (status) => {
   const s = (status || "").toLowerCase();
   return s !== "delete" && s !== "void";
 };
 
-module.exports = { QUEUE_STATES, matchesFilter, canVoidTransaction, isRevenueStatus };
+module.exports = { QUEUE_STATES, matchesFilter, canVoidTransaction, canRefund, isRevenueStatus };

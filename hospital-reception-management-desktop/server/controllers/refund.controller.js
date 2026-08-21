@@ -1,618 +1,349 @@
-const { v4: uuid } = require("uuid");
-const {
-    dbTransactions,
-    dbStock,
-    dbProducts,
-    dbRefund,
-    dbCounters,
-} = require("../db/config");
+/**
+ * Fee-model refunds (government-hospital model).
+ *
+ * Replaces the inherited pharmacy/stock refund controller (items, batches, restocking) — none of
+ * which exists in the fee-only model. A refund here is money handed back against a recorded fee
+ * transaction, performed only by Super Admin / Medical Superintendent / Accountant, always partial-
+ * or-full against what was actually COLLECTED at the desk (never the scheme's receivable — a card
+ * scheme is unbilled through the claims workflow, not refunded at a desk).
+ *
+ * Integrity model:
+ *  - The refund DB is the source of truth: the refundable amount is (collected − Σ completed
+ *    refunds read from the DB), so a lost denormalization stamp can never re-open headroom.
+ *  - Refund docs are append-only; a mistake is corrected by VOIDING the refund (kept, stamped),
+ *    never by deleting it.
+ *  - Same duplicate protection as fee creation: a client idempotency key becomes the refund _id, so
+ *    a retried/double-clicked refund cannot pay out twice; an over-refund race is compensated by a
+ *    post-write re-check that voids the loser.
+ *  - Every refund/void is also written to the append-only audit trail (utils/audit).
+ */
+const { v4: uuidv4 } = require("uuid");
+const { dbTransactions, dbRefund, dbRefundRef } = require("../db/config");
+const { canRefund } = require("../utils/txPolicy");
+const { appendAudit } = require("../utils/audit");
 const { logError } = require("../utils/logger");
-const { createStockHistoryEntry } = require("./stockHistory.controller");
+const eventBus = require("../utils/eventBus");
 
-//
-// Helpers
-//
 const getScopeKey = (user) => (user.role === "admin" ? user._id : user.adminId);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// How the money goes back to the patient. "cash" at the desk; the two transfer methods carry a
+// reference, mirroring how the fee itself was recorded.
+const REFUND_METHODS = new Set(["cash", "bank_transfer", "digital_wallet"]);
 
-const generateRefundNumber = async () => {
-    // mirrors your transaction ref strategy, but using last_refund_ref
+/** Sequential human refund number R-<n>-<year> — same counter pattern as receipt numbers. */
+const generateRefundRef = async () => {
+  try {
+    let last = 0;
+    let doc = { _id: "id_counter", last_refund_ref: 0 };
     try {
-        const idDocId = "id_counter";
-        let doc;
-        try {
-            doc = await dbCounters.get(idDocId);
-        } catch (_) {
-            doc = { _id: idDocId, last_refund_ref: 0, last_transaction_ref: 0 };
-        }
-        const next = (Number(doc.last_refund_ref) || 0) + 1;
-        doc.last_refund_ref = next;
-        const res = await dbCounters.put(doc._rev ? doc : { ...doc, _rev: doc._rev });
-        if (res && res.ok && !doc._rev) {
-            // if it was a new doc without _rev, fetch to get rev and set again
-            const fresh = await dbCounters.get(idDocId);
-            fresh.last_refund_ref = next;
-            await dbCounters.put(fresh);
-        }
-        return `R-${String(next).padStart(6, "0")}`;
+      const result = await dbRefundRef.query("refund_ref/latestRefundRef");
+      if (result.rows.length > 0) {
+        last = Number(result.rows[0].value) || 0;
+        doc = await dbRefundRef.get("id_counter");
+      }
     } catch (e) {
-        // fallback to uuid short
-        return `R-${uuid().slice(0, 8).toUpperCase()}`;
+      if (e.status !== 404 && e.statusCode !== 404) throw e;
     }
+    const next = (Number(doc.last_refund_ref) || last) + 1;
+    doc.last_refund_ref = next;
+    await dbRefundRef.put(doc);
+    return `R-${next}-${new Date().getFullYear()}`;
+  } catch (err) {
+    if (err.status === 409 || err.statusCode === 409) return generateRefundRef();
+    logError("REFUND CONTROLLER - REF: ", err.message);
+    // A refund must never fail for want of a pretty number.
+    return `R-${uuidv4().slice(0, 8)}`;
+  }
 };
 
-const asCurrency = (n) => Math.round(Number(n || 0));
-
-/**
- * Load a transaction by its id within admin scope,
- * using your transactions views design.
- */
-const loadTransactionById = async (adminId, txId) => {
-    // Prefer "byUserIdAndId" view from _design/transactions
-    const result = await dbTransactions.query("transactions/byUserIdAndId", {
-        key: [adminId, txId],
-        include_docs: true,
-        stale: false,
-    });
-    if (result.rows.length === 0) return null;
-    return result.rows[0].doc;
+/** Money actually collected at the desk on this visit — the only pool a refund can come from. */
+const collectedOf = (tx) => {
+  const collected = tx?.fee?.collected;
+  if (collected != null) return Number(collected) || 0;
+  return Number(tx?.paidAmount) || 0;
 };
 
+/** All refund docs ever issued against one transaction (completed and voided). */
+const refundsFor = async (adminId, transactionId) => {
+  const r = await dbRefund.query("refunds/byAdminAndTransaction", {
+    key: [adminId, transactionId],
+    include_docs: true,
+  });
+  // The view emits the doc as its value (legacy shape) — prefer include_docs but accept either.
+  return r.rows.map((row) => row.doc || row.value).filter(Boolean);
+};
+
+const completedTotal = (refunds) =>
+  refunds.filter((r) => r.status === "completed").reduce((s, r) => s + (Number(r.amount) || 0), 0);
+
 /**
- * Upsert stock back-in using your stock views and math.
- * Supports unitType: 'product' (packs) and 'subUnit' (pieces).
+ * Re-stamp the denormalized refund summary on the transaction (409-retried). The refund DB stays
+ * authoritative; this stamp is what lists/slips read without a second query.
  */
-const addBackToStock = async ({ adminId, item, user }) => {
-    const { stock_id, batchNumber, unitType, refundQty = 0, refundSubUnits = 0 } = item;
-
-    // Locate the stock by [adminId, stockId, batch]
-    const stockRes = await dbStock.query("stock/byUserIdStockIdAndBatch", {
-        key: [adminId, stock_id, batchNumber],
-        include_docs: true,
-        stale: false,
-    });
-    if (stockRes.rows.length === 0) {
-        throw new Error(`Stock not found for stock_id=${stock_id}, batch=${batchNumber}`);
+const stampTransaction = async (transactionId, adminId, actor) => {
+  const refunds = await refundsFor(adminId, transactionId);
+  const total = completedTotal(refunds);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const tx = await dbTransactions.get(transactionId);
+      const collected = collectedOf(tx);
+      const fully = collected > 0 && total >= collected;
+      const updated = {
+        ...tx,
+        refundedTotal: total,
+        refunds: refunds
+          .filter((r) => r.status === "completed")
+          .map((r) => ({ refundId: r.refundId, amount: r.amount, reason: r.reason, method: r.method, at: r.createdAt, by: r.refundedBy?.name || "" })),
+        // A fully refunded fee surfaces under the "refund" tab; a partial one stays "paid" and shows
+        // its refundedTotal. Void/delete are corrections of the RECORD and always win.
+        status: tx.status === "void" || tx.status === "delete" ? tx.status : fully ? "refund" : "paid",
+        updatedAt: new Date().toISOString(),
+      };
+      await dbTransactions.put(updated);
+      return updated;
+    } catch (e) {
+      if (e.status !== 409 && e.statusCode !== 409) throw e;
     }
-    const stockDoc = stockRes.rows[0].doc;
-
-    // get product packing
-    const productRes = await dbProducts.query("products/byUserIdAndId", {
-        key: [adminId, stockDoc.product_id],
-        include_docs: true,
-        stale: false,
-    });
-    if (productRes.rows.length === 0) {
-        throw new Error(`Product not found for product_id=${stockDoc.product_id}`);
-    }
-    const product = productRes.rows[0].doc;
-    const packing = Number(product.packing || 1);
-
-    const before = { ...stockDoc };
-
-    if (unitType === "product") {
-        stockDoc.totalStock = Number(stockDoc.totalStock || 0) + Number(refundQty || 0);
-        stockDoc.totalPacking = packing > 0 ? stockDoc.totalStock * packing : 0;
-    } else {
-        // subUnit return in pieces
-        const pieces = Number(refundSubUnits || 0);
-        stockDoc.totalPacking = Number(stockDoc.totalPacking || 0) + pieces;
-        // CRITICAL CHANGE: When adding back pieces, recalculate totalStock more precisely
-        // It should be totalPacking / packing, then rounded if necessary (e.g., to 2 decimal places for partial packs)
-        if (packing > 0) {
-            stockDoc.totalStock = (stockDoc.totalPacking / packing);
-            // Using parseFloat(toFixed(2)) to handle potential floating point errors and keep consistency
-            stockDoc.totalStock = parseFloat(stockDoc.totalStock.toFixed(2));
-        } else {
-            // If packing is 0 or invalid, totalStock might remain as it was or needs specific handling
-            // For now, assume packing > 0 for this path, or handle edge case.
-            // If packing is 0, then a 'product' unit is essentially a 'piece' unit, and this path wouldn't be hit with good data.
-            stockDoc.totalStock = Number(stockDoc.totalStock || 0);
-        }
-    }
-
-    stockDoc.status = stockDoc.totalStock > 0 ? "ACTIVE" : "OUT_OF_STOCK";
-    stockDoc.updatedAt = new Date().toISOString();
-    stockDoc.updatedBy = user._id;
-
-    await dbStock.put(stockDoc);
-
-    // History: REFUND_IN
-    await createStockHistoryEntry(
-        stockDoc,
-        before,
-        "REFUND_IN",
-        user,
-        { refundQty, refundSubUnits, unitType, batchNumber },
-        "Customer refund"
-    );
-
-    return stockDoc;
+  }
+  logError("REFUND CONTROLLER - STAMP: ", `could not stamp tx ${transactionId} after retries`);
+  return null;
 };
 
 /**
- * Compute original-line price from transaction snapshot (never current stock price).
- * Also supports subUnit pricing using packing.
+ * POST /transactions/:id/refunds — refund part or all of the collected amount.
+ * Body: { amount, reason, method?, paymentRef?, clientRequestId? }
  */
-const computeLineAmount = (txItem, { unitType, refundQty = 0, refundSubUnits = 0 }, orderDiscount = 0, orderSubTotal = 0) => {
-    // Get the retail price and packing
-    const retail = Number(txItem.retailPrice || txItem.price || 0);
-    const itemTotalPrice = Number(txItem.totalPrice || 0); // Item's contribution to subtotal
-    const packing = Number(txItem.product_packing || txItem.packing || 1);
-
-    // Calculate this item's share of the order discount
-    const itemDiscountShare = orderSubTotal > 0
-        ? (itemTotalPrice / orderSubTotal) * orderDiscount
-        : 0;
-
-    // Actual price paid for this item after pro-rated discount
-    const actualItemPrice = itemTotalPrice - itemDiscountShare;
-
-    // Determine what was originally purchased
-    const purchasedAsProduct = txItem.unitType === "product";
-    const quantityPurchased = purchasedAsProduct
-        ? Number(txItem.quantity || 1)
-        : Number(txItem.subUnitCount ?? txItem.quantity ?? 1);
-
-    // Calculate price per unit that was actually paid (after discount)
-    const pricePerPurchasedUnit = quantityPurchased > 0
-        ? actualItemPrice / quantityPurchased
-        : 0;
-
-    // Calculate refund based on what's being refunded
-    if (unitType === "product") {
-        // Refunding as packs
-        if (purchasedAsProduct) {
-            return asCurrency(pricePerPurchasedUnit * Number(refundQty || 0));
-        } else {
-            const pricePerPack = pricePerPurchasedUnit * packing;
-            return asCurrency(pricePerPack * Number(refundQty || 0));
-        }
-    } else {
-        // Refunding as pieces (subUnit)
-        if (purchasedAsProduct) {
-            const pricePerPiece = packing > 0 ? pricePerPurchasedUnit / packing : 0;
-            return asCurrency(pricePerPiece * Number(refundSubUnits || 0));
-        } else {
-            return asCurrency(pricePerPurchasedUnit * Number(refundSubUnits || 0));
-        }
-    }
-};
-
-/**
- * Discount pro-rate (if you use order-level discount on the sale)
- * We allocate discount across refunded items proportionally.
- */
-const prorateDiscount = (lines, tx) => {
-    const orderDiscount = Number(tx?.discount || 0);
-    if (!orderDiscount) return lines;
-
-    const gross = lines.reduce((s, l) => s + l.lineAmountGross, 0) || 1;
-    return lines.map((l) => {
-        const share = (l.lineAmountGross / gross) * orderDiscount;
-        const lineAmount = Math.max(0, l.lineAmountGross - share);
-        return { ...l, discountShare: asCurrency(share), lineAmount: asCurrency(lineAmount) };
-    });
-};
-
-// Controller actions
 const createRefund = async (req, res) => {
-    const adminId = getScopeKey(req.user);
-    const txId = req.params.id;
-
-    // Accept both {items, reason, notes} or raw array
-    const payload = Array.isArray(req.body) ? { items: req.body } : (req.body || {});
-    let { items = [], reason = "", notes = "", method = "" } = payload;
-
-    try {
-        const tx = await loadTransactionById(adminId, txId);
-        if (!tx) return res.status(404).json({ message: "Transaction not found" });
-
-        const txStatus = (tx.status || "").toLowerCase();
-        if (!["paid", "refund"].includes(txStatus)) {
-            return res.status(400).json({ message: "Only paid/refund transactions can be refunded" });
-        }
-
-        // Build purchase index & already-refunded counters from tx snapshot
-        const purchIndex = new Map();
-        for (const it of (tx.items || [])) {
-            // Key by the ORIGINAL unitType of purchase
-            const key = `${it.stock_id}::${it.batchNumber}::${it.unitType}`;
-
-            const refunded = it.refunded || { productQty: 0, subUnitQty: 0 };
-            const productPacking = Number(it.product_packing || 1); // Get packing from original item snapshot
-
-            const purchasedProduct = it.unitType === "product" ? Number(it.quantity ?? it.qty ?? 0) : 0;
-            const purchasedSubUnit = it.unitType === "subUnit" ? Number(it.quantity ?? it.subUnitCount ?? it.pieces ?? 0) : 0;
-
-            // CRITICAL CHANGE: Calculate total pieces equivalent from original purchase
-            const totalPurchasedPiecesEquivalent = (purchasedProduct * productPacking) + purchasedSubUnit;
-
-            purchIndex.set(key, {
-                txItem: it,
-                purchasedProduct: purchasedProduct,
-                purchasedPieces: totalPurchasedPiecesEquivalent, // Now accurately reflects pieces for pack items
-                refundedProduct: Number(refunded.productQty || 0),
-                refundedPieces: Number(refunded.subUnitQty || 0),
-            });
-        }
-
-        if (!Array.isArray(items) || items.length === 0) {
-            return res.status(400).json({ message: "Refund items are required" });
-        }
-        // Get order-level discount info
-        const orderDiscount = Number(tx.discount || 0);
-        const orderSubTotal = Number(tx.subTotal || 0);
-
-        // Validate & price each refund line (with pro-rated discount)
-        const prepared = items.map((r) => {
-            const lookupUnitType = r.originalUnitType;
-            const key = `${r.stock_id}::${r.batchNumber}::${lookupUnitType}`;
-            const ref = purchIndex.get(key);
-
-            if (!ref) {
-                throw new Error(`Refund item lookup failed: Original sale item not found for stock_id=${r.stock_id}, batch=${r.batchNumber}, originalUnitType=${lookupUnitType}.`);
-            }
-
-            // Validate the refund quantity based on the REFUND unitType (r.unitType)
-            if (r.unitType === "product") {
-                const maxAvailablePacks = ref.purchasedProduct - ref.refundedProduct;
-                const qty = Number(r.refundQty || 0);
-
-                if (qty <= 0 || qty > maxAvailablePacks) {
-                    throw new Error(`Invalid refund quantity. Available: ${maxAvailablePacks} packs`);
-                }
-            } else {
-                const maxAvailablePieces = ref.purchasedPieces - ref.refundedPieces;
-                const pcs = Number(r.refundSubUnits || 0);
-
-                if (pcs <= 0 || pcs > maxAvailablePieces) {
-                    throw new Error(`Invalid refund pieces. Available: ${maxAvailablePieces} pieces`);
-                }
-            }
-
-            // Calculate line amount WITH pro-rated discount
-            const lineAmountGross = computeLineAmount(ref.txItem, r, orderDiscount, orderSubTotal);
-            return { ...r, ref, lineAmountGross, txItemSnapshot: ref.txItem };
-        });
-
-        // Discount already pro-rated in computeLineAmount, so just use lineAmountGross
-        const linesValued = prepared.map((l) => {
-            // Calculate individual item discount share for reporting
-            const itemTotalPrice = Number(l.txItemSnapshot.totalPrice || 0);
-            const itemDiscountShare = orderSubTotal > 0
-                ? (itemTotalPrice / orderSubTotal) * orderDiscount
-                : 0;
-
-            return {
-                ...l,
-                discountShare: asCurrency(itemDiscountShare),
-                lineAmount: l.lineAmountGross
-            };
-        });
-
-        // === Refund totals (revenue/cost/profit) ===
-        let refundRevenueGrossTotal = 0;
-        let refundCostTotal = 0;
-
-        for (const l of linesValued) {
-            refundRevenueGrossTotal += Number(l.lineAmountGross || 0);
-
-            // cost is computed from snapshot purchasePrice & packing
-            const snap = l.txItemSnapshot || {};
-            const packing = Number(snap.product_packing || snap.packing || 1);
-            const purchase = Number(snap.purchasePrice || 0);
-
-            if (l.unitType === "product") {
-                refundCostTotal += purchase * Number(l.refundQty || 0);
-            } else {
-                const perPieceCost = packing > 0 ? purchase / packing : purchase;
-                refundCostTotal += perPieceCost * Number(l.refundSubUnits || 0);
-            }
-        }
-
-        refundRevenueGrossTotal = asCurrency(refundRevenueGrossTotal);
-        refundCostTotal = asCurrency(refundCostTotal);
-        const refundProfitTotal = asCurrency(refundRevenueGrossTotal - refundCostTotal);
-
-        // Stock add-back
-        for (const line of linesValued) {
-            await addBackToStock({
-                adminId,
-                item: {
-                    stock_id: line.stock_id,
-                    batchNumber: line.batchNumber,
-                    unitType: line.unitType,
-                    refundQty: Number(line.refundQty || 0),
-                    refundSubUnits: Number(line.refundSubUnits || 0),
-                },
-                user: req.user,
-            });
-        }
-
-        // Build refund object for tx
-        const refundId = uuid();
-        const refundNumber = await generateRefundNumber();
-        const refundObj = {
-            refundId,
-            refundNumber,
-            createdAt: new Date().toISOString(),
-            createdBy: req.user._id,
-            reason,
-            method, // optional
-            notes,
-            items: linesValued.map((l) => ({
-                stock_id: l.stock_id,
-                batchNumber: l.batchNumber,
-                unitType: l.unitType,
-                refundQty: Number(l.refundQty || 0),
-                refundSubUnits: Number(l.refundSubUnits || 0),
-                lineAmount: asCurrency(l.lineAmount),
-                lineAmountGross: asCurrency(l.lineAmountGross),
-                discountShare: asCurrency(l.discountShare || 0),
-                product_name: l.txItemSnapshot.product_name,
-                retailPrice: l.txItemSnapshot.retailPrice,
-                product_packing: l.txItemSnapshot.product_packing,
-                purchasePrice: Number(l.txItemSnapshot.purchasePrice || 0), // add snapshot cost for reporting
-            })),
-            refundTotal: asCurrency(linesValued.reduce((s, l) => s + Number(l.lineAmount || 0), 0)),
-            refundRevenueGrossTotal,
-            refundCostTotal,
-            refundProfitTotal,
-        };
-
-        // Update tx counters
-        tx.refunds = Array.isArray(tx.refunds) ? tx.refunds : [];
-        tx.refunds.push(refundObj);
-
-        for (const l of linesValued) {
-            const tItem = l.ref.txItem;
-            tItem.refunded = tItem.refunded || { productQty: 0, subUnitQty: 0 };
-            if (l.unitType === "product") {
-                tItem.refunded.productQty = Number(tItem.refunded.productQty || 0) + Number(l.refundQty || 0);
-            } else {
-                tItem.refunded.subUnitQty = Number(tItem.refunded.subUnitQty || 0) + Number(l.refundSubUnits || 0);
-            }
-        }
-
-        // Totals and status
-        const refundTotalNet = asCurrency(refundObj.refundTotal);
-        tx.refundedTotal = asCurrency((tx.refundedTotal || 0) + refundTotalNet);
-        tx.netGrandTotal = asCurrency((tx.grandTotal || 0) - (tx.refundedTotal || 0));
-        tx.refundedCostTotal = asCurrency((tx.refundedCostTotal || 0) + refundCostTotal);
-        tx.refundedProfitTotal = asCurrency((tx.refundedProfitTotal || 0) + refundProfitTotal);
-
-        // 👇 NEW: reverse profit on transaction level (so reports are accurate)
-        tx.totalProfit = asCurrency((tx.totalProfit || 0) - refundProfitTotal);
-
-        if (refundTotalNet > 0) tx.status = "refund";
-        tx.updatedAt = new Date().toISOString();
-
-        await dbTransactions.put(tx);
-
-        // Ledger doc (helps reports/statistics by refund date)
-        const refundDoc = {
-            _id: `refund-${refundId}`,
-            type: "refund",
-            adminId,
-            transactionId: tx._id,
-            orderNumber: tx.orderNumber,
-            refundId,
-            refundNumber,
-            createdAt: refundObj.createdAt,
-            createdBy: refundObj.createdBy,
-            reason,
-            method,
-            notes,
-            items: refundObj.items,
-            refundTotal: refundTotalNet,
-            refundRevenueGrossTotal,
-            refundCostTotal,
-            refundProfitTotal,
-        };
-        await dbRefund.put(refundDoc);
-
-        return res.status(201).json({
-            message: "Refund created",
-            transaction: tx,
-            refund: refundObj,
-        });
-    } catch (err) {
-        logError("REFUND - CREATE: ", err.message);
-        return res.status(400).json({ message: err.message });
+  try {
+    if (!canRefund(req.user)) {
+      return res.status(403).json({ message: "You are not allowed to refund. Ask an Accountant or the Medical Superintendent." });
     }
+    const adminId = getScopeKey(req.user);
+    const { id } = req.params;
+    const { amount, reason = "", method = "cash", paymentRef = "", clientRequestId = "" } = req.body || {};
+
+    // ---- Idempotent replay (same scheme as fee creation — the key becomes the refund _id).
+    let requestKey = UUID_RE.test(`${clientRequestId}`.trim()) ? `${clientRequestId}`.trim().toLowerCase() : null;
+    if (requestKey) {
+      try {
+        const existing = await dbRefund.get(requestKey);
+        if (existing && existing.adminId === adminId) {
+          return res.status(200).json({ message: "Refund already recorded (duplicate request ignored)", refund: existing, duplicate: true });
+        }
+        requestKey = null;
+      } catch (e) {
+        if (e.status !== 404 && e.statusCode !== 404) throw e;
+      }
+    }
+
+    // ---- Load and vet the transaction.
+    let tx;
+    try {
+      tx = await dbTransactions.get(id);
+    } catch (e) {
+      if (e.status === 404 || e.statusCode === 404) return res.status(404).json({ message: "Transaction not found" });
+      throw e;
+    }
+    if (tx.adminId !== adminId) return res.status(404).json({ message: "Transaction not found" });
+    if (tx.status === "void") return res.status(400).json({ message: "A voided fee has no money to refund." });
+    if (tx.status === "delete") return res.status(400).json({ message: "A deleted record cannot be refunded." });
+    if (tx.status === "pending") return res.status(400).json({ message: "This transaction was never collected." });
+
+    const collected = collectedOf(tx);
+    if (collected <= 0) {
+      return res.status(400).json({ message: "Nothing was collected at the desk on this visit — there is no cash to refund. (A card-scheme amount is corrected through Health Card claims, not a desk refund.)" });
+    }
+
+    const existingRefunds = await refundsFor(adminId, tx._id);
+    const already = completedTotal(existingRefunds);
+    const refundable = Math.max(0, collected - already);
+
+    const amt = Math.round(Number(amount) * 100) / 100;
+    const why = `${reason || ""}`.trim();
+    if (!why) return res.status(400).json({ message: "A refund reason is required." });
+    if (!Number.isFinite(amt) || amt <= 0) return res.status(400).json({ message: "Enter a refund amount greater than zero." });
+    if (amt > refundable) {
+      return res.status(400).json({
+        message: refundable === 0
+          ? "This transaction is already fully refunded."
+          : `Only ${refundable} is refundable (collected ${collected}, already refunded ${already}).`,
+        refundable,
+      });
+    }
+    const payMethod = REFUND_METHODS.has(`${method}`) ? `${method}` : "cash";
+
+    // ---- Record the refund (append-only).
+    const refundRef = await generateRefundRef();
+    const nowIso = new Date().toISOString();
+    const refundDoc = {
+      _id: requestKey || uuidv4(),
+      type: "refund",
+      refundId: refundRef,
+      transactionId: tx._id,
+      receiptNumber: tx.receiptNumber || tx.orderNumber || "",
+      patient_id: tx.patient_id || "",
+      patient_name: tx.patient_name || "",
+      patient_ref: tx.patient_ref || "",
+      category: tx.category || null,
+      amount: amt,
+      reason: why,
+      method: payMethod,
+      paymentRef: payMethod !== "cash" ? `${paymentRef || ""}`.trim() : "",
+      status: "completed",
+      adminId,
+      refundedBy: {
+        _id: req.user._id,
+        name: req.user.name || req.user.fullName || req.user.username || req.user.email || "",
+        role: req.user.role === "admin" ? "superadmin" : req.user.staffRole || "",
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    try {
+      await dbRefund.put(refundDoc);
+    } catch (e) {
+      if ((e.status === 409 || e.statusCode === 409) && requestKey) {
+        const existing = await dbRefund.get(requestKey);
+        return res.status(200).json({ message: "Refund already recorded (duplicate request ignored)", refund: existing, duplicate: true });
+      }
+      throw e;
+    }
+
+    // ---- Over-refund race compensation: two parallel refunds may both have read the same headroom.
+    // Re-read the committed total; if this write pushed it over the collected amount, void OURS.
+    const afterRefunds = await refundsFor(adminId, tx._id);
+    if (completedTotal(afterRefunds) > collected) {
+      const mine = { ...refundDoc, _rev: (await dbRefund.get(refundDoc._id))._rev, status: "voided", voidReason: "Concurrent refund exceeded the refundable amount", voidedAt: new Date().toISOString() };
+      await dbRefund.put(mine);
+      return res.status(409).json({ message: "Another refund on this transaction was recorded at the same time — the refundable amount changed. Check the transaction and try again if money is still owed." });
+    }
+
+    // ---- Denormalize onto the transaction + audit + live refresh.
+    const updatedTx = await stampTransaction(tx._id, adminId, req.user);
+    await appendAudit({
+      adminId,
+      user: req.user,
+      action: "transaction.refund",
+      target: { type: "transaction", id: tx._id, ref: tx.receiptNumber || "" },
+      reason: why,
+      before: { refundedTotal: already, status: tx.status },
+      after: { refundedTotal: already + amt, status: updatedTx?.status || tx.status },
+      meta: { refundId: refundRef, amount: amt, method: payMethod, collected },
+    });
+    try { eventBus.broadcast("transactions"); } catch (e) { /* non-fatal */ }
+
+    return res.status(201).json({
+      message: "Refund recorded",
+      refund: refundDoc,
+      transaction: updatedTx || tx,
+      refundable: Math.max(0, refundable - amt),
+    });
+  } catch (err) {
+    logError("REFUND CONTROLLER - CREATE: ", err.message);
+    console.error(err);
+    return res.status(500).json({ message: "Could not record the refund." });
+  }
 };
 
-/**
- * GET /transactions/:id/refunds
- */
+/** GET /transactions/:id/refunds — refund history of one transaction (any tenant user; read-only). */
 const getRefundsForTransaction = async (req, res) => {
+  try {
     const adminId = getScopeKey(req.user);
-    const txId = req.params.id;
-    try {
-        const tx = await loadTransactionById(adminId, txId);
-        if (!tx) return res.status(404).json({ message: "Transaction not found" });
-        return res.status(200).json({
-            refunds: tx.refunds || [],
-            refundedTotal: tx.refundedTotal || 0,
-            netGrandTotal: tx.netGrandTotal ?? (tx.grandTotal || 0) - (tx.refundedTotal || 0),
-        });
-    } catch (err) {
-        logError("REFUND - GET FOR TX: ", err.message);
-        return res.status(500).json({ message: "Internal server error" });
-    }
+    const refunds = await refundsFor(adminId, req.params.id);
+    refunds.sort((a, b) => `${a.createdAt}`.localeCompare(`${b.createdAt}`));
+    const tx = await dbTransactions.get(req.params.id).catch(() => null);
+    const collected = tx && tx.adminId === adminId ? collectedOf(tx) : 0;
+    const already = completedTotal(refunds);
+    return res.status(200).json({
+      refunds,
+      collected,
+      refunded: already,
+      refundable: Math.max(0, collected - already),
+    });
+  } catch (err) {
+    logError("REFUND CONTROLLER - LIST FOR TX: ", err.message);
+    return res.status(500).json({ message: "Could not load refunds." });
+  }
 };
 
-/**
- * GET /refunds?createdBy=&startDate=&endDate=&page=&rows=&sortField=&sortOrder=&filter=
- * Mirrors your transactions report semantics.
- */
+/** GET /refunds?startDate&endDate&page&rows — tenant refund ledger (feeds financial reports). */
 const listRefunds = async (req, res) => {
-    try {
-        const adminId = getScopeKey(req.user);
-        const page = parseInt(req.query.page) || 0;
-        const rows = parseInt(req.query.rows) || 10;
-        const sortField = req.query.sortField || "createdAt";
-        const sortOrder = req.query.sortOrder === "1" ? 1 : -1;
-        const filter = (req.query.filter || "").toLowerCase();
-        const createdBy = req.query.createdBy || "";
-        const startDate = req.query.startDate || "";
-        const endDate = req.query.endDate || "";
-
-        let refunds = [];
-
-        // If precise range requested, use byAdminAndDate
-        if (startDate || endDate) {
-            const startKey = [adminId, startDate || ""];
-            const endKey = [adminId, endDate || "\ufff0"];
-            const r = await dbRefund.query("refunds/byAdminAndDate", {
-                startkey: startKey,
-                endkey: endKey,
-                include_docs: true,
-            });
-            refunds = r.rows.map((row) => row.doc);
-        } else {
-            const r = await dbRefund.query("refunds/byAdminOrStaff", {
-                key: adminId,
-                include_docs: true,
-            });
-            refunds = r.rows.map((row) => row.doc);
-        }
-
-        // createdBy filter
-        if (createdBy) {
-            refunds = refunds.filter((d) => (d.createdBy || "").toString() === createdBy.toString());
-        }
-
-        // filter: orderNumber, refundNumber, reason
-        if (filter) {
-            refunds = refunds.filter((d) => {
-                const s = (v) => (v || "").toString().toLowerCase();
-                return (
-                    s(d.orderNumber).includes(filter) ||
-                    s(d.refundNumber).includes(filter) ||
-                    s(d.reason).includes(filter)
-                );
-            });
-        }
-
-        // sort & paginate
-        refunds = refunds.sort((a, b) => {
-            const av = (a[sortField] || "").toString().toLowerCase();
-            const bv = (b[sortField] || "").toString().toLowerCase();
-            if (av < bv) return -1 * sortOrder;
-            if (av > bv) return 1 * sortOrder;
-            return 0;
-        });
-        const paged = refunds.slice(page * rows, (page + 1) * rows);
-
-        // totals (for a small summary bar)
-        const totalAmount = refunds.reduce((s, r) => s + Number(r.refundTotal || 0), 0);
-
-        return res.status(200).json({
-            refunds: paged,
-            totalRefunds: refunds.length,
-            summary: { totalAmount },
-        });
-    } catch (err) {
-        logError("REFUND - LIST: ", err.message);
-        return res.status(500).json({ message: "Internal server error" });
-    }
-};
-
-/**
- * POST /refunds/:refundId/void  (optional)
- * Reverses a refund (stock back OUT, roll back tx counters).
- */
-const voidRefund = async (req, res) => {
+  try {
     const adminId = getScopeKey(req.user);
-    const refundId = req.params.refundId;
+    const start = req.query.startDate ? `${req.query.startDate}` : "";
+    const end = req.query.endDate ? `${req.query.endDate}` : "￰";
+    const page = Math.max(0, parseInt(req.query.page, 10) || 0);
+    const rows = Math.min(500, Math.max(1, parseInt(req.query.rows, 10) || 50));
 
-    try {
-        // fetch ledger doc
-        const r = await dbRefund.query("refunds/byAdminAndRefundId", {
-            key: [adminId, refundId],
-            include_docs: true,
-        });
-        if (r.rows.length === 0) return res.status(404).json({ message: "Refund not found" });
-        const refundDoc = r.rows[0].doc;
-        if (refundDoc.voidedAt) return res.status(400).json({ message: "Refund already voided" });
+    const r = await dbRefund.query("refunds/byAdminAndDate", {
+      startkey: [adminId, start],
+      endkey: [adminId, end + "￰"],
+      include_docs: true,
+    });
+    const all = r.rows.map((row) => row.doc).filter(Boolean).reverse(); // newest first
+    const completed = all.filter((d) => d.status === "completed");
+    return res.status(200).json({
+      refunds: all.slice(page * rows, (page + 1) * rows),
+      totalRefunds: all.length,
+      totals: {
+        count: completed.length,
+        amount: completed.reduce((s, d) => s + (Number(d.amount) || 0), 0),
+      },
+    });
+  } catch (err) {
+    logError("REFUND CONTROLLER - LIST: ", err.message);
+    return res.status(500).json({ message: "Could not load refunds." });
+  }
+};
 
-        // fetch the transaction
-        const tx = await loadTransactionById(adminId, refundDoc.transactionId);
-        if (!tx) return res.status(404).json({ message: "Transaction not found" });
-
-        // Reverse stock: remove again what we had added
-        for (const it of refundDoc.items || []) {
-            // locate stock
-            const stockRes = await dbStock.query("stock/byUserIdStockIdAndBatch", {
-                key: [adminId, it.stock_id, it.batchNumber],
-                include_docs: true,
-                stale: false,
-            });
-            if (stockRes.rows.length === 0) continue; // non-blocking
-            const stockDoc = stockRes.rows[0].doc;
-            const before = { ...stockDoc };
-
-            // packing info
-            const productRes = await dbProducts.query("products/byUserIdAndId", {
-                key: [adminId, stockDoc.product_id],
-                include_docs: true,
-                stale: false,
-            });
-            const product = productRes.rows[0]?.doc || {};
-            const packing = Number(product.packing || 1);
-
-            if (it.unitType === "product") {
-                stockDoc.totalStock = Math.max(0, Number(stockDoc.totalStock || 0) - Number(it.refundQty || 0));
-                stockDoc.totalPacking = packing > 0 ? stockDoc.totalStock * packing : 0;
-            } else {
-                stockDoc.totalPacking = Math.max(0, Number(stockDoc.totalPacking || 0) - Number(it.refundSubUnits || 0));
-                stockDoc.totalStock = packing > 0 ? Math.floor(stockDoc.totalPacking / packing) : stockDoc.totalStock;
-            }
-            stockDoc.status = stockDoc.totalStock > 0 ? "ACTIVE" : "OUT_OF_STOCK";
-            stockDoc.updatedAt = new Date().toISOString();
-            stockDoc.updatedBy = req.user._id;
-
-            await dbStock.put(stockDoc);
-
-            await createStockHistoryEntry(
-                stockDoc,
-                before,
-                "REFUND_VOID",
-                req.user,
-                { revertOfRefundId: refundId, qty: it.refundQty, subUnits: it.refundSubUnits, unitType: it.unitType },
-                "Void refund"
-            );
-        }
-
-        // Roll back accumulators on transaction
-        tx.refunds = (tx.refunds || []).map((rf) => {
-            if (rf.refundId !== refundId) return rf;
-            return { ...rf, voidedAt: new Date().toISOString(), voidedBy: req.user._id };
-        });
-
-        // decrease totals
-        const amount = Number(refundDoc.refundTotal || 0);
-        tx.refundedTotal = Math.max(0, Number(tx.refundedTotal || 0) - amount);
-        tx.netGrandTotal = Math.max(0, Number(tx.grandTotal || 0) - Number(tx.refundedTotal || 0));
-        tx.updatedAt = new Date().toISOString();
-        await dbTransactions.put(tx);
-
-        // mark refund ledger as voided
-        refundDoc.voidedAt = new Date().toISOString();
-        refundDoc.voidedBy = req.user._id;
-        await dbRefund.put(refundDoc);
-
-        return res.status(200).json({ message: "Refund voided", transaction: tx, refund: refundDoc });
-    } catch (err) {
-        logError("REFUND - VOID: ", err.message);
-        return res.status(500).json({ message: "Internal server error" });
+/** POST /refunds/:refundId/void — cancel a recorded refund (kept + stamped, never deleted). */
+const voidRefund = async (req, res) => {
+  try {
+    if (!canRefund(req.user)) {
+      return res.status(403).json({ message: "You are not allowed to void refunds." });
     }
+    const adminId = getScopeKey(req.user);
+    const key = `${req.params.refundId || ""}`;
+    const why = `${(req.body && req.body.reason) || ""}`.trim();
+    if (!why) return res.status(400).json({ message: "A reason is required to void a refund." });
+
+    // Accept either the doc _id or the human R-n-year number.
+    let doc = await dbRefund.get(key).catch(() => null);
+    if (!doc) {
+      const r = await dbRefund.query("refunds/byAdminAndRefundId", { key: [adminId, key], include_docs: true });
+      doc = r.rows.map((x) => x.doc || x.value).filter(Boolean)[0] || null;
+    }
+    if (!doc || doc.adminId !== adminId || doc.type !== "refund") return res.status(404).json({ message: "Refund not found" });
+    if (doc.status === "voided") return res.status(400).json({ message: "This refund is already voided." });
+
+    const updated = {
+      ...doc,
+      status: "voided",
+      voidReason: why,
+      voidedBy: { _id: req.user._id, name: req.user.name || req.user.username || "", role: req.user.role === "admin" ? "superadmin" : req.user.staffRole || "" },
+      voidedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await dbRefund.put(updated);
+
+    const updatedTx = await stampTransaction(doc.transactionId, adminId, req.user);
+    await appendAudit({
+      adminId,
+      user: req.user,
+      action: "refund.void",
+      target: { type: "refund", id: doc._id, ref: doc.refundId },
+      reason: why,
+      before: { status: "completed", amount: doc.amount },
+      after: { status: "voided" },
+      meta: { transactionId: doc.transactionId, receiptNumber: doc.receiptNumber },
+    });
+    try { eventBus.broadcast("transactions"); } catch (e) { /* non-fatal */ }
+
+    return res.status(200).json({ message: "Refund voided", refund: updated, transaction: updatedTx });
+  } catch (err) {
+    logError("REFUND CONTROLLER - VOID: ", err.message);
+    return res.status(500).json({ message: "Could not void the refund." });
+  }
 };
 
-module.exports = {
-    createRefund,
-    getRefundsForTransaction,
-    listRefunds,
-    voidRefund,
-};
+module.exports = { createRefund, getRefundsForTransaction, listRefunds, voidRefund };

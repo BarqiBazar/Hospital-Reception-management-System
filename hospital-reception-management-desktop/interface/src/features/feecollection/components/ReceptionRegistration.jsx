@@ -27,6 +27,7 @@ import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
 import { PatientRecordPanel } from "./PatientRecordPanel";
 import { patientApi } from "@/features/patients/api/patientApi";
+import { newRequestId } from "@/utils/idempotency";
 import {
   normalizePatientTypes, ruleFor, ruleForItem, opdRuleFor, priceLine, priceItems, settle,
   describeRule, methodLabel, cardFieldLabel, resolvePatientTypeName,
@@ -34,6 +35,10 @@ import {
 } from "@/features/settings/utils/patientBilling";
 
 const SEX_OPTIONS = [{ label: "Male", value: "male" }, { label: "Female", value: "female" }, { label: "Other", value: "other" }];
+// Who is receiving the service on this card. "Self" = the employee/card holder themselves; anything
+// else = a relative using the holder's entitlement — the distinction reports and audits need.
+const RELATION_OPTIONS = ["Self", "Father", "Mother", "Husband", "Wife", "Son", "Daughter", "Brother", "Sister", "Other"]
+  .map((v) => ({ label: v, value: v }));
 const AGE_MODES = [{ label: "Age", value: "age" }, { label: "D.O.B", value: "dob" }];
 const LEVELS = ["P1", "P2", "P3", "P4", "P5"].map((v) => ({ label: v, value: v }));
 const ARRIVAL_MODES = ["Walk-in", "Ambulance", "Referred", "Police"].map((v) => ({ label: v, value: v }));
@@ -50,6 +55,8 @@ const isValidPkPhone = (p) => /^03\d{2}-?\d{7}$/.test((p || "").trim());
 const emptyForm = {
   name: "", father: "", cnic: "", gender: "", age: null, dob: null, phone: "", district: "Bagh",
   patientType: "", cardNumber: "", cardHolderName: "", cardHolderRelation: "",
+  // Government-employee card extras: which department employs the card holder, and their designation.
+  employerDepartment: "", employeeDesignation: "",
   // What the desk found on the card today: "" (not answered yet) | "active" | "inactive".
   cardStatus: "",
   specialtyName: "", doctorName: "", level: "", tests: [],
@@ -142,6 +149,19 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const nameRef = useRef(null);
   const formRef = useRef(null);
   const submitRef = useRef(null);
+  // One registration = ONE submission. The button's disabled/loading props are React state and lag a
+  // render behind the click, so a double-click (or Enter + click) could fire two POSTs before the
+  // first spinner even appears. This ref locks synchronously — a second entry returns before any
+  // network call. Every submit entry point (button, phone-match dialog) goes through withSubmitLock.
+  const submitLockRef = useRef(false);
+  // Idempotency key for the CURRENT submission — reused across retries of the same visit, rotated
+  // after a confirmed save (or a cleared desk). The server records at most one fee per key.
+  const requestIdRef = useRef(newRequestId());
+  const withSubmitLock = async (fn) => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    try { await fn(); } finally { submitLockRef.current = false; }
+  };
   // The saved slip, rendered offscreen purely so the HTML fallback has something to print.
   const printRef = useRef(null);
   const scanRef = useRef(null);
@@ -213,7 +233,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   };
 
   useEffect(() => { (async () => { const o = await getAllOpds(0, 50, "name", 1, ""); setOpds((o?.opds || []).filter((x) => x.status !== "inactive")); })(); /* eslint-disable-next-line */ }, []);
-  useEffect(() => { (async () => { const r = await getAllPatients(0, 20, "patient_id", -1, debounced || ""); setResults(r?.patients || []); })(); /* eslint-disable-next-line */ }, [debounced]);
+  useEffect(() => { (async () => { const r = await getAllPatients(0, 50, "patient_id", -1, debounced || ""); setResults(r?.patients || []); })(); /* eslint-disable-next-line */ }, [debounced]);
   // A returning patient keeps the category from their record (set in pickExisting) — it is only
   // defaulted to "Civil" when nobody has one yet: a new registration, or an old record saved before
   // categories existed.
@@ -351,6 +371,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       patientType: resolvePatientTypeName(patientTypes, p.patientType),
       cardNumber: p.cardNumber || "",
       cardHolderName: p.cardHolderName || "", cardHolderRelation: p.cardHolderRelation || "",
+      employerDepartment: p.employerDepartment || "", employeeDesignation: p.employeeDesignation || "",
       // The last answer, offered again — the desk still confirms it against the card in their hand.
       cardStatus: p.cardStatus === "active" || p.cardStatus === "inactive" ? p.cardStatus : "",
       // Open on how this patient last paid — a regular card payer should not have to pick it again.
@@ -420,6 +441,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       patientType: form.patientType, cardNumber: needsCard ? form.cardNumber.trim() : "",
       cardHolderName: needsCard ? form.cardHolderName.trim() : "",
       cardHolderRelation: needsCard ? form.cardHolderRelation.trim() : "",
+      employerDepartment: needsCard ? form.employerDepartment.trim() : "",
+      employeeDesignation: needsCard ? form.employeeDesignation.trim() : "",
       // Only written when the desk actually looked at a card — otherwise the record keeps its answer.
       ...(needsCardStatus && form.cardStatus ? { cardStatus: form.cardStatus } : {}),
       // Remembered so the next visit opens on how they actually pay, instead of asking again.
@@ -429,6 +452,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const collectFor = async (patientId) => {
     const r = await collectFee({
       patient_id: patientId,
+      // Duplicate-charge protection: the server records at most ONE fee per key (see utils/idempotency).
+      clientRequestId: requestIdRef.current,
       category: buildCategory(),
       opd: deskOpd ? { id: deskOpd._id, name: deskOpd.name } : null,
       doctor: isSpecialist && form.doctorName.trim() ? { name: form.doctorName.trim() } : null,
@@ -464,14 +489,33 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     });
     const txn = r?.transaction || null;
     setSaved(txn);
+    // The submission is confirmed saved — the NEXT patient gets a fresh idempotency key. (On failure
+    // the key is kept, so a retry of this same visit can never charge twice.)
+    if (txn) requestIdRef.current = newRequestId();
     // Saved → printed → cleared, in one press. See printAndFinish.
     if (txn) await printAndFinish(txn);
     return txn;
   };
   const createThenCollect = async () => { const id = (await createPatient(buildPatientPayload()))?.patient?._id; await collectFor(id); };
-  const toastErr = (error) => showGlobalToast({ severity: "error", summary: "Error", detail: error?.response?.data?.message || "Could not save the patient.", life: 3500 });
+  const toastErr = (error) => {
+    const data = error?.response?.data;
+    // The server refused because this exact visit was recorded moments ago (second tab, second desk,
+    // a click that raced the guard). The money is already taken — surface the EXISTING slip for
+    // reprint instead of showing a dead-end error that invites charging the patient again.
+    if (data?.code === "DUPLICATE_SUSPECTED" && data?.transaction) {
+      setSaved(data.transaction);
+      setLastSlip(data.transaction);
+      showGlobalToast({
+        severity: "warn", summary: "Already recorded",
+        detail: `This visit was already saved${data.transaction.receiptNumber ? ` (${data.transaction.receiptNumber})` : ""}. Reprint the slip — do not charge again.`,
+        life: 6000,
+      });
+      return;
+    }
+    showGlobalToast({ severity: "error", summary: "Error", detail: data?.message || "Could not save the patient.", life: 3500 });
+  };
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => withSubmitLock(async () => {
     if (!canSubmit) return;
     try {
       if (existing) {
@@ -498,11 +542,13 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       }
       await createThenCollect();
     } catch (error) { toastErr(error); }
-  };
-  const chooseExisting = async (p) => { setPhoneMatches(null); try { await collectFor(p._id); } catch (e) { toastErr(e); } };
-  const createNewSamePhone = async () => { setPhoneMatches(null); try { await createThenCollect(); } catch (e) { toastErr(e); } };
+  });
+  // The phone-match dialog's confirm buttons are submit entry points too — they must carry the same
+  // lock, or a double-click on "Use this patient" charges twice (the dialog unmounts a render later).
+  const chooseExisting = (p) => withSubmitLock(async () => { setPhoneMatches(null); try { await collectFor(p._id); } catch (e) { toastErr(e); } });
+  const createNewSamePhone = () => withSubmitLock(async () => { setPhoneMatches(null); try { await createThenCollect(); } catch (e) { toastErr(e); } });
 
-  const resetAll = () => { setSaved(null); setForm(emptyForm); setExisting(null); setSearch(""); setAgeMode("age"); setHistory(null); setShowRecord(false); focusName(); };
+  const resetAll = () => { setSaved(null); setForm(emptyForm); setExisting(null); setSearch(""); setAgeMode("age"); setHistory(null); setShowRecord(false); requestIdRef.current = newRequestId(); focusName(); };
   /**
    * "Done" CLEARS THE DESK IMMEDIATELY — it does not wait on the server.
    *
@@ -957,9 +1003,33 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
             <InputText value={form.cardHolderName} onChange={(e) => set({ cardHolderName: e.target.value })} placeholder="Card holder's name" className="w-full" style={bigInput} />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className={label}>Relation</label>
-            <InputText value={form.cardHolderRelation} onChange={(e) => set({ cardHolderRelation: e.target.value })} placeholder="e.g. Self, Son, Wife" className="w-full" style={bigInput} />
+            <label className={label}>Patient's relation to card holder</label>
+            {/* Editable: the standard options cover the common cases; an unusual relation (or a value
+                saved before this was a dropdown) can still be typed in. "Self" = the employee/holder
+                themselves; anything else = a relative using the holder's entitlement. */}
+            <Dropdown
+              value={form.cardHolderRelation}
+              options={RELATION_OPTIONS}
+              onChange={(e) => set({ cardHolderRelation: e.value ?? "" })}
+              editable
+              placeholder="Self / Son / Wife…"
+              className="w-full"
+            />
           </div>
+          {/* Government service card: which department employs the holder, and their designation —
+              required information for the service-card register, kept on the patient's record. */}
+          {/government|employee|service/i.test(selectedType?.name || "") && (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <label className={label}>Employee department</label>
+                <InputText value={form.employerDepartment} onChange={(e) => set({ employerDepartment: e.target.value })} placeholder="e.g. Education, Police, Health" className="w-full" style={bigInput} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className={label}>Employee designation</label>
+                <InputText value={form.employeeDesignation} onChange={(e) => set({ employeeDesignation: e.target.value })} placeholder="e.g. Teacher, Constable, Clerk" className="w-full" style={bigInput} />
+              </div>
+            </>
+          )}
           {/* Is the scheme going to honour this card TODAY? It decides who hands over money now, so it
               is asked as a plain question with the consequence printed underneath — never defaulted. */}
           {needsCardStatus && (

@@ -44,6 +44,17 @@ const patientDesignDoc = {
           }
         }.toString(),
       },
+      // Registration-date windowing: [owner, createdAt] → null. Backs the patient list's date filters
+      // ("today", "this week", a custom range) DB-side, so a date-filtered list reads only its window
+      // instead of the whole patient table.
+      byCreatedAt: {
+        map: function (doc) {
+          if (!doc._deleted && doc.patient_id && doc.createdAt) {
+            var owner = doc.admin || doc.createdBy;
+            if (owner) emit([owner, doc.createdAt], null);
+          }
+        }.toString(),
+      },
       // Exact phone lookup on DIGITS ONLY, so "0300-1234567" and "03001234567" resolve to the same key.
       // Used by the "same phone?" check at registration — one indexed hit instead of scanning every
       // patient (that scan was the reason "Register / Update & Print" appeared to hang).

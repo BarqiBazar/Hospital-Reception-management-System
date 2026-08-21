@@ -5,7 +5,7 @@ import { Dropdown } from "primereact/dropdown";
 import { Button } from "primereact/button";
 import { useSettings } from "@/hooks/useSettings";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
-import { printElement, printEscpos } from "@/utils/printReceipt";
+import { printThermalDoc } from "@/utils/printDocument";
 import { financialReportEscpos } from "../escposReports";
 import { feeReportApi } from "../api/feeReportApi";
 import { expenseApi } from "../../expenses/api/expenseApi";
@@ -109,7 +109,9 @@ export const FinancialReport = () => {
   }, [startKey, endKey, tick]);
 
   const totals = report?.totals || { revenue: 0, cash: 0, digital: 0, program: 0, visits: 0 };
-  const net = (Number(totals.revenue) || 0) - (Number(expensesTotal) || 0);
+  const refundsTotal = Number(totals.refunds) || 0;
+  // Net now accounts for money handed BACK as well as money spent: collected − refunds − expenses.
+  const net = (Number(totals.revenue) || 0) - refundsTotal - (Number(expensesTotal) || 0);
 
   // Only show the heavy progress loader when a load actually drags (>300ms) — fast/cached loads never flash it.
   const [slowLoad, setSlowLoad] = useState(false);
@@ -121,22 +123,20 @@ export const FinancialReport = () => {
   const expectedMs = mode === "yearly" ? 6000 : mode === "custom" ? 3000 : mode === "monthly" ? 1500 : 800;
   // Raw ESC/POS first — the report goes to the thermal receipt printer, which cannot render the A4
   // sheet. Falls back to the page for a desk with a graphical driver.
-  const onPrint = async () => {
-    try {
-      const ok = await printEscpos(financialReportEscpos({
-        window: report?.window || {},
-        totals,
-        byDesk: report?.byDesk || [],
-        byPaymentMethod: report?.byPaymentMethod || [],
-        byReceptionist: report?.byReceptionist || [],
-        expenses: report?.totalExpenses,
-        refunds: report?.totalRefundsAmount,
-        netSales: report?.netSales ?? totals.revenue,
-      }, settings));
-      if (ok) return;
-    } catch (e) { console.error("Financial report ESC/POS failed:", e); }
-    if (printRef.current) printElement(printRef.current, "Financial Report");
-  };
+  const onPrint = () => printThermalDoc({
+    build: () => financialReportEscpos({
+      window: report?.window || {},
+      totals,
+      byDesk: report?.byDesk || [],
+      byPaymentMethod: report?.byPaymentMethod || [],
+      byReceptionist: report?.byReceptionist || [],
+      expenses: report?.totalExpenses,
+      refunds: refundsTotal,
+      netSales: net,
+    }, settings),
+    htmlEl: printRef.current,
+    label: "Financial Report",
+  });
 
   // ----- LEFT: filters -----
   const filters = (
@@ -165,9 +165,10 @@ export const FinancialReport = () => {
           <Kpi label="Bank / Digital" value={pkr(totals.digital)} />
           <Kpi label="Health Card" value={pkr(totals.program)} />
           <Kpi label="Visits" value={num(totals.visits)} />
+          <Kpi label="Refunds" value={refundsTotal ? `−${pkr(refundsTotal)}` : pkr(0)} accent="#b45309" bg="#fffbeb" />
           <Kpi label="Expenses" value={pkr(expensesTotal)} accent="#b45309" bg="#fffbeb" />
           <div className="col-span-2">
-            <Kpi label="Net (Revenue − Expenses)" value={pkr(net)} accent={net < 0 ? "#dc2626" : "#15803d"} bg={net < 0 ? "#fef2f2" : "#f0fdf4"} />
+            <Kpi label="Net (Revenue − Refunds − Expenses)" value={pkr(net)} accent={net < 0 ? "#dc2626" : "#15803d"} bg={net < 0 ? "#fef2f2" : "#f0fdf4"} />
           </div>
         </div>
       </div>

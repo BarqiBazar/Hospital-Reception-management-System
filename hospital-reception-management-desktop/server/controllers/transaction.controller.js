@@ -14,6 +14,7 @@ const { withFeeDefaults } = require("./settings.controller");
 const { createStockHistoryEntry } = require("./stockHistory.controller");
 const eventBus = require("../utils/eventBus");
 const rollup = require("../utils/rollup");
+const { appendAudit } = require("../utils/audit");
 
 /**
  * RAISE THE CLAIM for a visit a card scheme owes for (or that the patient fronted against an inactive
@@ -121,6 +122,13 @@ const createTransaction = async (req, res) => {
     mlcStation = "",
     mlcRef = "",
     isUnknown = false,
+    // Idempotency key: one desk submission = one uuid, generated when the form session starts and
+    // reused across retries of the SAME submission. It becomes the transaction _id, so the database
+    // itself guarantees a retried/duplicated request can never record the fee twice.
+    clientRequestId = "",
+    // Explicit override for the near-duplicate guard below — only sent after the desk confirms the
+    // second identical charge is intentional.
+    allowDuplicate = false,
   } = req.body;
 
   // Multi-tenant scope: always the admin id.
@@ -135,6 +143,25 @@ const createTransaction = async (req, res) => {
   try {
     if (!category) {
       return res.status(400).json({ message: "A visit category is required." });
+    }
+
+    // ---- IDEMPOTENT REPLAY (duplicate-charge protection, layer 1 of 2).
+    // If this exact submission was already recorded (network drop before the response, a refresh, a
+    // retry), return the existing transaction instead of charging again. Checked before any pricing
+    // or numbering so a replay consumes nothing.
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    let requestKey = UUID_RE.test(`${clientRequestId}`.trim()) ? `${clientRequestId}`.trim().toLowerCase() : null;
+    if (requestKey) {
+      try {
+        const existing = await dbTransactions.get(requestKey);
+        if (existing && existing.adminId === adminId) {
+          return res.status(200).json({ message: "Fee already recorded (duplicate request ignored)", transaction: existing, duplicate: true });
+        }
+        // Same _id under another tenant (astronomically unlikely for a uuid): don't reuse the key.
+        requestKey = null;
+      } catch (e) {
+        if (e.status !== 404 && e.statusCode !== 404) throw e;
+      }
     }
 
     // OPD desk scoping: a receptionist may only collect under the OPD(s) they were assigned. Everyone
@@ -213,6 +240,39 @@ const createTransaction = async (req, res) => {
     const testsTotal = tests.reduce((s, t) => s + (Number(t.price) || 0), 0);
     const settlement = priced.settlement;
 
+    // ---- NEAR-DUPLICATE GUARD (duplicate-charge protection, layer 2 of 2).
+    // The idempotency key can't catch a second browser tab or a second desk re-submitting the same
+    // visit — each generates its own key. But the same patient, at the same desk category, for the
+    // same amount, within seconds, is almost certainly one visit submitted twice. Refuse it (409)
+    // and hand back the existing record so the desk reprints instead of charging again. Checked
+    // BEFORE numbering so a blocked duplicate never consumes a receipt number or token.
+    const DUP_WINDOW_MS = 20000;
+    if (!allowDuplicate && patientSnapshot.patient_ref) {
+      const sinceIso = new Date(Date.now() - DUP_WINDOW_MS).toISOString();
+      const recent = await dbTransactions.query("transactions/byPatient", {
+        startkey: [adminId, patientSnapshot.patient_ref, sinceIso],
+        endkey: [adminId, patientSnapshot.patient_ref, {}],
+        include_docs: true,
+      });
+      const dup = recent.rows
+        .map((r) => r.doc)
+        .filter(Boolean)
+        .find(
+          (t) =>
+            t.status !== "void" &&
+            t.status !== "delete" &&
+            (t.category?.code || "") === (category?.code || "") &&
+            Number(t.grandTotal) === Number(total)
+        );
+      if (dup) {
+        return res.status(409).json({
+          message: `This visit was already recorded moments ago (receipt ${dup.receiptNumber || dup.orderNumber || ""}). Reprint the slip instead of charging again.`,
+          code: "DUPLICATE_SUSPECTED",
+          transaction: dup,
+        });
+      }
+    }
+
     // ---- Server-side numbering (collision-safe across desks)
     const receiptNumber = orderNumber || (await generateTransactionRef());
     const today = new Date().toISOString().slice(0, 10);
@@ -223,7 +283,9 @@ const createTransaction = async (req, res) => {
 
     const nowIso = new Date().toISOString();
     const transaction = {
-      _id: uuidv4(),
+      // The idempotency key IS the document id: the database's unique-_id constraint is what makes a
+      // duplicate write physically impossible, not a check that could race.
+      _id: requestKey || uuidv4(),
       orderNumber: receiptNumber,
       receiptNumber,
       tokenNumber: finalToken,
@@ -282,7 +344,18 @@ const createTransaction = async (req, res) => {
       updatedAt: nowIso,
     };
 
-    await dbTransactions.put(transaction);
+    try {
+      await dbTransactions.put(transaction);
+    } catch (e) {
+      // Two in-flight copies of the SAME submission raced (double-click faster than the first write):
+      // the first one won the _id. Return its record; the loser's receipt number is simply skipped —
+      // a gap in the sequence, never a second charge.
+      if ((e.status === 409 || e.statusCode === 409) && requestKey) {
+        const existing = await dbTransactions.get(requestKey);
+        return res.status(200).json({ message: "Fee already recorded (duplicate request ignored)", transaction: existing, duplicate: true });
+      }
+      throw e;
+    }
     // A scheme-billed (or inactive-card) visit becomes a claim the accountant can chase — and its
     // reference goes back onto the visit so the slip can print it as the patient's voucher number.
     const raised = await raiseClaim(transaction, req.user);
@@ -298,6 +371,18 @@ const createTransaction = async (req, res) => {
       transaction: saved,
     });
   } catch (err) {
+    // Before reporting a failure: if this submission's key already has a recorded transaction, a
+    // parallel copy of the same request won the race — that IS this submission's outcome. Returning
+    // it keeps every duplicate path deterministic (one fee, one receipt) instead of a scary 500.
+    try {
+      const key = `${clientRequestId || ""}`.trim().toLowerCase();
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(key)) {
+        const existing = await dbTransactions.get(key);
+        if (existing) {
+          return res.status(200).json({ message: "Fee already recorded (duplicate request ignored)", transaction: existing, duplicate: true });
+        }
+      }
+    } catch (e) { /* fall through to the real error */ }
     console.error(err);
     logError("TRANSACTION CONTROLLER - CREATE TRANSACTION (fee): ", err);
     return res.status(500).json({ message: err.message });
@@ -811,6 +896,15 @@ const voidTransaction = async (req, res) => {
     // The scheme is no longer owed for a visit that did not happen.
     await voidClaimsFor(tx, req.user, reason);
     invalidateRollup(adminId, tx.createdAt);
+    // Append-only audit trail — the on-document stamps say where the record stands; this says who
+    // moved it, when, and from what.
+    await appendAudit({
+      adminId, user: req.user, action: "transaction.void",
+      target: { type: "transaction", id: tx._id, ref: tx.receiptNumber || "" },
+      reason,
+      before: { status: "paid", grandTotal: tx.grandTotal },
+      after: { status: "void" },
+    });
     eventBus.broadcast("transactions");
     eventBus.broadcast("queue");
 
@@ -1353,6 +1447,14 @@ const deleteTransaction = async (req, res) => {
     transaction.updatedAt = nowIso;
 
     await dbTransactions.put(transaction);
+    await appendAudit({
+      adminId: transaction.adminId || transaction.admin,
+      user: req.user,
+      action: "transaction.delete",
+      target: { type: "transaction", id: transaction._id, ref: transaction.receiptNumber || transaction.orderNumber || "" },
+      before: { status: "paid", grandTotal: transaction.grandTotal },
+      after: { status: "delete" },
+    });
 
     return res.status(200).json({
       message: "Transaction soft-deleted and stock restored.",

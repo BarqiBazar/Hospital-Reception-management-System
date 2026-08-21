@@ -104,16 +104,48 @@ const searchPatientIds = async (owner, filter) => {
   if (!terms.length) return [];
 
   const seek = [...terms].sort((a, b) => b.length - a.length)[0];
-  // A single-word query needs no in-memory refinement, so there is no reason to read more index rows
-  // than we can return — this is what keeps a 1-character query (typed on the way to a real one)
-  // snappy. Multi-word queries read a wider candidate set so the remaining words can narrow it.
+  // Read a healthy candidate window even for a single word: the caller substring-refines, so an
+  // over-broad prefix read costs a little memory but never hides a match inside the window.
   const resp = await dbPatients.query("patients/search", {
     startkey: [owner, seek],
     endkey: [owner, seek + "￿"],
     reduce: false,
-    limit: terms.length > 1 ? SCAN_CAP : SEARCH_CAP * 3,
+    limit: SCAN_CAP,
   });
-  return [...new Set(resp.rows.map((r) => r.id))];
+  const ids = new Set(resp.rows.map((r) => r.id));
+
+  // MID-STRING fallback. A prefix seek cannot find "hmed" inside "Ahmed" or "234" inside "P-001234".
+  // When the prefix seek finds nothing (or very little) and the term is substantial, sweep a bounded
+  // slice of the token index and substring-match the tokens themselves. Bounded by SCAN_CAP rows —
+  // this is the recovery path for a fragment, not the primary search.
+  if (ids.size < SEARCH_CAP && seek.length >= 3) {
+    const sweep = await dbPatients.query("patients/search", {
+      startkey: [owner],
+      endkey: [owner, "￿"],
+      reduce: false,
+      limit: SCAN_CAP,
+    });
+    for (const r of sweep.rows) {
+      const token = `${(r.key && r.key[1]) || ""}`;
+      if (token.includes(seek)) ids.add(r.id);
+    }
+  }
+  return [...ids];
+};
+
+/**
+ * Normalise what a human (or a worn ticket) offers as a patient ID to the stored `P-000123` form:
+ * case, missing `P-`, and missing zero-padding are all forgiven. Returns candidate refs to try in
+ * order — the normalised form first, the raw input as a fallback for any legacy shape.
+ */
+const normalizeRefCandidates = (raw) => {
+  const ref = `${raw || ""}`.trim().toUpperCase().replace(/\s+/g, "");
+  if (!ref) return [];
+  const candidates = [];
+  const m = ref.match(/^(?:P-?)?0*(\d+)$/i);
+  if (m) candidates.push(`P-${m[1].padStart(6, "0")}`);
+  if (!candidates.includes(ref)) candidates.push(ref);
+  return candidates;
 };
 
 const createPatient = async (req, res) => {
@@ -170,6 +202,10 @@ const createPatient = async (req, res) => {
       // Card types (Health Card / Government Employee) also capture the card holder + the patient's relation to them.
       cardHolderName: req.body.cardHolderName || "",
       cardHolderRelation: req.body.cardHolderRelation || "",
+      // Government service card: the holder's employing department and designation — the register
+      // fields the card entitles them (and their relatives, via cardHolderRelation) to service under.
+      employerDepartment: req.body.employerDepartment || "",
+      employeeDesignation: req.body.employeeDesignation || "",
       // Whether the scheme will honour this card TODAY. An inactive card cannot be billed, so the
       // patient pays and the hospital recovers the money for them later — see utils/patientBilling.
       cardStatus: normalizeCardStatus(req.body.cardStatus),
@@ -216,12 +252,30 @@ const getAllPatients = async (req, res) => {
     const sortField = req.query.sortField || "patient_id"; // Default sort field
     const sortOrder = req.query.sortOrder === "1" ? 1 : -1; // 1 for ascending, -1 for descending
     const filter = req.query.filter?.toLowerCase() || ""; // Global filter value
+    // Structured filters (all optional, combinable with the text filter):
+    //   patientType  the billing category ("Civil", "Health Card", …)
+    //   gender       male | female | other
+    //   district     location.district name
+    //   startDate / endDate  registration-date window, inclusive YYYY-MM-DD
+    const typeFilter = `${req.query.patientType || ""}`.trim().toLowerCase();
+    const genderFilter = `${req.query.gender || ""}`.trim().toLowerCase();
+    const districtFilter = `${req.query.district || ""}`.trim().toLowerCase();
+    const startDate = `${req.query.startDate || ""}`.trim();
+    const endDate = `${req.query.endDate || ""}`.trim();
+    const hasStructured = !!(typeFilter || genderFilter || districtFilter || startDate || endDate);
+
+    const matchesStructured = (p) => {
+      if (typeFilter && `${p?.patientType || ""}`.toLowerCase() !== typeFilter) return false;
+      if (genderFilter && `${p?.gender || ""}`.toLowerCase() !== genderFilter) return false;
+      if (districtFilter && `${p?.location?.district || ""}`.toLowerCase() !== districtFilter) return false;
+      return true;
+    };
 
     // FAST PATH: unfiltered list → page DB-side via the [adminId, patient_id] index. Only the requested
     // page of docs is materialised; the total comes from doc_count. Never loads the whole patient table
     // into memory (the old byAdminOrStaff + slice pattern). patient_id is the only sortable column, so
     // this covers every unfiltered list the UI can ask for.
-    if (!filter) {
+    if (!filter && !hasStructured) {
       const descending = sortOrder === -1; // default: newest (highest P-number) first
       const info = await dbPatients.info();
       const patientsCount = Math.max(0, (info.doc_count || 0) - 1); // minus the single design doc
@@ -238,24 +292,78 @@ const getAllPatients = async (req, res) => {
       return res.status(200).json({ patients, patientsCount });
     }
 
-    // SEARCH PATH: an indexed prefix seek on the `patients/search` token index, NOT a scan of every
-    // patient. (The old byAdminOrStaff + in-memory filter took ~13s over 30k patients, which is what
-    // made search — and the same-phone check behind "Register & Print" — feel frozen.)
-    const ids = await searchPatientIds(key, filter);
+    // FILTERED PATHS. Candidates come from the narrowest index available:
+    //   • text filter          → `patients/search` token index (prefix seek + bounded mid-string sweep)
+    //   • date window (no text)→ `patients/byCreatedAt` [owner, createdAt] range
+    //   • structured only      → newest slice of the [owner, patient_id] index, bounded by SCAN_CAP
+    // Structured filters then refine the candidate docs in memory.
+    let patients = [];
+    let candidatesCapped = false;
+    if (filter) {
+      const ids = await searchPatientIds(key, filter);
+      const docsResp = ids.length
+        ? await dbPatients.allDocs({ keys: ids, include_docs: true })
+        : { rows: [] };
+      patients = docsResp.rows.map((r) => r.doc).filter(Boolean);
+    } else if (startDate || endDate) {
+      // createdAt is a UTC ISO string but the desk asks in LOCAL days — pad the index range a day
+      // each side, then keep exactly the local-day window. (Same discipline as the fee reports.)
+      const shift = (ymdStr, days) => {
+        if (!ymdStr) return "";
+        const d = new Date(`${ymdStr}T00:00:00`);
+        d.setDate(d.getDate() + days);
+        const p = (x) => `${x}`.padStart(2, "0");
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+      };
+      const lo = startDate ? shift(startDate, -1) : "";
+      const hi = (endDate ? shift(endDate, 1) : "￿") + "￿";
+      const resp = await dbPatients.query("patients/byCreatedAt", {
+        startkey: [key, lo],
+        endkey: [key, hi],
+        include_docs: true,
+        reduce: false,
+      });
+      patients = resp.rows.map((r) => r.doc).filter(Boolean).filter((p) => {
+        const at = p?.createdAt ? new Date(p.createdAt) : null;
+        if (!at || isNaN(at.getTime())) return false;
+        const pd = (x) => `${x}`.padStart(2, "0");
+        const local = `${at.getFullYear()}-${pd(at.getMonth() + 1)}-${pd(at.getDate())}`;
+        return (!startDate || local >= startDate) && (!endDate || local <= endDate);
+      });
+    } else {
+      const resp = await dbPatients.query("patients/byPatientRef", {
+        include_docs: true,
+        reduce: false,
+        startkey: [key, {}],
+        endkey: [key],
+        descending: true,
+        limit: SCAN_CAP,
+      });
+      patients = resp.rows.map((r) => r.doc).filter(Boolean);
+      candidatesCapped = resp.rows.length >= SCAN_CAP;
+    }
 
-    const docsResp = ids.length
-      ? await dbPatients.allDocs({ keys: ids, include_docs: true })
-      : { rows: [] };
-    let patients = docsResp.rows.map((r) => r.doc).filter(Boolean);
-
-    // Refine: every word of the query must appear somewhere in the patient's searchable text. Only the
-    // seek term was matched DB-side, so this is what makes "ahmed 0300" narrow properly.
+    // Refine: every word of the query must appear somewhere in the patient's searchable text —
+    // including the seek term (the mid-string sweep can hand back near-misses), and any date window
+    // when a text search was the candidate source.
     const terms = filter.split(/\s+/).filter(Boolean);
-    if (terms.length > 1) {
+    if (terms.length) {
       patients = patients.filter((p) => {
         const hay = haystack(p);
         return terms.every((t) => hay.includes(t));
       });
+    }
+    if (hasStructured) {
+      patients = patients.filter(matchesStructured);
+      if (filter && (startDate || endDate)) {
+        patients = patients.filter((p) => {
+          const at = p?.createdAt ? new Date(p.createdAt) : null;
+          if (!at || isNaN(at.getTime())) return false;
+          const pd = (x) => `${x}`.padStart(2, "0");
+          const local = `${at.getFullYear()}-${pd(at.getMonth() + 1)}-${pd(at.getDate())}`;
+          return (!startDate || local >= startDate) && (!endDate || local <= endDate);
+        });
+      }
     }
     patients.sort((a, b) => {
       if (sortField === "patient_id") {
@@ -274,14 +382,20 @@ const getAllPatients = async (req, res) => {
     });
 
     // Cap AFTER sorting, so a very broad term keeps the most relevant end of the range (newest
-    // patients by default) rather than an arbitrary slice of the index.
-    if (patients.length > SEARCH_CAP) patients = patients.slice(0, SEARCH_CAP);
+    // patients by default) rather than an arbitrary slice of the index. Text searches are for finding
+    // ONE person; structured/date lists are working lists and keep their full (windowed) size.
+    const matchedCount = patients.length;
+    const capApplies = !!filter && matchedCount > SEARCH_CAP;
+    if (capApplies) patients = patients.slice(0, SEARCH_CAP);
 
     const paginatedPatients = patients.slice(page * rows, (page + 1) * rows);
 
     res.status(200).json({
       patients: paginatedPatients,
       patientsCount: patients.length,
+      // Honest counting: true when there were MORE matches than the search cap (narrow the term), or
+      // when the structured-only candidate window hit its bound (add a date range to see further back).
+      patientsCountIsCapped: capApplies || candidatesCapped,
     });
 
   } catch (err) {
@@ -324,13 +438,17 @@ const getPatientById = async (req, res) => {
 const getPatientByRef = async (req, res) => {
   try {
     const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
-    const ref = `${req.params.ref || ""}`.trim();
-    if (!ref) return res.status(400).json({ message: "A patient ID is required" });
-    const result = await dbPatients.query("patients/byPatientRef", {
-      key: [key, ref], include_docs: true, limit: 1,
-    });
-    if (!result.rows.length) return res.status(404).json({ message: "Patient not found" });
-    res.status(200).json(result.rows[0].doc);
+    // Forgive what a human or a worn ticket gets wrong: case ("p-000123"), missing zero-padding
+    // ("P-123"), a bare number ("123"). Each candidate is still ONE exact indexed hit.
+    const candidates = normalizeRefCandidates(req.params.ref);
+    if (!candidates.length) return res.status(400).json({ message: "A patient ID is required" });
+    for (const ref of candidates) {
+      const result = await dbPatients.query("patients/byPatientRef", {
+        key: [key, ref], include_docs: true, limit: 1,
+      });
+      if (result.rows.length) return res.status(200).json(result.rows[0].doc);
+    }
+    return res.status(404).json({ message: "Patient not found" });
   } catch (err) {
     logError("PATIENT CONTROLLER - GET BY REF: ", err);
     res.status(500).json({ message: "Error looking up patient", error: err.message });
@@ -360,7 +478,7 @@ const getPatientsByPhone = async (req, res) => {
 const updatePatient = async (req, res) => {
   try {
     const { id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber, cardHolderName, cardHolderRelation, cnic,
-      lastPaymentMethod, lastPaymentRef, cardStatus } = req.body;
+      lastPaymentMethod, lastPaymentRef, cardStatus, employerDepartment, employeeDesignation } = req.body;
 
     if (!id) {
       return res.status(400).json({ message: "Patient ID is required" });
@@ -440,6 +558,8 @@ const updatePatient = async (req, res) => {
       lastPaymentRef: lastPaymentRef !== undefined ? (lastPaymentRef || "") : (patient.lastPaymentRef || ""),
       cardHolderName: cardHolderName !== undefined ? cardHolderName : patient.cardHolderName || "",
       cardHolderRelation: cardHolderRelation !== undefined ? cardHolderRelation : patient.cardHolderRelation || "",
+      employerDepartment: employerDepartment !== undefined ? employerDepartment : patient.employerDepartment || "",
+      employeeDesignation: employeeDesignation !== undefined ? employeeDesignation : patient.employeeDesignation || "",
       // Card status is stamped with WHO answered and WHEN — an inactive card costs the patient money
       // up front, so "who said so" has to be answerable months later.
       ...(cardStatus !== undefined && normalizeCardStatus(cardStatus) !== normalizeCardStatus(patient.cardStatus)

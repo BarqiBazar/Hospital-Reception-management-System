@@ -103,7 +103,9 @@ const generateTransactionRef = async () => {
 
     return formattedTransactionRefId;
   } catch (err) {
-    if (err.statusCode === 409) {
+    // PouchDB conflict errors carry `status`; some adapters/versions use `statusCode`. Checking only
+    // one of them made concurrent desks 500 on "Document update conflict" instead of retrying.
+    if (err.status === 409 || err.statusCode === 409) {
       // Handle conflict by retrying
       return await generateTransactionRef();
     } else {

@@ -56,6 +56,19 @@ test("a hospital can hand General OPD back to the category rule", () => {
   assert.equal(computeBill(off, { patientType: "Government Employee" }, { deskCode: "general" }).fee.total, 0);
 });
 
+test("a FREE government service is genuinely free — zero collected, zero billed, status 'free'", () => {
+  // The business-rule guarantee: 'free' must never be a displayed 0 hiding a real charge. When the
+  // hospital configures government services as free, the priced visit carries no cash, no scheme
+  // receivable, no recovery — only a zero-total record for the register.
+  const off = { ...settings, opdFeeUniversal: false, patientTypes: [{ name: "Government Employee", billing: { general: { mode: "free" } } }] };
+  const r = computeBill(off, { patientType: "Government Employee" }, { deskCode: "general" });
+  assert.equal(r.fee.total, 0);
+  assert.equal(r.fee.collected, 0, "no cash taken");
+  assert.equal(r.fee.programme, 0, "no scheme billed");
+  assert.equal(r.fee.recovery, 0, "nothing to recover");
+  assert.equal(r.settlement.status, "free");
+});
+
 test("the concession applies where the OPD fee does not — specialist is waived, not charged", () => {
   const r = bill("Government Employee", { deskCode: "specialist", specialtyName: "ENT" });
   assert.equal(r.fee.total, 0);

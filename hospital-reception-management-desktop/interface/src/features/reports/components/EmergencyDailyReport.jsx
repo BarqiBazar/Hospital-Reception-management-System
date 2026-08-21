@@ -11,7 +11,7 @@ import { Column } from "primereact/column";
 import { ProgressLoader } from "@/components/common/ProgressLoader";
 import { feeCollectionApi } from "@/features/feecollection/api/feeCollectionApi";
 import { useSettings } from "@/hooks/useSettings";
-import { printElement, printEscpos } from "@/utils/printReceipt";
+import { printThermalDoc } from "@/utils/printDocument";
 import { emergencyReportEscpos } from "../escposReports";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReportShell, FilterField } from "../shared/ReportShell";
@@ -159,11 +159,12 @@ export const EmergencyDailyReport = () => {
         expired: inLevel.filter((r) => r.outcome === "expired").length,
       };
     }).filter((l) => l.count);
-    try {
-      if (await printEscpos(emergencyReportEscpos(
-        { date: mode === "range" ? `${toISODate(rangeFrom)} to ${toISODate(rangeTo)}` : toISODate(date), levels, total: totals.count }, settings))) return;
-    } catch (e) { console.error("Emergency report ESC/POS failed:", e); }
-    printElement(sheetRef.current, "Daily Progress Report — Emergency");
+    await printThermalDoc({
+      build: () => emergencyReportEscpos(
+        { date: mode === "range" ? `${toISODate(rangeFrom)} to ${toISODate(rangeTo)}` : toISODate(date), levels, total: totals.count }, settings),
+      htmlEl: sheetRef.current,
+      label: "Daily Progress Report — Emergency",
+    });
   };
 
   const fmtLong = (d) => d.toLocaleDateString("en-PK", { day: "2-digit", month: "long", year: "numeric" });

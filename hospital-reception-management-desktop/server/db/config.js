@@ -122,6 +122,8 @@ const dbProcedures = new pouchDB(path.join(appDataPath, "procedures"));
 const dbLocations = new pouchDB(path.join(appDataPath, "locations"));
 // Saved daily cash closings (accountant day-end reconciliation): one record per day per hospital.
 const dbClosings = new pouchDB(path.join(appDataPath, "closings"));
+// Append-only audit trail of sensitive actions (refunds, voids, deletions, corrections).
+const dbAudit = new pouchDB(path.join(appDataPath, "audit"));
 // Per-employee cash ledger: an append-only stream of entries (shortfall / excess / settlement /
 // adjustment) that produces each receptionist's running outstanding balance across days.
 const dbLedger = new pouchDB(path.join(appDataPath, "ledger"));
@@ -213,6 +215,7 @@ syncDatabase(dbClosings, "closings");
 syncDatabase(dbLedger, "ledger");
 syncDatabase(dbClaims, "claims");
 syncDatabase(dbRollups, "rollups");
+syncDatabase(dbAudit, "audit");
 
 
 module.exports = {
@@ -245,4 +248,5 @@ module.exports = {
   dbLedger,
   dbClaims,
   dbRollups,
+  dbAudit,
 }

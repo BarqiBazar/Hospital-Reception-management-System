@@ -120,7 +120,24 @@ const seedClaim = (over = {}) => ({
   ...over,
 });
 
-const accountant = { role: "staff", _id: "u-1", adminId: "admin-1", name: "Acct" };
+// The money-moving claim endpoints are role-gated (utils/txPolicy · canRefund): the acting user must
+// actually BE an accountant / MS / Super Admin, exactly as in production.
+const accountant = { role: "staff", staffRole: "accountant", _id: "u-1", adminId: "admin-1", name: "Acct" };
+
+test("a receptionist cannot move claim money — submit/receive/refund/write-off are role-gated", async () => {
+  const receptionist = { role: "staff", staffRole: "receptionist", _id: "u-9", adminId: "admin-1", name: "Desk" };
+  const { controller } = loadClaims([seedClaim()]);
+  for (const call of [
+    (res) => controller.submitClaims({ user: receptionist, body: { ids: ["cl-1"], batchRef: "B" } }, res),
+    (res) => controller.receiveClaims({ user: receptionist, body: { ids: ["cl-1"], paymentRef: "C" } }, res),
+    (res) => controller.refundClaim({ user: receptionist, params: { id: "cl-1" }, body: { receiptNumber: "T-1-2026" } }, res),
+    (res) => controller.writeOffClaims({ user: receptionist, body: { ids: ["cl-1"], reason: "x" } }, res),
+  ]) {
+    const res = mockRes();
+    await call(res);
+    assert.equal(res.statusCode, 403, "a receptionist must be refused");
+  }
+});
 
 test("submitting stamps the batch every claim in it belongs to", async () => {
   const { dbClaims, controller } = loadClaims([seedClaim()]);

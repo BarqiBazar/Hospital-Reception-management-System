@@ -21,7 +21,7 @@ import { ReportSheet, sheetStyles } from "../shared/ReportSheet";
 import { PagePrintDialog } from "../shared/PagePrintDialog";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
-import { printElement, printEscpos } from "@/utils/printReceipt";
+import { printThermalDoc } from "@/utils/printDocument";
 import { closingReportEscpos } from "../escposReports";
 
 const pkr = (n) =>
@@ -326,9 +326,13 @@ export const Reconciliation = () => {
         countedCash: Number(counted[r.key]) || 0,
         variance: (Number(counted[r.key]) || 0) - (Number(r.cash) || 0),
       }));
-      if (await printEscpos(closingReportEscpos({ date: iso, lines }, settings))) return;
-    } catch (e) { console.error("Closing report ESC/POS failed:", e); }
-    printElement(closingRef.current, `Daily Closing ${iso}`);
+      await printThermalDoc({
+        build: () => closingReportEscpos({ date: iso, lines }, settings),
+        htmlEl: closingRef.current,
+        label: `Daily Closing ${iso}`,
+      });
+      return;
+    } catch (e) { console.error("Closing report print failed:", e); }
   };
 
   // The printable closing document — same logo'd government-form frame as the other reports.
