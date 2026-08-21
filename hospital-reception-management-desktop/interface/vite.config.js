@@ -12,8 +12,14 @@ export default defineConfig({
     chunkSizeWarningLimit: 1600,
     rollupOptions: {
       output: {
+        // Split the heavyweight vendors into their own long-lived chunks: the app chunk then stays
+        // small, so a code change re-downloads kilobytes, not the whole 1.6 MB bundle — and the
+        // browser parses the big vendor chunks once and caches them.
         manualChunks: {
           'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          'prime-vendor': ['primereact/api', 'primereact/datatable', 'primereact/column', 'primereact/button', 'primereact/dialog', 'primereact/dropdown', 'primereact/calendar', 'primereact/inputtext', 'primereact/inputnumber', 'primereact/menubar', 'primereact/tag', 'primereact/selectbutton', 'primereact/inputtextarea', 'primereact/message', 'primereact/confirmdialog'],
+          'chart-vendor': ['chart.js'],
+          'pdf-vendor': ['jspdf', 'jspdf-autotable'],
         }
       }
     }

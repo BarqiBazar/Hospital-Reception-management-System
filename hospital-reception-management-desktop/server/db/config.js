@@ -58,6 +58,12 @@ if (!fs.existsSync(appDataPath)) {
   fs.mkdirSync(appDataPath, { recursive: true });
 }
 
+// Every local database opens with auto_compaction: PouchDB keeps every revision of every doc by
+// default, so a hospital's long-running ledger (queue-status updates, handovers, claim stamps all
+// rewrite the same docs) grows without bound and reads slow down. Auto-compaction keeps only the
+// latest revision on disk. Sync is unaffected — replication checkpoints don't need old revisions.
+const openLocal = (name) => new pouchDB(path.join(appDataPath, name), { auto_compaction: true });
+
 // One-time migration, on first boot as PRODUCTION with an empty production folder: this app used to
 // default to a separate "test" environment (`databases/test/`), and even earlier builds stored the DBs
 // flat in `databases/` with no env subfolder at all. Promote whichever of those already has local data
@@ -95,45 +101,45 @@ if (HMS_ENV === "production") {
 }
 
 // Initialize PouchDB instances for each database
-const dbStaff = new pouchDB(path.join(appDataPath, "staff"));
-const dbAdmin = new pouchDB(path.join(appDataPath, "admin"));
-const dbAppointments = new pouchDB(path.join(appDataPath, "appointments"));
-const dbPatients = new pouchDB(path.join(appDataPath, "patients"));
-const dbPatientsId = new pouchDB(path.join(appDataPath, "patients_id"));
-const dbSettings = new pouchDB(path.join(appDataPath, "settings"));
-const dbTransactions = new pouchDB(path.join(appDataPath, "transactions"));
-const dbTransactionsRef = new pouchDB(path.join(appDataPath, "transactions_ref"));
-const dbExpenses = new pouchDB(path.join(appDataPath, "expenses"));
-const dbExpenseCategories = new pouchDB(path.join(appDataPath, "expensecategories"));
+const dbStaff = openLocal("staff");
+const dbAdmin = openLocal("admin");
+const dbAppointments = openLocal("appointments");
+const dbPatients = openLocal("patients");
+const dbPatientsId = openLocal("patients_id");
+const dbSettings = openLocal("settings");
+const dbTransactions = openLocal("transactions");
+const dbTransactionsRef = openLocal("transactions_ref");
+const dbExpenses = openLocal("expenses");
+const dbExpenseCategories = openLocal("expensecategories");
 // Plumbing DBs kept for the not-yet-rewritten transaction/appointment/reports controllers (Phase 4/5).
-const dbProducts = new pouchDB(path.join(appDataPath, "products"));
-const dbStock = new pouchDB(path.join(appDataPath, "stock"));
-const dbStockHistory = new pouchDB(path.join(appDataPath, "stockHistory"));
-const dbRefund = new pouchDB(path.join(appDataPath, "refund"));
-const dbRefundRef = new pouchDB(path.join(appDataPath, "refundRef"));
-const dbDoctors = new pouchDB(path.join(appDataPath, "doctor"))
+const dbProducts = openLocal("products");
+const dbStock = openLocal("stock");
+const dbStockHistory = openLocal("stockHistory");
+const dbRefund = openLocal("refund");
+const dbRefundRef = openLocal("refundRef");
+const dbDoctors = openLocal("doctor")
 // Government-hospital configuration DBs (Phase 3): departments, billing categories, lab test catalog.
-const dbOpds = new pouchDB(path.join(appDataPath, "opds"));
-const dbVisitCategories = new pouchDB(path.join(appDataPath, "visitcategories"));
-const dbLabTests = new pouchDB(path.join(appDataPath, "labtests"));
+const dbOpds = openLocal("opds");
+const dbVisitCategories = openLocal("visitcategories");
+const dbLabTests = openLocal("labtests");
 // Procedure / surgery catalog (name + fee) — reception picks one or types a custom on a procedure visit.
-const dbProcedures = new pouchDB(path.join(appDataPath, "procedures"));
+const dbProcedures = openLocal("procedures");
 // Location hierarchy reference data (Phase 4): District -> Tehsil -> Union Council -> Village.
-const dbLocations = new pouchDB(path.join(appDataPath, "locations"));
+const dbLocations = openLocal("locations");
 // Saved daily cash closings (accountant day-end reconciliation): one record per day per hospital.
-const dbClosings = new pouchDB(path.join(appDataPath, "closings"));
+const dbClosings = openLocal("closings");
 // Append-only audit trail of sensitive actions (refunds, voids, deletions, corrections).
-const dbAudit = new pouchDB(path.join(appDataPath, "audit"));
+const dbAudit = openLocal("audit");
 // Per-employee cash ledger: an append-only stream of entries (shortfall / excess / settlement /
 // adjustment) that produces each receptionist's running outstanding balance across days.
-const dbLedger = new pouchDB(path.join(appDataPath, "ledger"));
+const dbLedger = openLocal("ledger");
 // Health Card / card-scheme CLAIMS: one per scheme-funded (or recoverable) visit line, carrying the
 // money from "the scheme owes us" through submission, receipt, and — where the patient fronted it
 // because their card was inactive — the refund back to that patient.
-const dbClaims = new pouchDB(path.join(appDataPath, "claims"));
+const dbClaims = openLocal("claims");
 // Precomputed DAILY ROLLUP summaries (one doc per day per hospital) — the materialized aggregates that
 // let reports/dashboards read O(days) instead of scanning O(transactions). Invalidated on each write.
-const dbRollups = new pouchDB(path.join(appDataPath, "rollups"));
+const dbRollups = openLocal("rollups");
 
 
 /**

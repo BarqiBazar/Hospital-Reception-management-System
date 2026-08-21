@@ -2,6 +2,10 @@ const { dbTransactions, dbRefund } = require("../db/config");
 const { logError } = require("../utils/logger");
 const { startOfDay, endOfDay, parseISO } = require("date-fns");
 const rollup = require("../utils/rollup");
+// Report window reads never materialise more than this many ledger rows (mirrors the transaction
+// controller's WINDOW_MAX_ROWS discipline). Reports over larger windows report themselves capped.
+const DEPT_WINDOW_MAX_ROWS = 60000;
+
 const ymdLocal = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
 // Government-hospital revenue reporting (Phase 10). Aggregates the fee-only transactions
@@ -222,7 +226,9 @@ const getDepartmentReport = async (req, res) => {
       startkey: [adminId, dayKey(startMs - 86400000)],
       endkey: [adminId, dayKey(endMs + 86400000) + "￿"],
       reduce: false,
+      limit: DEPT_WINDOW_MAX_ROWS, // bounded — a multi-year window cannot drag the whole ledger into memory
     });
+    const windowCapped = resp.rows.length >= DEPT_WINDOW_MAX_ROWS;
     const txns = resp.rows
       .map((r) => r.value)
       .filter(Boolean)
@@ -312,6 +318,7 @@ const getDepartmentReport = async (req, res) => {
       window: { startDate: start.toISOString(), endDate: end.toISOString() },
       departments: rows,
       totals,
+      windowCapped,
     });
   } catch (err) {
     logError("FEE REPORT CONTROLLER - DEPARTMENTS: ", err.message);
@@ -342,7 +349,9 @@ const getLabReport = async (req, res) => {
       startkey: [adminId, dayKey(startMs - 86400000)],
       endkey: [adminId, dayKey(endMs + 86400000) + "￿"],
       reduce: false,
+      limit: DEPT_WINDOW_MAX_ROWS, // bounded, same discipline as the department report
     });
+    const windowCapped = resp.rows.length >= DEPT_WINDOW_MAX_ROWS;
     let labs = resp.rows
       .map((r) => r.value)
       .filter(Boolean)
@@ -392,6 +401,7 @@ const getLabReport = async (req, res) => {
       window: { startDate: start.toISOString(), endDate: end.toISOString() },
       totals: { ...totals, patients: totals.patients.size, net: totals.revenue - labRefunds },
       byTest: Object.values(byTest).sort((a, b) => b.count - a.count),
+      windowCapped,
     });
   } catch (err) {
     logError("FEE REPORT CONTROLLER - LAB: ", err.message);

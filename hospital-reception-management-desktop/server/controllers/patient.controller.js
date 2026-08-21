@@ -322,7 +322,11 @@ const getAllPatients = async (req, res) => {
         endkey: [key, hi],
         include_docs: true,
         reduce: false,
+        // Bounded: a very wide window (or a mass import that landed on one day) must not drag tens of
+        // thousands of docs into memory. The capped flag below tells the UI to narrow the range.
+        limit: SCAN_CAP,
       });
+      candidatesCapped = resp.rows.length >= SCAN_CAP;
       patients = resp.rows.map((r) => r.doc).filter(Boolean).filter((p) => {
         const at = p?.createdAt ? new Date(p.createdAt) : null;
         if (!at || isNaN(at.getTime())) return false;

@@ -89,6 +89,14 @@ const killProcessOnPort = (port) => {
 };
 
 app.use(security.securityHeaders);
+// Gzip every JSON response over the LAN — a 1000-row transactions page is ~1.2 MB raw and ~100 KB
+// compressed, which is the difference between instant and sluggish on hospital wiring. The live
+// event stream (/events, SSE) must NOT be compressed: compression buffers it, and a buffered event
+// stream delivers nothing until the connection closes.
+const compression = require('compression');
+app.use(compression({
+  filter: (req, res) => req.path !== '/events' && compression.filter(req, res),
+}));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ limit: '5mb', extended: true }));
 
@@ -192,6 +200,17 @@ async function warmViews() {
       db.dbPatients.query('patients/byPatientRef', { limit: 1, reduce: false }),
       db.dbPatients.query('patients/search', { limit: 1, reduce: false }),
       db.dbPatients.query('patients/byPhoneDigits', { limit: 1, reduce: false }),
+      // Fee creation resolves the patient snapshot through THIS view on every single registration —
+      // measured cold at 30k patients: ~50 SECONDS to build. A desk must never be the one to pay it.
+      db.dbPatients.query('patients/byUserIdAndId', { limit: 1, reduce: false }),
+      // Date-filtered patient lists ("today", ranges) — built here, not on the first filter click.
+      db.dbPatients.query('patients/byCreatedAt', { limit: 1, reduce: false }),
+      // Refund headroom + refund reporting; queried on every refund and by the financial reports.
+      db.dbRefund && db.dbRefund.query('refunds/byAdminAndDate', { limit: 1, reduce: false }),
+      db.dbRefund && db.dbRefund.query('refunds/byAdminAndTransaction', { limit: 1, reduce: false }),
+      // Claim dedupe check runs inside every card-scheme fee creation.
+      db.dbClaims && db.dbClaims.query('claims/byTransaction', { limit: 1, reduce: false }),
+      db.dbAudit && db.dbAudit.query('audit/byAdminAndDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/facets', { limit: 1, reduce: false }),
       db.dbLedger && db.dbLedger.query('ledger/byStaff', { limit: 1 }),
       db.dbStaff.query('staff/byAdminId', { limit: 1, reduce: false }),
