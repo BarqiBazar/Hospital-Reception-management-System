@@ -188,6 +188,7 @@ export default function Navbar() {
       if (hasPermission("financialreports", "view")) items.push(nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"));
       if (hasPermission("financialreports", "view")) items.push(nav("Financial Report", "pi pi-file-export", "/report/financial"));
       if (hasPermission("financialreports", "view")) items.push(nav("Emergency Report", "pi pi-bolt", "/emergency-report"));
+      if (hasPermission("financialreports", "view")) items.push(nav("Departments", "pi pi-building", "/department-reports"));
       if (hasPermission("transactions", "view")) items.push(nav("Transactions", "pi pi-money-bill", "/transactions"));
       if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
       items.push(nav("Printer", "pi pi-print", "/printer"));
@@ -216,12 +217,16 @@ export default function Navbar() {
     // A receptionist sees only THEIR OWN collections + a personal analytics tab + their cash ledger.
     if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
     if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
+    if (isReception) items.push(nav("Day List", "pi pi-list", "/patient-list"));
     if (isReception) items.push(nav("My Ledger", "pi pi-wallet", "/my-ledger"));
 
     const reports = [
       hasPermission("financialreports", "view") && nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"),
       hasPermission("financialreports", "view") && nav("Financial Report", "pi pi-file-export", "/report/financial"),
       hasPermission("financialreports", "view") && nav("Emergency Daily Report", "pi pi-bolt", "/emergency-report"),
+      hasPermission("financialreports", "view") && nav("Department Reports", "pi pi-building", "/department-reports"),
+      hasPermission("financialreports", "view") && nav("Lab Details", "pi pi-chart-scatter", "/lab-details"),
+      (hasPermission("patients", "view") || hasPermission("financialreports", "view")) && nav("Daily Patient List", "pi pi-list", "/patient-list"),
       hasPermission("reconciliation", "create") && nav("Daily Closing", "pi pi-calculator", "/reconciliation"),
       hasPermission("reconciliation", "create") && nav("Employee Ledger", "pi pi-book", "/ledger"),
       hasPermission("healthcard", "view") && nav("Health Card Claims", "pi pi-id-card", "/health-card"),

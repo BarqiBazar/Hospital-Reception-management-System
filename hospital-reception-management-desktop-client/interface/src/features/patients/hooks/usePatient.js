@@ -58,10 +58,10 @@ export const usePatient = () => {
     /**
      * Get all categories
      */
-    const getAllPatients = async (page = 0, rows = 10, sortField = "patient_id", sortOrder = 1, filter = "") => {
+    const getAllPatients = async (page = 0, rows = 10, sortField = "patient_id", sortOrder = 1, filter = "", extra = {}) => {
         try {
             setIsLoading(true);
-            const response = await patientApi.getAll(page, rows, sortField, sortOrder, filter);
+            const response = await patientApi.getAll(page, rows, sortField, sortOrder, filter, extra);
             return response;
         } catch (error) {
             console.log(error)

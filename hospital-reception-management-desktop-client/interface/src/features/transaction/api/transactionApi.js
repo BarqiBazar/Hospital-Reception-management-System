@@ -122,6 +122,34 @@ export const transactionApi = {
         return response?.data;
     },
 
+    // ---- Refunds (Accountant / MS / Super Admin only — enforced server-side) ----
+    // Record a partial/full refund of the collected amount. Carries an idempotency key so a
+    // retried/double-clicked refund can never pay out twice.
+    createRefund: async (id, { amount, reason, method = "cash", paymentRef = "", clientRequestId } = {}) => {
+        const response = await apiClient.post(`transactions/${id}/refunds`, { amount, reason, method, paymentRef, clientRequestId });
+        return response?.data;
+    },
+    // Refund history + refundable headroom for one transaction.
+    getRefunds: async (id) => {
+        const response = await apiClient.get(`transactions/${id}/refunds`);
+        return response?.data;
+    },
+    // Tenant-wide refund ledger over a date window (feeds financial reports).
+    listRefunds: async ({ startDate, endDate, page = 0, rows = 50 } = {}) => {
+        const params = new URLSearchParams();
+        if (startDate) params.set('startDate', String(startDate));
+        if (endDate) params.set('endDate', String(endDate));
+        params.set('page', String(page));
+        params.set('rows', String(rows));
+        const response = await apiClient.get(`refunds?${params.toString()}`);
+        return response?.data;
+    },
+    // Cancel a recorded refund (kept + stamped, never deleted).
+    voidRefund: async (refundId, reason) => {
+        const response = await apiClient.post(`refunds/${encodeURIComponent(refundId)}/void`, { reason });
+        return response?.data;
+    },
+
     /**
      * Get sales report with various filters
      */

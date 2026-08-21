@@ -26,6 +26,11 @@ export const routePermissions = {
     "/hospital-setup": "staff.view",
     "/registration": "feecollection.create",
     "/emergency-report": "financialreports.view",
+    "/department-reports": "financialreports.view",
+    // Daily register + lab management: reachable by the desks that produce the data AND the roles
+    // that report on it (array = any-of).
+    "/patient-list": ["patients.view", "feecollection.create", "financialreports.view"],
+    "/lab-details": ["financialreports.view", "labcollection.view", "feecollection.create"],
     "/staff-overview": "staff.view",
     "/opds": "opds.view",
     "/opd/create": "opds.create",

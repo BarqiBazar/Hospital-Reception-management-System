@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useContext } from "react";
+import { useState, useEffect, useMemo, useContext, useRef } from "react";
 import { Dropdown } from "primereact/dropdown";
 import { MultiSelect } from "primereact/multiselect";
 import { InputNumber } from "primereact/inputnumber";
@@ -19,6 +19,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useSettings } from "@/hooks/useSettings";
 import { useDebounce } from "@/hooks/useDebounce";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { newRequestId } from "@/utils/idempotency";
 import { ReceiptModal } from "./ReceiptModal";
 import { DoctorPickerModal } from "./DoctorPickerModal";
 
@@ -240,14 +241,34 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
     };
   };
 
+  // Duplicate-charge protection (same scheme as ReceptionRegistration): a synchronous lock — the
+  // `canSave` guard is React state and lags a render behind a double-click — plus an idempotency key
+  // the server records at most one fee for. Key rotates only after a confirmed save / cleared form.
+  const submitLockRef = useRef(false);
+  const requestIdRef = useRef(newRequestId());
   const handleSave = async () => {
-    if (!canSave) return;
+    if (!canSave || submitLockRef.current) return;
+    submitLockRef.current = true;
     try {
-      const res = await collectFee(buildPayload());
+      const res = await collectFee({ ...buildPayload(), clientRequestId: requestIdRef.current });
+      requestIdRef.current = newRequestId();
       showGlobalToast({ severity: "success", summary: "Collected", detail: res?.message || "Saved", life: 2500 });
       setSaved(res?.transaction || null);
     } catch (error) {
-      showGlobalToast({ severity: "error", summary: "Error", detail: error?.response?.data?.message || "Failed to collect", life: 3500 });
+      const data = error?.response?.data;
+      if (data?.code === "DUPLICATE_SUSPECTED" && data?.transaction) {
+        // Already recorded moments ago — show the existing receipt instead of a dead-end error.
+        setSaved(data.transaction);
+        showGlobalToast({
+          severity: "warn", summary: "Already recorded",
+          detail: `This fee was already saved${data.transaction.receiptNumber ? ` (${data.transaction.receiptNumber})` : ""}. Reprint the receipt — do not charge again.`,
+          life: 6000,
+        });
+        return;
+      }
+      showGlobalToast({ severity: "error", summary: "Error", detail: data?.message || "Failed to collect", life: 3500 });
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
@@ -255,6 +276,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
     setPatientId("walk-in"); setCategoryId(defaultCategory?.id || null); setDoctorId(null); setDiscount(0);
     setSelectedTestIds([]); setProcedureId(null); setUseCustomProc(false); setCustomProcName(""); setCustomProcFee(0);
     setCardNumber(""); setBeneficiary(""); setPaymentMethod("cash");
+    requestIdRef.current = newRequestId();
   };
   const closeAndReset = () => { setSaved(null); resetForm(); };
 

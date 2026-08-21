@@ -290,6 +290,12 @@ export const PatientBlock = ({ t, settings, s }) => {
       {(isService || isHealth) ? (
         <KV label={`${isHealth ? "Health" : "Service"} Card #:`} value={t?.patient_card || ""} s={s} />
       ) : null}
+      {/* Whose entitlement this card is, and how the patient relates to them. A relative using an
+          employee's service card must be legible on the printed record — "Self" (or blank) means the
+          holder themselves. */}
+      {(isService || isHealth) && t?.patient_card_relation && !/^self$/i.test(t.patient_card_relation) ? (
+        <KV label="Card holder:" value={`${t?.patient_card_holder || ""}${t?.patient_card_holder ? " — " : ""}patient is ${t.patient_card_relation}`} s={s} />
+      ) : null}
       {/* The claim's reference, printed as the patient's VOUCHER — the number to quote when asking
           what happened to money owed for this visit. Only exists once a claim was raised. */}
       {t?.claimRef ? <KV label="Voucher No.:" value={t.claimRef} s={s} /> : null}

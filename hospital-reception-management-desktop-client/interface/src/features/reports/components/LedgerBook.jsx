@@ -21,7 +21,7 @@ import { REASONS, reasonByCode, HAS_VAR, allocateOldestFirst } from "../cashVari
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { BrandedLoader } from "@/components";
 import { ProgressLoader } from "@/components/common/ProgressLoader";
-import { printElement, printEscpos } from "@/utils/printReceipt";
+import { printThermalDoc } from "@/utils/printDocument";
 import { daybookEscpos, settlementReceiptEscpos } from "../escposReports";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 import { SettlementReceipt } from "./SettlementReceipt";
@@ -214,15 +214,14 @@ const Daybook = ({ data, title, subtitle, onCollect, busy = false }) => {
     const body = rows.map((r) => [r.date, r.collected, r.handedOver, r.notSubmitted ?? 0, r.variance, r.opening, r.closing, STATUS_LABEL[r.status] || "—"]);
     downloadCsv(`ledger-${(title || "employee").replace(/\s+/g, "-").toLowerCase()}.csv`, [header, ...body]);
   };
-  const print = async () => {
-    try {
-      if (await printEscpos(daybookEscpos({
-        staffName: title || "", window: data?.window || {},
-        opening: data?.opening, closing: data?.closing, rows: data?.rows || [],
-      }, settings))) return;
-    } catch (e) { console.error("Daybook ESC/POS failed:", e); }
-    printElement(printRef.current, `Ledger ${title || ""}`);
-  };
+  const print = () => printThermalDoc({
+    build: () => daybookEscpos({
+      staffName: title || "", window: data?.window || {},
+      opening: data?.opening, closing: data?.closing, rows: data?.rows || [],
+    }, settings),
+    htmlEl: printRef.current,
+    label: `Ledger ${title || ""}`,
+  });
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
@@ -1023,15 +1022,14 @@ export const LedgerBook = ({ selfMode = false }) => {
         visible={!!receipt} onHide={() => setReceipt(null)} style={{ width: "26rem", maxWidth: "95vw" }} modal>
         <div className="flex items-center gap-2 mb-2">
           <Button label="Print receipt" icon="pi pi-print" size="small" autoFocus
-            onClick={async () => {
-              try {
-                if (await printEscpos(settlementReceiptEscpos({
-                  staffName: receipt?.staffName, kind: receipt?.kind, amount: receipt?.amount,
-                  note: receipt?.note, date: receipt?.date, balanceAfter: receipt?.balanceAfter,
-                }, settings))) return;
-              } catch (e) { console.error("Settlement receipt ESC/POS failed:", e); }
-              printElement(receiptRef.current, "Settlement Receipt");
-            }} />
+            onClick={() => printThermalDoc({
+              build: () => settlementReceiptEscpos({
+                staffName: receipt?.staffName, kind: receipt?.kind, amount: receipt?.amount,
+                note: receipt?.note, date: receipt?.date, balanceAfter: receipt?.balanceAfter,
+              }, settings),
+              htmlEl: receiptRef.current,
+              label: "Settlement Receipt",
+            })} />
           <Button label="Close" icon="pi pi-times" size="small" text severity="secondary" onClick={() => setReceipt(null)} />
         </div>
         <div className="rounded-lg" style={{ background: "#eef2f6", padding: 12 }}>

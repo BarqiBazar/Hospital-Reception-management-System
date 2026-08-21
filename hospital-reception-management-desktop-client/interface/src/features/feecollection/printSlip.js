@@ -1,4 +1,4 @@
-import { printElement, printEscpos, escposLayout } from "@/utils/printReceipt";
+import { printThermalDoc } from "@/utils/printDocument";
 import { escposForTransaction } from "./escposSlips";
 
 /**
@@ -33,13 +33,11 @@ export const slipPrintLabel = (txn) => {
  */
 export const printTransactionSlip = async (txn, settings, { htmlEl, onFallbackWarn } = {}) => {
   if (!txn) return false;
-  try {
-    if (await printEscpos(escposForTransaction(txn, settings, await escposLayout()))) return true;
-  } catch (e) {
-    console.error("ESC/POS compose failed:", e);
-    onFallbackWarn?.(e);
-  }
-  if (!htmlEl) return false;
-  printElement(htmlEl, slipDocLabel(txn));
-  return true;
+  // The shared pipeline owns the raw-first / HTML-fallback transport (see utils/printDocument).
+  return printThermalDoc({
+    build: (layout) => escposForTransaction(txn, settings, layout),
+    htmlEl,
+    label: slipDocLabel(txn),
+    onFallbackWarn,
+  });
 };

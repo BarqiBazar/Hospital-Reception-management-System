@@ -10,7 +10,8 @@ const PERIOD_BADGE = { daily: "DAILY REPORT", monthly: "MONTHLY REPORT", yearly:
  */
 export const ReportDocument = ({ report, expensesTotal = 0, settings, periodType = "custom", periodLabel = "", generatedBy = "", compact = false }) => {
   const totals = report?.totals || { revenue: 0, cash: 0, digital: 0, program: 0, visits: 0 };
-  const net = (Number(totals.revenue) || 0) - (Number(expensesTotal) || 0);
+  const refundsTotal = Number(totals.refunds) || 0;
+  const net = (Number(totals.revenue) || 0) - refundsTotal - (Number(expensesTotal) || 0);
   const { th, td, numTd, sec } = sheetStyles(compact);
   const kpi = compact ? 13 : 16;
   const lbl = compact ? 8.5 : 9.5;
@@ -69,8 +70,9 @@ export const ReportDocument = ({ report, expensesTotal = 0, settings, periodType
           </tr>
           <tr>
             <Cell label="Health Card (program)" value={pkr(totals.program)} />
+            <Cell label="Refunds" value={pkr(refundsTotal)} accent="#b45309" />
             <Cell label="Expenses" value={pkr(expensesTotal)} accent="#b45309" />
-            <Cell label="Net (Revenue − Expenses)" value={pkr(net)} strong accent={net < 0 ? "#dc2626" : "#15803d"} />
+            <Cell label="Net (Rev − Ref − Exp)" value={pkr(net)} strong accent={net < 0 ? "#dc2626" : "#15803d"} />
             <Cell label="Avg / Visit" value={pkr(totals.visits ? totals.revenue / totals.visits : 0)} />
           </tr>
         </tbody>
