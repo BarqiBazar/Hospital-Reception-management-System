@@ -27,6 +27,10 @@ const SettingsProvider = ({ children }) => {
   const [isLoading, setIsLoading] = useState(true);
   // `settings` is captured by the retry effect's closure; a ref reads the CURRENT value instead.
   const loadedRef = useRef(false);
+  // Bumped on every sign-in/out: it RE-ARMS the retry loop. Without it, a retry loop that had
+  // already spent its attempts on the login screen was gone for good — if the single post-login
+  // fetch then failed, the desk sat with no fees/categories until something else happened to poke it.
+  const [retryGen, setRetryGen] = useState(0);
 
   const fetchSettings = useCallback(async () => {
     try {
@@ -50,26 +54,27 @@ const SettingsProvider = ({ children }) => {
   // Pushed the moment the Super Admin saves, on every connected desk.
   useLiveRefresh('settings', fetchSettings);
 
-  // Signing in (or out) changes whose settings these are — reload immediately rather than waiting.
+  // Signing in (or out) changes whose settings these are — reload immediately AND re-arm the retry
+  // loop for the new session.
   useEffect(() => {
-    const onAuthChanged = () => { loadedRef.current = false; fetchSettings(); };
+    const onAuthChanged = () => { loadedRef.current = false; setRetryGen((g) => g + 1); fetchSettings(); };
     window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
     return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged);
   }, [fetchSettings]);
 
   // Self-healing: keep trying until settings are actually in hand. Stops the moment they arrive, so a
   // normal start costs nothing, and no screen is left without fees or patient categories because the
-  // one fetch happened a second too early.
+  // one fetch happened a second too early. Re-armed per session via `retryGen`.
   useEffect(() => {
     if (loadedRef.current) return undefined;
     let attempts = 0;
     const id = setInterval(() => {
-      if (loadedRef.current || attempts >= 20) { clearInterval(id); return; }
+      if (loadedRef.current || attempts >= 150) { clearInterval(id); return; } // ~5 min per session
       attempts += 1;
       fetchSettings();
     }, 2000);
     return () => clearInterval(id);
-  }, [fetchSettings, settings]);
+  }, [fetchSettings, settings, retryGen]);
 
   // A desk that missed the push (asleep, stream reconnecting) catches up on focus.
   useEffect(() => {

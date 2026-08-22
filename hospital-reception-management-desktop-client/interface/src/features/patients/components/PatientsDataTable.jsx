@@ -49,8 +49,11 @@ export const PatientsDataTable = () => {
   const [sortOrder, setSortOrder] = useState(-1); // newest registrations first
   const [filter, setFilter] = useState("");
   // Structured filters — resolved server-side (see patient.controller getAllPatients).
-  const [typeFilter, setTypeFilter] = useState("");
-  const [genderFilter, setGenderFilter] = useState("");
+  // "all"/"any" sentinels, never "": PrimeReact's Dropdown treats an empty-string value as "no
+  // selection" and renders a blank white box. The sentinel keeps the label visible; it is mapped
+  // back to "" (= no server filter) when the query is built.
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [genderFilter, setGenderFilter] = useState("any");
   const [datePreset, setDatePreset] = useState("all");
   const [customRange, setCustomRange] = useState(null);
 
@@ -60,17 +63,20 @@ export const PatientsDataTable = () => {
   const [printOpen, setPrintOpen] = useState(false);
   const [printRows, setPrintRows] = useState([]);
   const printRef = useRef(null);
+  // Monotonic request id: only the LATEST load may write state. A slow filtered query that resolves
+  // after a newer one is discarded instead of overwriting the screen with stale (or empty) results.
+  const loadSeqRef = useRef(0);
 
   const { isAdmin, userPermissions } = useAuth();
   const canEdit = isAdmin || hasPermission(userPermissions, "patients", "edit");
   const canDelete = isAdmin || hasPermission(userPermissions, "patients", "delete");
 
   const typeOptions = useMemo(() => [
-    { label: "All categories", value: "" },
+    { label: "All categories", value: "all" },
     ...normalizePatientTypes(settings?.patientTypes).map((t) => ({ label: t.name, value: t.name })),
   ], [settings?.patientTypes]);
   const genderOptions = [
-    { label: "Any gender", value: "" },
+    { label: "Any gender", value: "any" },
     { label: "Male", value: "male" }, { label: "Female", value: "female" }, { label: "Other", value: "other" },
   ];
 
@@ -86,7 +92,9 @@ export const PatientsDataTable = () => {
   }, [datePreset, customRange]);
 
   const extra = useMemo(() => ({
-    patientType: typeFilter, gender: genderFilter, ...dateWindow,
+    patientType: typeFilter === "all" ? "" : typeFilter,
+    gender: genderFilter === "any" ? "" : genderFilter,
+    ...dateWindow,
   }), [typeFilter, genderFilter, dateWindow]);
 
   useEffect(() => {
@@ -96,12 +104,15 @@ export const PatientsDataTable = () => {
   }, [rows, sortField, sortOrder, filter, extra]);
 
   const loadPatients = async (page, rowsPerPage, sf, so, f = "", ex = {}) => {
+    const seq = ++loadSeqRef.current;
     try {
       const response = await getAllPatients(page, rowsPerPage, sf, so, f, ex);
+      if (seq !== loadSeqRef.current) return; // a newer load superseded this one — drop it
       setPatients(response?.patients || []);
       setPatientsCount(Number(response?.patientsCount) || 0);
       setCountCapped(!!response?.patientsCountIsCapped);
     } catch (error) {
+      if (seq !== loadSeqRef.current) return;
       console.log(error);
       showGlobalToast({ severity: "error", summary: "Error", detail: "Failed to load patients" });
     }
@@ -131,7 +142,8 @@ export const PatientsDataTable = () => {
   };
 
   const filterLabel = [
-    typeFilter, genderFilter,
+    typeFilter === "all" ? "" : typeFilter,
+    genderFilter === "any" ? "" : genderFilter,
     dateWindow.startDate ? `${dateWindow.startDate}${dateWindow.endDate !== dateWindow.startDate ? ` – ${dateWindow.endDate}` : ""}` : "",
     filter ? `“${filter}”` : "",
   ].filter(Boolean).join(" · ") || "All patients";
@@ -187,8 +199,10 @@ export const PatientsDataTable = () => {
         </div>
       </div>
       <div className="flex items-center gap-2 flex-wrap">
-        <Dropdown value={typeFilter} options={typeOptions} onChange={(e) => setTypeFilter(e.value ?? "")} className="w-14rem" style={{ minWidth: "12rem" }} />
-        <Dropdown value={genderFilter} options={genderOptions} onChange={(e) => setGenderFilter(e.value ?? "")} style={{ minWidth: "9rem" }} />
+        <Dropdown value={typeFilter} options={typeOptions} onChange={(e) => setTypeFilter(e.value ?? "all")}
+          placeholder="Select category" className="w-14rem" style={{ minWidth: "12rem" }} />
+        <Dropdown value={genderFilter} options={genderOptions} onChange={(e) => setGenderFilter(e.value ?? "any")}
+          placeholder="Gender" style={{ minWidth: "9rem" }} />
         <Dropdown value={datePreset} options={DATE_PRESETS} onChange={(e) => setDatePreset(e.value ?? "all")} style={{ minWidth: "10rem" }} />
         {datePreset === "custom" && (
           <Calendar value={customRange} onChange={(e) => setCustomRange(e.value)} selectionMode="range" readOnlyInput dateFormat="dd M yy" placeholder="Pick a range" />

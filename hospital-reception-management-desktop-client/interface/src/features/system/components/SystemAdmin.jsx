@@ -12,7 +12,6 @@ import { SyncStatus } from "./SyncStatus";
 import { EnvSelector } from "./EnvSelector";
 import { ReadinessPanel } from "./ReadinessPanel";
 import { DevicesPanel } from "./DevicesPanel";
-import { PrinterSelector } from "./PrinterSelector";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
 const toISODate = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
@@ -23,7 +22,8 @@ const SECTIONS = [
   { key: "niche", label: "Hospital Type", icon: "pi pi-sitemap", hint: "Government or private" },
   { key: "data", label: "Data & Backup", icon: "pi pi-database", hint: "Download / restore" },
   { key: "server", label: "Server & Sync", icon: "pi pi-server", hint: "LAN URL + CouchDB sync" },
-  { key: "printer", label: "Printer", icon: "pi pi-print", hint: "Connection status" },
+  // "Printer" intentionally absent: printing is configured in ONE place — Hospital Configuration →
+  // Printing — so two menus can never disagree about the same settings.
   { key: "devices", label: "Devices & Access", icon: "pi pi-desktop", hint: "LAN monitor" },
 ];
 
@@ -234,7 +234,6 @@ export const SystemAdmin = () => {
             </div>
           )}
 
-          {active === "printer" && <PrinterSelector />}
           {active === "devices" && <DevicesPanel />}
         </div>
       </div>

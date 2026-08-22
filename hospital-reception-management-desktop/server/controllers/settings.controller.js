@@ -255,23 +255,64 @@ const updatePrintSettings = async (req, res) => {
     if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
       return res.status(403).json({ message: "Not allowed to edit print settings." });
     }
-    const { receiptFooter, receiptHeaderLine, slipLogos, invoiceFooter, slipFooter, emergencyText, signatureLabel } = req.body;
+    const { receiptFooter, receiptHeaderLine, slipLogos, invoiceFooter, slipFooter, emergencyText, signatureLabel, printPolicy } = req.body;
     const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
 
-    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
-    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
-
+    // Apply ONLY this request's fields onto whatever doc is current — used fresh on every retry, so
+    // a concurrent editor's unrelated changes are never clobbered by a stale in-memory copy.
     const clip = (v) => `${v ?? ""}`.slice(0, 600);
-    if (receiptFooter !== undefined) doc.receiptFooter = clip(receiptFooter);
-    if (receiptHeaderLine !== undefined) doc.receiptHeaderLine = clip(receiptHeaderLine);
-    if (slipLogos !== undefined) doc.slipLogos = !!slipLogos;
-    if (invoiceFooter !== undefined) doc.invoiceFooter = clip(invoiceFooter);
-    if (slipFooter !== undefined) doc.slipFooter = clip(slipFooter);
-    if (emergencyText !== undefined) doc.emergencyText = clip(emergencyText);
-    if (signatureLabel !== undefined) doc.signatureLabel = clip(signatureLabel);
-    doc.updatedAt = new Date().toISOString();
+    const applyRequest = (doc) => {
+      if (receiptFooter !== undefined) doc.receiptFooter = clip(receiptFooter);
+      if (receiptHeaderLine !== undefined) doc.receiptHeaderLine = clip(receiptHeaderLine);
+      if (slipLogos !== undefined) doc.slipLogos = !!slipLogos;
+      if (invoiceFooter !== undefined) doc.invoiceFooter = clip(invoiceFooter);
+      if (slipFooter !== undefined) doc.slipFooter = clip(slipFooter);
+      if (emergencyText !== undefined) doc.emergencyText = clip(emergencyText);
+      if (signatureLabel !== undefined) doc.signatureLabel = clip(signatureLabel);
+      // Central per-desk SLIP FORMAT policy: which output every desk type prints its slip on —
+      // "thermal" (80mm raw/HTML, the default), "a5" or "a4" (silent page print). Values are clamped
+      // to the whitelist so a bad client can never write an unprintable format; an absent policy
+      // means thermal everywhere, which is exactly the pre-policy behavior.
+      if (printPolicy !== undefined) {
+        const FORMATS = new Set(["thermal", "a5", "a4"]);
+        const DESKS = ["general", "emergency", "specialist", "laboratory"];
+        const desks = {};
+        for (const d of DESKS) {
+          const v = `${printPolicy?.desks?.[d] || ""}`.toLowerCase();
+          desks[d] = FORMATS.has(v) ? v : "thermal";
+        }
+        // Page-print preferences for the A5/A4 doc types (thermal has its own roll geometry):
+        // orientation, margins and copies — clamped so no client can write an unprintable value.
+        const rawPage = printPolicy?.page || {};
+        const page = {
+          orientation: `${rawPage.orientation || ""}`.toLowerCase() === "landscape" ? "landscape" : "portrait",
+          margin: ["none", "small", "normal"].includes(`${rawPage.margin || ""}`.toLowerCase())
+            ? `${rawPage.margin}`.toLowerCase() : "normal",
+          copies: Math.min(5, Math.max(1, parseInt(rawPage.copies, 10) || 1)),
+        };
+        doc.printPolicy = { desks, allowDeskOverride: !!printPolicy?.allowDeskOverride, page };
+      }
+      doc.updatedAt = new Date().toISOString();
+      return doc;
+    };
 
-    await dbSettings.put(doc);
+    // Two editors can save at once (the Printer screen's desk table and Hospital Setup both write
+    // here). On a conflict, RE-READ the current doc and re-apply this request's fields to it.
+    let doc = null;
+    let saved = false;
+    for (let attempt = 0; attempt < 4 && !saved; attempt++) {
+      const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+      doc = applyRequest(
+        result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() }
+      );
+      try {
+        await dbSettings.put(doc);
+        saved = true;
+      } catch (e) {
+        if (e.status !== 409 && e.statusCode !== 409) throw e;
+      }
+    }
+    if (!saved) return res.status(409).json({ message: "Settings are being saved by someone else — try again." });
     announceSettings();
     res.status(200).json({ message: "Print settings saved", settings: doc });
   } catch (err) {

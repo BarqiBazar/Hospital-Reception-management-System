@@ -1,6 +1,7 @@
 import { setCols } from "@/utils/escpos";
 import { loadBitonal } from "@/utils/escposRaster";
 import { AJK_HEALTH_LOGO, AJK_STATE_LOGO } from "@/assets/ajkLogos";
+import { ROLLS, normalizeRollWidth } from "@/utils/printEngine";
 
 // The user's chosen default printer for this machine (empty = "ask every time" via the OS dialog).
 const getSelectedPrinter = async () => {
@@ -36,7 +37,8 @@ export const escposLayout = async () => {
         // Set the paper width BEFORE composing: every helper measures against it, and a mismatch is
         // not cosmetic — the printer wraps the overflow mid-word and drags the rest of the slip out
         // of alignment. The deployed Sewoo measured 42 columns, not the nominal 48.
-        setCols(cs?.paperCols || 42);
+        // On a 58mm roll the default is 32 columns; an explicit paperCols choice always wins.
+        setCols(cs?.paperCols || ROLLS[normalizeRollWidth(cs?.rollWidthMm)].cols);
         // Decode the emblems once here rather than inside the composers: decoding is asynchronous
         // (an Image has to load) and the composers are synchronous byte builders. Cached after the
         // first print, so this costs nothing from the second slip onwards.
@@ -63,6 +65,16 @@ export const escposLayout = async () => {
 };
 
 /**
+ * Best-effort printer TYPE detection from its name/description — receipt/thermal printers almost
+ * always identify themselves (brand, "thermal", "receipt", "POS", "80mm", or the Generic/Text-Only
+ * driver they run on). Shared by the Printer screen (guidance badges) and printEscpos (the garbage
+ * guard below), so both always agree.
+ */
+export const looksThermalPrinter = (pr) =>
+    /thermal|receipt|pos[- _]|80\s?mm|58\s?mm|tm[- ]?[a-z0-9]|rp[- ]?\d|sewoo|rongta|xprinter|bixolon|citizen\s?ct|star\s?tsp|generic\s*\/?\s*text/i
+        .test(`${pr?.name || ""} ${pr?.displayName || ""} ${pr?.description || ""}`);
+
+/**
  * Print a slip as raw ESC/POS — the printer draws the QR itself and cuts on command.
  *
  * @param {Uint8Array} bytes composed by features/feecollection/escposSlips
@@ -73,6 +85,17 @@ export const printEscpos = async (bytes) => {
     const device = await getSelectedPrinter();
     if (!device || !window.electronAPI?.printRaw) return false;
     if (!(await useRawEscpos())) return false;
+    // GARBAGE GUARD: raw ESC/POS sent to a laser/inkjet prints pages of control-code gibberish.
+    // If the chosen printer clearly identifies as a PAGE printer, refuse raw here so the caller's
+    // HTML fallback (which that driver renders correctly) takes over instead of wasting paper.
+    try {
+        const list = (await window.electronAPI?.getPrinters?.()) || [];
+        const chosen = list.find((x) => x.name === device);
+        if (chosen && !looksThermalPrinter(chosen)) {
+            console.warn(`Raw ESC/POS skipped: "${chosen.displayName}" looks like a page printer.`);
+            return false;
+        }
+    } catch { /* no list — proceed as before */ }
     try {
         const res = await window.electronAPI.printRaw({ data: Array.from(bytes), deviceName: device });
         if (!res?.success) console.error("Raw ESC/POS print failed:", res?.reason);
@@ -85,7 +108,6 @@ export const printEscpos = async (bytes) => {
 
 // Open a print window carrying all app stylesheets and trigger the OS print dialog (fallback path).
 // Thermal roll geometry — keep in step with the silent path in main.js.
-const ROLL_W_MM = 80;
 const ROLL_MARGIN_MM = 2;
 const ROLL_MAX_H_MM = 1200;
 // Trailing FEED — the cutter sits ~10-15mm past the print head, so a page ending exactly at the last
@@ -100,7 +122,7 @@ const ROLL_FEED_MM = 16;
  * (`size: 80mm auto` reads correctly but is invalid CSS — a length cannot be mixed with the `auto`
  * keyword — so the browser drops the declaration and falls back to the default paper.)
  */
-const printViaDialog = (innerHTML, title = "Receipt") => {
+const printViaDialog = (innerHTML, title = "Receipt", rollWMm = 80) => {
     const printWindow = window.open('', '_blank');
     const currentStylesheets = Array.from(
         document.querySelectorAll('link[rel="stylesheet"], style')
@@ -114,9 +136,9 @@ const printViaDialog = (innerHTML, title = "Receipt") => {
         ${currentStylesheets.join('\n')}
         <style id="hms-page-box">
           html, body { margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
-          body { width: ${ROLL_W_MM - ROLL_MARGIN_MM * 2}mm; }
+          body { width: ${rollWMm - ROLL_MARGIN_MM * 2}mm; }
           * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-          @page { size: ${ROLL_W_MM}mm ${ROLL_MAX_H_MM}mm; margin: ${ROLL_MARGIN_MM}mm; }
+          @page { size: ${rollWMm}mm ${ROLL_MAX_H_MM}mm; margin: ${ROLL_MARGIN_MM}mm; }
           .page-break-after { page-break-after: always; break-after: page; }
         </style>
       </head>
@@ -141,7 +163,7 @@ const printViaDialog = (innerHTML, title = "Receipt") => {
             if (box) {
                 box.innerHTML = box.innerHTML.replace(
                     /@page \{[^}]*\}/,
-                    `@page { size: ${ROLL_W_MM}mm ${h}mm; margin: ${ROLL_MARGIN_MM}mm; }`
+                    `@page { size: ${rollWMm}mm ${h}mm; margin: ${ROLL_MARGIN_MM}mm; }`
                 );
             }
         } catch { /* fall through and print at the render height */ }
@@ -156,14 +178,21 @@ const printViaDialog = (innerHTML, title = "Receipt") => {
 // otherwise (or on failure) fall back to the OS print dialog.
 export const printHTML = async (innerHTML, title = "Receipt") => {
     if (!innerHTML) return;
-    const device = await getSelectedPrinter();
+    // Both paths use the machine's saved roll stock (58 or 80mm), so the page box always matches
+    // the paper actually in the printer.
+    let device = "", rollW = 80;
+    try {
+        const cs = await window.electronAPI?.getClientSettings?.();
+        device = cs?.defaultPrinter || "";
+        rollW = normalizeRollWidth(cs?.rollWidthMm);
+    } catch { /* OS dialog at 80mm */ }
     if (device && window.electronAPI?.printHTML) {
         try {
-            const res = await window.electronAPI.printHTML({ html: innerHTML, deviceName: device });
+            const res = await window.electronAPI.printHTML({ html: innerHTML, deviceName: device, widthMm: rollW });
             if (res?.success) return;
         } catch { /* fall through to the dialog */ }
     }
-    printViaDialog(innerHTML, title);
+    printViaDialog(innerHTML, title, rollW);
 };
 
 // Print a specific DOM element.
@@ -182,13 +211,13 @@ export const printReceipt = () => {
 // printer (no silent default, no roll-height math) — used by PagePrintDialog.
 
 /** Silently print `innerHTML` to `deviceName` at a real page size (default A5). */
-export const printPage = async (innerHTML, { deviceName, pageSize = "A5" } = {}) => {
+export const printPage = async (innerHTML, { deviceName, pageSize = "A5", landscape = false, copies = 1, marginMm } = {}) => {
     if (!innerHTML || !window.electronAPI?.printPage) return { success: false, reason: "unavailable" };
-    return window.electronAPI.printPage({ html: innerHTML, deviceName, pageSize });
+    return window.electronAPI.printPage({ html: innerHTML, deviceName, pageSize, landscape, copies, marginMm });
 };
 
 /** Render `innerHTML` to a PDF at a real page size and let the user Save As. */
-export const downloadPdf = async (innerHTML, { pageSize = "A5", filename = "report.pdf" } = {}) => {
+export const downloadPdf = async (innerHTML, { pageSize = "A5", filename = "report.pdf", landscape = false, marginMm } = {}) => {
     if (!innerHTML || !window.electronAPI?.savePDF) return { success: false, reason: "unavailable" };
-    return window.electronAPI.savePDF({ html: innerHTML, pageSize, filename });
+    return window.electronAPI.savePDF({ html: innerHTML, pageSize, filename, landscape, marginMm });
 };

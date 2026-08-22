@@ -6,7 +6,7 @@ const PrinterPage = () => (
       <i className="pi pi-print" style={{ color: "#2563eb", fontSize: "1.3rem" }} />
       <span className="text-2xl font-bold">Printer</span>
     </div>
-    <p className="text-gray-500 text-sm mb-4">See the printer connected to this desk and choose which one prints receipts &amp; slips.</p>
+    <p className="text-gray-500 text-sm mb-4">This desk's assigned doc type (Thermal 80mm / A5 / A4), the printer that prints it, and one-click tests for every detected printer.</p>
     <div className="card p-5">
       <PrinterSelector />
     </div>

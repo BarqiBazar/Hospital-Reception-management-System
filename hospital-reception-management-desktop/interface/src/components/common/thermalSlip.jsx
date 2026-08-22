@@ -166,17 +166,21 @@ export const SerialRow = ({ label, value, placeholder, right, s }) => (
  * shrunken impression of it. In the compact preview the roll is drawn at ROLL_PREVIEW_PX for
  * ROLL_PRINTABLE_MM, so the area is scaled by exactly that ratio and stays in proportion.
  */
-export const BlankWriteArea = ({ inches = 8, s, compact = false }) => {
+export const BlankWriteArea = ({ inches = 8, s, compact = false, fill = false }) => {
   const n = Number(inches) || 0;
-  if (n <= 0) return null;
+  // `fill` (page formats): the writing area is NOT a fixed number of inches — the A5/A4 sheet
+  // dictates the height, and this block absorbs whatever the fixed content leaves over. That is what
+  // pins the footer to the bottom of the page and what stops a fixed 8" area from pushing a ticket
+  // onto a second sheet. With writing disabled it degrades to a plain flexible spacer.
+  if (n <= 0) return fill ? <div style={{ flex: "1 1 auto" }} /> : null;
   const mm = n * 25.4;
   const h = compact ? `${Math.round(mm * (ROLL_PREVIEW_PX / ROLL_PRINTABLE_MM))}px` : `${mm}mm`;
   return (
-    <div>
+    <div style={fill ? { flex: "1 1 auto", display: "flex", flexDirection: "column", minHeight: 30 } : undefined}>
       <Rule space={2} />
       <div style={{ fontSize: s.base, fontWeight: 700 }}>Provisional Diagnosis:</div>
       <div style={{ fontSize: s.xs }}>Clinical Findings / Investigations / Treatment / Referral</div>
-      <div style={{ height: h }} />
+      <div style={fill ? { flex: "1 1 auto" } : { height: h }} />
       <Rule space={2} />
     </div>
   );
@@ -312,7 +316,7 @@ export const PatientBlock = ({ t, settings, s }) => {
  */
 
 /** The outer column every thermal slip sits in. */
-export const SlipShell = ({ children, compact = false }) => (
+export const SlipShell = ({ children, compact = false, fill = false }) => (
   <div style={{
     fontFamily: MONO,
     color: "#000",
@@ -320,6 +324,9 @@ export const SlipShell = ({ children, compact = false }) => (
     maxWidth: compact ? ROLL_PREVIEW_PX : `${ROLL_PRINTABLE_MM}mm`,
     margin: "0 auto",
     lineHeight: 1.35,
+    // `fill` (page formats): the shell becomes a column that spans the sheet's content box, so the
+    // BlankWriteArea can flex to the remaining page height and the footer sits at the page bottom.
+    ...(fill ? { height: "100%", display: "flex", flexDirection: "column", boxSizing: "border-box" } : null),
   }}>
     {children}
   </div>

@@ -216,3 +216,31 @@ test("a fee save back-fills item ids on a legacy catalogue", async () => {
   assert.ok(after.specialtyTypes[0].id, "specialty got no id");
   assert.ok(after.labTests[0].id, "lab test got no id");
 });
+
+test("print policy: per-desk slip formats save, clamp to the whitelist, and survive a fee-config save", async () => {
+  const { dbSettings, controller } = loadSettings({ ...LEGACY_SETTINGS });
+  const admin = { role: "admin", _id: "superadmin" };
+
+  // Save a policy with one bad value — it must clamp to thermal, never an unprintable format.
+  let res = mockRes();
+  await controller.updatePrintSettings({
+    user: admin,
+    body: { printPolicy: { desks: { general: "a5", emergency: "thermal", specialist: "A4", laboratory: "banana" }, allowDeskOverride: true } },
+  }, res);
+  assert.equal(res.statusCode, 200);
+  let saved = dbSettings.all().find((d) => d._id === "settings-main");
+  assert.deepEqual(saved.printPolicy.desks, { general: "a5", emergency: "thermal", specialist: "a4", laboratory: "thermal" });
+  assert.equal(saved.printPolicy.allowDeskOverride, true);
+
+  // A receptionist may NOT set the policy.
+  res = mockRes();
+  await controller.updatePrintSettings({ user: { role: "staff", staffRole: "receptionist", _id: "r", adminId: "superadmin" }, body: { printPolicy: {} } }, res);
+  assert.equal(res.statusCode, 403);
+
+  // An unrelated fee-config save must PRESERVE the policy (doc mutated in place, not rebuilt).
+  res = mockRes();
+  await controller.updateFeeConfig({ user: admin, body: { opdFee: 30 } }, res);
+  saved = dbSettings.all().find((d) => d._id === "settings-main");
+  assert.equal(saved.opdFee, 30);
+  assert.deepEqual(saved.printPolicy.desks.general, "a5", "policy must survive other settings saves");
+});

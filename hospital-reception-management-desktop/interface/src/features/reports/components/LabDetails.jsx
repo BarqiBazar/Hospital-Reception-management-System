@@ -52,7 +52,7 @@ export const LabDetails = () => {
   const [mode, setMode] = useState("daily");
   const [anchor, setAnchor] = useState(new Date());
   const [range, setRange] = useState([new Date(), new Date()]);
-  const [test, setTest] = useState("");
+  const [test, setTest] = useState("all"); // sentinel — "" renders as a blank Dropdown in PrimeReact
   const [patientSearch, setPatientSearch] = useState("");
   const debouncedSearch = useDebounce(patientSearch, 400);
 
@@ -76,7 +76,7 @@ export const LabDetails = () => {
       setLoading(true);
       try {
         const [rep, txns] = await Promise.all([
-          feeReportApi.getLabReport(win.start, win.end, test ? { test } : {}),
+          feeReportApi.getLabReport(win.start, win.end, test !== "all" ? { test } : {}),
           feeCollectionApi.getByRange(win.start, win.end, "laboratory"),
         ]);
         if (!alive) return;
@@ -91,7 +91,7 @@ export const LabDetails = () => {
   }, [win.start, win.end, test, tick]);
 
   const testOptions = useMemo(() => [
-    { label: "All tests", value: "" },
+    { label: "All tests", value: "all" },
     ...(settings?.labTests || []).map((t) => ({ label: t.name, value: t.name })),
   ], [settings?.labTests]);
 
@@ -101,7 +101,7 @@ export const LabDetails = () => {
   // Visit list narrowed by the patient search (and the selected test), in memory over the window.
   const visibleVisits = useMemo(() => {
     let list = visits;
-    if (test) list = list.filter((t) => (t.fee?.tests || []).some((x) => x?.name === test));
+    if (test !== "all") list = list.filter((t) => (t.fee?.tests || []).some((x) => x?.name === test));
     const q = debouncedSearch.trim().toLowerCase();
     if (q) {
       list = list.filter((t) =>
@@ -119,7 +119,7 @@ export const LabDetails = () => {
       <ReportSheet
         compact={compact}
         title="LABORATORY REPORT"
-        badge={test || "All Tests"}
+        badge={test !== "all" ? test : "All Tests"}
         meta={[
           { label: "Period", value: win.label },
           { label: "Lab visits", value: num(totals.labVisits) },
@@ -166,7 +166,7 @@ export const LabDetails = () => {
         </FilterField>
       )}
       <FilterField label="Test type" hint="From the hospital's own lab-test catalogue.">
-        <Dropdown value={test} options={testOptions} onChange={(e) => setTest(e.value ?? "")} filter className="w-full" />
+        <Dropdown value={test} options={testOptions} onChange={(e) => setTest(e.value ?? "all")} filter className="w-full" />
       </FilterField>
       <FilterField label="Find patient">
         <IconField iconPosition="left">

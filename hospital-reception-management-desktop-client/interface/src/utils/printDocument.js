@@ -34,8 +34,8 @@ export const printThermalDoc = async ({ build, htmlEl, label = "Document", onFal
 
 const htmlOf = ({ innerHTML, htmlEl }) => innerHTML ?? htmlEl?.innerHTML ?? "";
 
-export const printPageDoc = async ({ innerHTML, htmlEl, deviceName, pageSize = "A4" } = {}) =>
-  printPage(htmlOf({ innerHTML, htmlEl }), { deviceName, pageSize });
+export const printPageDoc = async ({ innerHTML, htmlEl, deviceName, pageSize = "A4", landscape = false, copies = 1, marginMm } = {}) =>
+  printPage(htmlOf({ innerHTML, htmlEl }), { deviceName, pageSize, landscape, copies, marginMm });
 
-export const downloadPdfDoc = async ({ innerHTML, htmlEl, pageSize = "A4", filename = "report.pdf" } = {}) =>
-  downloadPdf(htmlOf({ innerHTML, htmlEl }), { pageSize, filename });
+export const downloadPdfDoc = async ({ innerHTML, htmlEl, pageSize = "A4", filename = "report.pdf", landscape = false, marginMm } = {}) =>
+  downloadPdf(htmlOf({ innerHTML, htmlEl }), { pageSize, filename, landscape, marginMm });

@@ -24,8 +24,49 @@ const syncTracker = require("../utils/syncTracker");
 // explicitly opts in.
 // ----------------------------------------------------------------------------------------------
 const envConfig = require("../utils/envConfig");
+
+// Namespace for HRMS databases on a (possibly shared) CouchDB — keeps HRMS data
+// isolated from the clinic app, which syncs to the un-prefixed database names.
+const DB_PREFIX = "hrms_";
+
+// Local database root (isolated from the clinic app); each environment gets a subfolder under it.
+let dbRoot;
+if (process.platform === "win32") {
+  dbRoot = path.join(process.env.APPDATA, "hospital-reception-management-system", "server", "databases");
+} else {
+  const xdgDataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  dbRoot = path.join(xdgDataHome, "hospital-reception-management-system", "server", "databases");
+}
+
+// ----- Environment resolution + AUTO-SELECT of the populated store ----------------------------
+// RAW_ENV is what configuration asks for: the System-screen override, else HMS_ENV in .env, else
+// production. A NEW build installed over an OLD one must open the OLD data, not an empty store —
+// which is exactly what happened when the old data sat under a different environment folder than
+// the one the new build defaults to. So we AUTO-SELECT: if the operator has not explicitly chosen
+// an environment and no CouchDB sync is configured (the plain standalone upgrade), and the
+// configured env's folder is empty while the OTHER standard env already holds data, we adopt the
+// populated one. The existing data takes priority; a fresh sync-configured client (meant to start
+// empty and fill from CouchDB) and any explicit choice are always respected.
 const RAW_ENV = (envConfig.getOverride() || process.env.HMS_ENV || "production").trim().toLowerCase();
-const HMS_ENV = RAW_ENV === "local" ? "local" : "production";
+const HAS_OVERRIDE = !!(envConfig.getOverride() || "").trim();
+const COUCH_CONFIGURED = /^https?:\/\//i.test((process.env.COUCH_DB_URI_PROD || process.env.COUCH_DB_URI || "").trim());
+
+// A folder is a POPULATED HRMS store if it already holds one of the core databases. PouchDB's
+// leveldb adapter stores each database as its own subdirectory, so a simple existence check works.
+const CORE_DBS = ["patients", "transactions", "staff", "settings"];
+const storeHasData = (dir) => {
+  try { return CORE_DBS.some((n) => fs.existsSync(path.join(dir, n))); } catch (e) { return false; }
+};
+
+let resolvedEnv = RAW_ENV === "local" ? "local" : "production";
+if (!HAS_OVERRIDE && !COUCH_CONFIGURED && !storeHasData(path.join(dbRoot, resolvedEnv))) {
+  const other = resolvedEnv === "production" ? "local" : "production";
+  if (storeHasData(path.join(dbRoot, other))) {
+    console.log(`[DB] '${resolvedEnv}' store is empty but '${other}' already has data — using '${other}' so the existing data is kept.`);
+    resolvedEnv = other;
+  }
+}
+const HMS_ENV = resolvedEnv;
 const IS_LOCAL = HMS_ENV === "local";
 
 // CouchDB sync is OPTIONAL. In "local" mode (or when no URI resolves) the app runs entirely on the
@@ -39,18 +80,6 @@ const COUCH_DB_URI = IS_LOCAL ? "" : (
 ).trim();
 const SYNC_ENABLED = /^https?:\/\//i.test(COUCH_DB_URI);
 
-// Namespace for HRMS databases on a (possibly shared) CouchDB — keeps HRMS data
-// isolated from the clinic app, which syncs to the un-prefixed database names.
-const DB_PREFIX = "hrms_";
-
-// Local database root (isolated from the clinic app), then a per-environment subfolder.
-let dbRoot;
-if (process.platform === "win32") {
-  dbRoot = path.join(process.env.APPDATA, "hospital-reception-management-system", "server", "databases");
-} else {
-  const xdgDataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
-  dbRoot = path.join(xdgDataHome, "hospital-reception-management-system", "server", "databases");
-}
 const appDataPath = path.join(dbRoot, HMS_ENV);
 
 // Ensure the environment's databases directory exists.

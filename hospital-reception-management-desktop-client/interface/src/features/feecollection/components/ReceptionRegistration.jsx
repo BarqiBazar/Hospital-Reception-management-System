@@ -21,7 +21,9 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useFillViewport } from "@/hooks/useFillViewport";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReceiptModal } from "./ReceiptModal";
-import { printTransactionSlip } from "../printSlip";
+import { printTransactionSlip, resolveSlipFormat, pagePrefsOf, pageLayoutOf, SLIP_FORMATS } from "../printSlip";
+import { PageSlip } from "./PageSlip";
+import { DeskPrinterPicker } from "./DeskPrinterPicker";
 import { OutDoorTicket } from "./OutDoorTicket";
 import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
@@ -108,7 +110,18 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
 
   const { settings } = useSettings();
   const opdFee = Number(settings?.opdFee ?? 0);
-  const patientTypes = useMemo(() => normalizePatientTypes(settings?.patientTypes), [settings?.patientTypes]);
+  // The desk must NEVER be without patient categories: if the hospital's configured list has not
+  // arrived yet (cold start, settings still loading), fall back to the standard set. The server
+  // prices every visit from ITS OWN settings, so a fallback tile can never charge a wrong amount.
+  const patientTypes = useMemo(() => {
+    const configured = normalizePatientTypes(settings?.patientTypes);
+    if (configured.length) return configured;
+    return normalizePatientTypes([
+      { name: "Civil", requiresCard: false },
+      { name: "Government Employee", requiresCard: true, cardLabel: "Service Card No." },
+      { name: "Health Card", requiresCard: true, cardLabel: "Health Card No." },
+    ]);
+  }, [settings?.patientTypes]);
   const specialtyTypes = settings?.specialtyTypes || [];
   const labTests = settings?.labTests || [];
   // Private hospitals charge a consultation fee (+ one-time registration fee for new patients).
@@ -144,6 +157,12 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const [doneBusy, setDoneBusy] = useState(false);
   const [phoneMatches, setPhoneMatches] = useState(null); // patients found on the same phone (dialog)
   const [showPreview, setShowPreview] = useState(true);    // slip receipt shown by default
+  // The desk's CONFIGURED slip format (central policy + allowed local override) and the format the
+  // operator has ACTIVE for the next registration. `deskFormat` drives both the live preview and
+  // the print; it defaults to the configured format and can be switched (Thermal / A5 / A4) for
+  // this session on the preview toolbar without changing the saved policy.
+  const [configuredFormat, setConfiguredFormat] = useState("thermal");
+  const [deskFormat, setDeskFormat] = useState("thermal");
   const [testSearch, setTestSearch] = useState("");        // search within the lab-tests box
   const [specSearch, setSpecSearch] = useState("");        // search within the specialty box
   const nameRef = useRef(null);
@@ -175,6 +194,16 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
 
   useEffect(() => { focusName(); }, []); // start typing the patient name immediately
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const f = await resolveSlipFormat(settings, desk.code);
+      if (alive) { setConfiguredFormat(f); setDeskFormat(f); }
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings?.printPolicy, desk.code]);
 
   // F2 still jumps to the scan box — it is the way to type a code by hand, or to check what was read.
   useEffect(() => {
@@ -330,7 +359,9 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     }
   } else {
     if (!form.name.trim()) missing.push("patient name");
-    if (!isEmergency && !selectedType) missing.push("patient type");
+    // Patient type is recorded on EVERY desk, Emergency included — the register and reports need it.
+    // The one exception: an unknown/unidentified emergency patient, who can't be asked anything.
+    if (!selectedType && !(isEmergency && form.unknown)) missing.push("patient type");
     if (!isEmergency && needsCard && !form.cardNumber.trim()) missing.push(`${cardFieldLabel(selectedType)}`);
   }
   // Never guessed: whether the card is active decides whether this patient hands over money today.
@@ -601,6 +632,9 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       await new Promise((r) => setTimeout(r, 50));
       const printed = await printTransactionSlip(txn, settings, {
         htmlEl: printRef.current,
+        // The operator's active pick on the preview toolbar (Thermal / A5 / A4) is exactly what
+        // prints — the desk sees the format it selected, not only the configured default.
+        format: deskFormat,
         onFallbackWarn: () => showGlobalToast({
           severity: "warn", summary: "Thermal print unavailable",
           detail: "Fell back to page printing — the slip may not format correctly.", life: 5000,
@@ -915,7 +949,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       <div className={`flex flex-col gap-1.5 ${fFull}`}>
         <div className="flex items-center justify-between flex-wrap gap-x-2">
           <label className={label}>
-            Patient Type {isEmergency ? <span className="text-gray-400 font-normal">(optional)</span> : "*"}
+            Patient Type *
             <span className="ml-1.5 font-normal text-gray-400">— press 1-{patientTypes.length} or ←/→</span>
           </label>
           <div className="flex items-center gap-2">
@@ -1343,16 +1377,62 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               // Column layout: the slip takes the space that is left and scrolls inside its own frame
               // if the sheet is taller than the screen, while the amount + action stay pinned below it.
               <div className="flex-1 min-h-0 flex flex-col">
-                <div className="flex items-center gap-2 mb-1.5 text-xs text-gray-500 shrink-0">
+                <div className="flex items-center gap-2 mb-1.5 text-xs text-gray-500 shrink-0 flex-wrap">
                   <i className="pi pi-eye" /> Live preview
-                  <span className="ml-auto text-gray-400">Serial No. auto-assigned</span>
+                  {/* The operator PICKS the paper here — Thermal / A5 / A4. It drives both this
+                      preview and the print; the configured default is only the starting point. */}
+                  <SelectButton
+                    value={deskFormat}
+                    onChange={(e) => e.value && setDeskFormat(e.value)}
+                    allowEmpty={false}
+                    options={SLIP_FORMATS.map((f) => ({
+                      label: f === "thermal" ? "Thermal" : f.toUpperCase(),
+                      value: f,
+                    }))}
+                    pt={{ button: { className: "py-0.5 px-2.5 text-xs" } }}
+                  />
+                  <span className="px-1.5 py-0.5 rounded font-medium" style={{ background: deskFormat === "thermal" ? "#eff6ff" : "#fffbeb", color: deskFormat === "thermal" ? "#2563eb" : "#b45309" }}>
+                    {deskFormat === "a4" ? "A4 · 210×297 mm" : deskFormat === "a5" ? "A5 · 148×210 mm" : "Thermal roll"}
+                  </span>
+                  {deskFormat !== configuredFormat && (
+                    <span className="text-[11px] text-amber-600">this print only · desk default: {configuredFormat === "thermal" ? "Thermal" : configuredFormat.toUpperCase()}</span>
+                  )}
+                  {/* The printer this desk prints to — pick the LIVE one here so Register & Print
+                      goes to the right device instead of the OS default (often an offline printer). */}
+                  <span className="ml-auto"><DeskPrinterPicker format={deskFormat} /></span>
                 </div>
-                {/* The slip is an 80mm thermal receipt — preview it at roll width, centred, so the desk
-                    sees exactly what the printer will produce. */}
+                {/* The preview follows the OPERATOR'S pick: roll-width sheet for thermal, a
+                    true-proportion page for A5/A4 — the desk always sees what will print. */}
                 <div className="rounded-xl flex-1 min-h-0 overflow-y-auto flex justify-center" style={{ background: "#eef2f6", padding: "12px" }}>
-                  <div className="doc-sheet self-start" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 6, padding: "14px 12px", width: "100%", maxWidth: 330 }}>
-                    <Slip transaction={previewTxn} preview compact />
-                  </div>
+                  {deskFormat === "thermal" ? (
+                    <div className="doc-sheet self-start" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 6, padding: "14px 12px", width: "100%", maxWidth: 330 }}>
+                      <Slip transaction={previewTxn} preview compact />
+                    </div>
+                  ) : (() => {
+                    // The EXACT print geometry (pageLayoutOf: ISO paper mm, safe margins) mapped to
+                    // screen by one px-per-mm factor — so an A4 desk visibly gets the bigger sheet
+                    // in true proportion, carrying the DEDICATED PageSlip form the printer produces.
+                    const layout = pageLayoutOf(deskFormat, pagePrefsOf(settings));
+                    const k = Math.min(2, 430 / layout.pageW); // screen px per physical mm
+                    return (
+                      <div className="doc-sheet self-start" style={{
+                        background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 4,
+                        width: Math.round(layout.pageW * k), minWidth: Math.round(layout.pageW * k),
+                        height: Math.round(layout.pageH * k), boxSizing: "border-box",
+                        overflow: "hidden", display: "flex", justifyContent: "center", alignItems: "flex-start",
+                        padding: `${(layout.marginMm * k).toFixed(1)}px`,
+                      }}>
+                        {/* CSS mm (96dpi) → screen px-per-mm; the content box is the page's, so the
+                            preview and the print share one construction. */}
+                        <div style={{
+                          zoom: (k * 25.4) / 96, width: `${layout.contentW}mm`, height: `${(layout.contentH - 0.6).toFixed(1)}mm`,
+                          display: "flex", flexDirection: "column", alignItems: "center", overflow: "hidden",
+                        }}>
+                          <PageSlip transaction={previewTxn} settings={settings} preview fill format={deskFormat} />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="shrink-0 mt-2.5">
                   {amountNode}

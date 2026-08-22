@@ -243,7 +243,14 @@ export default function Navbar() {
     if (userRole === "admin") items.push(nav("User Management", "pi pi-user-edit", "/staff"));
     if (hasPermission("system", "view")) items.push(nav("System Config", "pi pi-cog", "/system"));
 
-    items.push(nav("Printer", "pi pi-print", "/printer"));
+    // Printing has ONE home per role. Admin/MS: the Hospital Configuration page (its Printing tab
+    // carries the full print management) — link it, or the page is unreachable. Desk roles flow
+    // through this same tail, so they get their day-to-day Printer screen here instead.
+    if (userRole === "admin" || staffRole === "admin") {
+      items.push(nav("Configuration", "pi pi-wrench", "/configuration"));
+    } else {
+      items.push(nav("Printer", "pi pi-print", "/printer"));
+    }
 
     return items.filter(Boolean);
   };

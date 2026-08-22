@@ -13,7 +13,7 @@ import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, BlankWriteArea, Pa
  * so the slip stays short. Triage level is stated large so it reads at a glance. Arrival time is the
  * token's save time (createdAt). Emergency is free.
  */
-export const PatientHistorySheet = ({ transaction, settings: settingsOverride, preview = false, compact = false }) => {
+export const PatientHistorySheet = ({ transaction, settings: settingsOverride, preview = false, compact = false, fill = false }) => {
   const { settings: ctxSettings } = useSettings();
   const settings = settingsOverride || ctxSettings;
   if (!transaction) return null;
@@ -28,7 +28,7 @@ export const PatientHistorySheet = ({ transaction, settings: settingsOverride, p
   const autoHint = preview ? "on register" : "";
 
   return (
-    <SlipShell compact={compact}>
+    <SlipShell compact={compact} fill={fill}>
       <SlipHeader settings={settings} badge="EMERGENCY" sub={t.emergencyLevel ? `TRIAGE ${t.emergencyLevel}` : ""} s={s} />
 
       {/* Serial on the date row in bold — the triage level is already stated in the letterhead. */}
@@ -64,7 +64,7 @@ export const PatientHistorySheet = ({ transaction, settings: settingsOverride, p
           {settings.receiptFooter}
         </div>
       ) : null}
-      <BlankWriteArea inches={writingInches} s={s} compact={compact} />
+      <BlankWriteArea inches={writingInches} s={s} compact={compact} fill={fill} />
 
       {/* The QR is only useful if the patient still has the slip on the next visit. */}
       <div style={{ fontSize: s.xs, textAlign: "center", marginTop: 2 }}>

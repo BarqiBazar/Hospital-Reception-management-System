@@ -49,7 +49,7 @@ export const DepartmentReports = () => {
   const [mode, setMode] = useState("daily");
   const [anchor, setAnchor] = useState(new Date());
   const [range, setRange] = useState([new Date(), new Date()]);
-  const [dept, setDept] = useState(""); // "" = all departments
+  const [dept, setDept] = useState("all"); // sentinel — "" renders as a blank Dropdown in PrimeReact
 
   const [opds, setOpds] = useState([]);
   const { getAllOpds } = useOpd();
@@ -87,7 +87,7 @@ export const DepartmentReports = () => {
     (async () => {
       setLoading(true);
       try {
-        const r = await feeReportApi.getDepartmentReport(startKey, endKey, dept ? { opd: dept } : {});
+        const r = await feeReportApi.getDepartmentReport(startKey, endKey, dept !== "all" ? { opd: dept } : {});
         if (alive) setReport(r || null);
       } catch {
         if (alive) setReport(null);
@@ -100,7 +100,7 @@ export const DepartmentReports = () => {
   const totals = report?.totals || { visits: 0, patients: 0, revenue: 0, refunds: 0, net: 0, programme: 0, freeVisits: 0, cardVisits: 0, handedOver: 0, pending: 0 };
 
   const deptOptions = [
-    { label: "All departments", value: "" },
+    { label: "All departments", value: "all" },
     ...opds.map((o) => ({ label: o.name, value: o._id })),
   ];
 
@@ -111,7 +111,7 @@ export const DepartmentReports = () => {
       <ReportSheet
         compact={compact}
         title="DEPARTMENT REPORT"
-        badge={dept ? (opds.find((o) => o._id === dept)?.name || "Department") : "All Departments"}
+        badge={dept !== "all" ? (opds.find((o) => o._id === dept)?.name || "Department") : "All Departments"}
         meta={[
           { label: "Period", value: win.label },
           { label: "Departments", value: `${rows.length}` },
@@ -177,7 +177,7 @@ export const DepartmentReports = () => {
         </FilterField>
       )}
       <FilterField label="Department" hint="From the hospital's own OPD configuration.">
-        <Dropdown value={dept} options={deptOptions} onChange={(e) => setDept(e.value ?? "")} className="w-full" />
+        <Dropdown value={dept} options={deptOptions} onChange={(e) => setDept(e.value ?? "all")} className="w-full" />
       </FilterField>
     </>
   );

@@ -4,11 +4,18 @@ import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 
 const SANS = "'Segoe UI','Arial','Helvetica',sans-serif";
 
-/** Shared table cell styles for report bodies, sized for compact (preview) or full (print). */
+/**
+ * Shared table cell styles for report bodies, sized for compact (preview) or full (print).
+ *
+ * FULL (print) mode states every size as a var(--pr-*) with the A4 value as its fallback: the
+ * print pipelines wrap the document with a per-format token block (utils/printEngine), so the SAME
+ * rendered report tightens itself for A5 or a thermal roll and keeps the A4 look everywhere else —
+ * including anywhere that renders it without a theme.
+ */
 export const sheetStyles = (compact) => {
-  const cell = compact ? "4px 7px" : "6px 9px";
-  const base = compact ? 10 : 11;
-  const sec = compact ? 8.5 : 9.5;
+  const cell = compact ? "4px 7px" : "var(--pr-cell, 5px 8px)";
+  const base = compact ? 10 : "var(--pr-base, 11px)";
+  const sec = compact ? 8.5 : "var(--pr-sec, 9.5px)";
   return {
     base, sec,
     th: { border: "1px solid #111", padding: cell, fontSize: sec, fontWeight: 700, background: "#f1f5f9", textAlign: "left" },
@@ -34,9 +41,17 @@ export const ReportSheet = ({
 }) => {
   const { settings: ctx } = useSettings();
   const settings = settingsOverride || ctx;
+  // Full mode is var()-driven (see sheetStyles above): the print wrapper's format tokens resize
+  // the whole frame for A5 / thermal; the fallbacks keep today's A4 look everywhere else.
   const s = compact
-    ? { title: 13, badge: 10.5, sec: 8.5, lbl: 9.5, logo: 32, sig: 9, base: 10, cell: "4px 7px" }
-    : { title: 17, badge: 12.5, sec: 9.5, lbl: 10.5, logo: 46, sig: 10.5, base: 11, cell: "6px 9px" };
+    ? { title: 13, badge: 10.5, sec: 8.5, lbl: 9.5, lblStrong: 10.5, logo: 32, sig: 9, base: 10, cell: "4px 7px", gap: 6, sigSpace: 10, line: 1.5 }
+    : {
+      title: "var(--pr-title, 16px)", badge: "var(--pr-badge, 12px)", sec: "var(--pr-sec, 9.5px)",
+      lbl: "var(--pr-lbl, 10.5px)", lblStrong: "calc(var(--pr-lbl, 10.5px) + 1px)",
+      logo: "var(--pr-logo, 42px)", sig: "var(--pr-sig, 10px)", base: "var(--pr-base, 11px)",
+      cell: "var(--pr-cell, 5px 8px)", gap: "var(--pr-gap, 8px)", sigSpace: "var(--pr-sig-space, 20px)",
+      line: "var(--pr-line, 1.45)",
+    };
   const fullPage = !compact;
   const mtd = { border: "1px solid #111", padding: s.cell, fontSize: s.base };
   const metaLabel = { ...mtd, fontWeight: 700, width: "18%", background: "#fafafa" };
@@ -44,7 +59,7 @@ export const ReportSheet = ({
   return (
     <div style={{
       fontFamily: SANS, color: "#111", width: "100%", maxWidth: "100%", margin: "0 auto",
-      fontSize: s.base, lineHeight: 1.5,
+      fontSize: s.base, lineHeight: s.line,
       ...(fullPage ? { minHeight: "100%", display: "flex", flexDirection: "column" } : {}),
     }}>
       {/* Header */}
@@ -60,12 +75,12 @@ export const ReportSheet = ({
         {(badge || settings?.clinicName) && (
           <div style={{ textAlign: "center", marginTop: 2 }}>
             {badge && <div style={{ display: "inline-block", border: "2px solid #111", padding: compact ? "0px 12px" : "2px 20px", fontSize: s.badge, fontWeight: 800, letterSpacing: "0.06em" }}>{badge}</div>}
-            {settings?.clinicName && <div style={{ fontSize: s.lbl + 1, fontWeight: 700, marginTop: 3 }}>{settings.clinicName}</div>}
+            {settings?.clinicName && <div style={{ fontSize: s.lblStrong, fontWeight: 700, marginTop: 3 }}>{settings.clinicName}</div>}
           </div>
         )}
-        <div style={{ borderTop: "2px solid #111", margin: `${compact ? 6 : 9}px 0` }} />
+        <div style={{ borderTop: "2px solid #111", marginTop: s.gap, marginBottom: s.gap }} />
         {meta.length > 0 && (
-          <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: compact ? 6 : 9 }}>
+          <table className="print-keep" style={{ width: "100%", borderCollapse: "collapse", marginBottom: s.gap }}>
             <tbody>
               {Array.from({ length: Math.ceil(meta.length / 2) }).map((_, i) => {
                 const a = meta[i * 2], b = meta[i * 2 + 1];
@@ -85,10 +100,11 @@ export const ReportSheet = ({
       {/* Body */}
       <div style={{ ...(fullPage ? { flex: 1 } : {}) }}>{children}</div>
 
-      {/* Footer — signatures + hospital footer */}
-      <div style={{ flexShrink: 0, marginTop: compact ? 12 : 22 }}>
+      {/* Footer — signatures + hospital footer. `print-keep`: the signature block is the report's
+          authentication — it never gets orphaned onto a page of its own away from the last rows. */}
+      <div className="print-keep" style={{ flexShrink: 0, marginTop: s.sigSpace }}>
         {signatures?.length > 0 && (
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 40, marginTop: compact ? 10 : 26 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 40, marginTop: s.sigSpace }}>
             {signatures.map((role) => (
               <div key={role} style={{ flex: 1, textAlign: "center" }}>
                 <div style={{ borderTop: "1px solid #111", paddingTop: 3, fontSize: s.sig, fontWeight: 700 }}>{role}</div>
@@ -97,7 +113,7 @@ export const ReportSheet = ({
           </div>
         )}
         {settings?.receiptFooter && (
-          <div style={{ fontSize: s.sec, textAlign: "center", fontWeight: 600, marginTop: compact ? 8 : 14, borderTop: "1.5px solid #111", paddingTop: 5 }}>
+          <div style={{ fontSize: s.sec, textAlign: "center", fontWeight: 600, marginTop: s.gap, borderTop: "1.5px solid #111", paddingTop: 5 }}>
             {settings.receiptFooter}
           </div>
         )}

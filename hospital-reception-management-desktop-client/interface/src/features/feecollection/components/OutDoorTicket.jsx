@@ -16,7 +16,7 @@ import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, BlankWriteArea, Pa
  *  - `compact` shrinks it for the on-screen preview.
  *  - `preview` shows the auto-assigned fields (CRP No / Serial No) as hints before saving.
  */
-export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview = false, compact = false }) => {
+export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview = false, compact = false, fill = false }) => {
   const { settings: ctxSettings } = useSettings();
   const settings = settingsOverride || ctxSettings;
   if (!transaction) return null;
@@ -36,7 +36,7 @@ export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview
   const autoHint = preview ? "on register" : "";
 
   return (
-    <SlipShell compact={compact}>
+    <SlipShell compact={compact} fill={fill}>
       <SlipHeader settings={settings} badge={opdName.toUpperCase()} sub={consultant} s={s} />
 
       {/* Serial rides the date row in bold — no box, no rules around it, same as the print. */}
@@ -55,7 +55,7 @@ export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview
 
 
 
-      <BlankWriteArea inches={writingInches} s={s} compact={compact} />
+      <BlankWriteArea inches={writingInches} s={s} compact={compact} fill={fill} />
 
       {settings?.receiptFooter ? (
         <div style={{ fontSize: s.xs, textAlign: "center", fontWeight: 600, marginTop: 3 }}>

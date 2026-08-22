@@ -81,3 +81,9 @@ Software Release Windows/
 
 # Per-environment installer secrets (baked at build time by scripts/build-installer.js)
 server/.env.production
+
+# Local print-test harness (dev-only, not shipped)
+**/interface/.print-samples/
+
+# Editor/filesystem temp files
+*.fuse_hidden*

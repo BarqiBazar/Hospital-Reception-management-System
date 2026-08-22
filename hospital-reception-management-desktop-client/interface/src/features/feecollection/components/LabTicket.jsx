@@ -16,7 +16,7 @@ const td = { padding: "2px 4px", border: "1px solid #666" };
  *
  * `compact` shrinks it for the on-screen preview; `preview` shows "on register" hints.
  */
-export const LabTicket = ({ transaction, settings: settingsOverride, preview = false, compact = false }) => {
+export const LabTicket = ({ transaction, settings: settingsOverride, preview = false, compact = false, fill = false }) => {
   const { settings: ctxSettings } = useSettings();
   const settings = settingsOverride || ctxSettings;
   if (!transaction) return null;
@@ -30,7 +30,7 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
   const tests = Array.isArray(t.fee?.tests) ? t.fee.tests : [];
 
   return (
-    <SlipShell compact={compact}>
+    <SlipShell compact={compact} fill={fill}>
       <SlipHeader settings={settings} badge="LABORATORY" s={s} />
 
       <SerialRow label="Lab No:" value={t.tokenNumber != null ? `${t.tokenNumber}` : null}

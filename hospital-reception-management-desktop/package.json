@@ -58,9 +58,11 @@
     ],
     "win": {
       "target": [
-        "nsis"
+        "nsis",
+        "zip"
       ],
       "icon": "./assets/icon.ico",
+      "signAndEditExecutable": false,
       "signtoolOptions": {
         "signingHashAlgorithms": [
           "sha256"
@@ -89,7 +91,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Hospital Reception Management System"
+      "shortcutName": "Hospital Reception Management System",
+      "deleteAppDataOnUninstall": false
     }
   },
   "keywords": [],

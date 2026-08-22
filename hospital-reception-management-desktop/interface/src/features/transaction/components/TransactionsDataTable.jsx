@@ -26,8 +26,7 @@ import { ReceiptModal } from "@/features/feecollection/components/ReceiptModal";
 import { OutDoorTicket } from "@/features/feecollection/components/OutDoorTicket";
 import { PatientHistorySheet } from "@/features/feecollection/components/PatientHistorySheet";
 import { LabTicket } from "@/features/feecollection/components/LabTicket";
-import { printThermalDoc } from "@/utils/printDocument";
-import { escposForTransaction } from "@/features/feecollection/escposSlips";
+import { printTransactionSlip } from "@/features/feecollection/printSlip";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -86,12 +85,9 @@ export const TransactionsDataTable = () => {
     const label = isEmergency ? "Patient History Sheet" : code === "laboratory" ? "Laboratory Receipt" : "Out-Door Patient Ticket";
     const id = setTimeout(async () => {
       try {
-        // Shared thermal pipeline: raw ESC/POS first, the offscreen HTML slip as the fallback.
-        await printThermalDoc({
-          build: (layout) => escposForTransaction(directPrint, settings, layout),
-          htmlEl: printRef.current,
-          label,
-        });
+        // Policy-aware slip printing: the Super Admin's per-desk format (thermal / A5 / A4) decides
+        // the output; thermal keeps the raw-ESC/POS-first pipeline with the offscreen HTML fallback.
+        await printTransactionSlip(directPrint, settings, { htmlEl: printRef.current });
       } catch { showGlobalToast({ severity: "error", summary: "Print failed", detail: "Could not print the token." }); }
       setDirectPrint(null);
     }, 60);

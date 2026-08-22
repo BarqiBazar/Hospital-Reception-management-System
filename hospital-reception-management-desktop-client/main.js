@@ -533,7 +533,23 @@ ipcMain.handle("discover-servers", async () => {
   }
 });
 
-// List the system printers the app can reach (used by the Printer screen).
+// Is a printer READY to accept a job? `PrinterInfo.status` is a raw number whose meaning is
+// PLATFORM-SPECIFIC, and reading it wrong is why a live printer showed as "disconnected":
+//   • Windows — a Win32 status BITFIELD: 0 = ready; problem bits include ERROR (0x2) and
+//     OFFLINE (0x80). A benign idle printer is 0.
+//   • Linux/macOS (CUPS) — the printer-STATE enum: 3 = idle (READY), 4 = processing (busy but
+//     up), 5 = stopped/offline. An idle CUPS printer is 3, NOT 0 — so a `status === 0` test marks
+//     every connected Linux printer offline, which was the bug.
+// The renderer must not re-implement this; we normalise to a boolean HERE, where process.platform
+// is known, and always err toward "ready" (an installed printer that merely reports an unknown
+// code is still worth offering — the actual print reports real success/failure anyway).
+const printerReady = (status) => {
+  const s = Number(status);
+  if (!Number.isFinite(s)) return true;
+  return process.platform === "win32" ? (s & 0x82) === 0 : s !== 5;
+};
+
+// List the system printers the app can reach (used by the Printer screen and the desk picker).
 ipcMain.handle("get-printers", async () => {
   try {
     if (!mainWindow || !mainWindow.webContents) return [];
@@ -543,6 +559,7 @@ ipcMain.handle("get-printers", async () => {
       displayName: p.displayName || p.name,
       description: p.description || "",
       status: p.status,
+      ready: printerReady(p.status),   // platform-normalised — the field the UI should trust
       isDefault: !!p.isDefault,
     }));
   } catch (e) {
@@ -571,9 +588,9 @@ ipcMain.handle("app-log", async (_evt, payload) => {
   return true;
 });
 
-// Thermal roll geometry. 80mm stock, ~2mm of unprintable edge each side. ROLL_MAX_H_MM is the render
-// canvas (tall enough that no slip reflows) and the ceiling for a runaway document; the printed page is
-// cut down to the measured content height.
+// Thermal roll geometry. 80mm stock by default (58mm supported per machine), ~2mm of unprintable
+// edge each side. ROLL_MAX_H_MM is the render canvas (tall enough that no slip reflows) and the
+// ceiling for a runaway document; the printed page is cut down to the measured content height.
 const ROLL_W_MM = 80;
 const ROLL_MARGIN_MM = 2;
 const ROLL_MIN_H_MM = 60;
@@ -587,8 +604,11 @@ const ROLL_FEED_MM = 16;
 // Print the given (inline-styled) HTML silently to a chosen printer (no OS dialog). The receipt/slip
 // documents use inline styles, so an offscreen window renders them correctly without the app CSS.
 ipcMain.handle("print-html", async (_evt, payload) => {
-  const { html, deviceName } = payload || {};
+  const { html, deviceName, widthMm } = payload || {};
   if (!html) return { success: false, reason: "no-content" };
+  // Roll STOCK width — 58mm receipt printers exist alongside the deployed 80mm ones. The margin is
+  // the head's unprintable edge and is the same on both stocks.
+  const rollW = Number(widthMm) === 58 ? 58 : ROLL_W_MM;
   return await new Promise((resolve) => {
     let win;
     let settled = false;
@@ -607,9 +627,9 @@ ipcMain.handle("print-html", async (_evt, payload) => {
     // mixed with the `auto` keyword — so the browser drops the whole declaration and silently falls
     // back to the default paper, which prints an almost-blank 80mm strip off an A4-wide layout.)
     const doc = `<!doctype html><html><head><meta charset="utf-8"><style id="hms-page-box">` +
-      `@page{size:${ROLL_W_MM}mm ${ROLL_MAX_H_MM}mm;margin:${ROLL_MARGIN_MM}mm}` +
+      `@page{size:${rollW}mm ${ROLL_MAX_H_MM}mm;margin:${ROLL_MARGIN_MM}mm}` +
       `*{-webkit-print-color-adjust:exact;print-color-adjust:exact}` +
-      `body{margin:0;font-family:Arial,Helvetica,sans-serif;width:${ROLL_W_MM - ROLL_MARGIN_MM * 2}mm}` +
+      `body{margin:0;font-family:Arial,Helvetica,sans-serif;width:${rollW - ROLL_MARGIN_MM * 2}mm}` +
       `.page-break-after{page-break-after:always;break-after:page}` +
       `</style></head><body>${html}<div style="height:${ROLL_FEED_MM}mm"></div></body></html>`;
     win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(doc)).catch(() => finish({ success: false, reason: "load-failed" }));
@@ -639,7 +659,7 @@ ipcMain.handle("print-html", async (_evt, payload) => {
         await win.webContents.executeJavaScript(
           `document.getElementById('hms-page-box').firstChild.data =` +
           ` document.getElementById('hms-page-box').firstChild.data.replace(` +
-          ` /@page\\{[^}]*\\}/, '@page{size:${ROLL_W_MM}mm ${h}mm;margin:${ROLL_MARGIN_MM}mm}'), true`
+          ` /@page\\{[^}]*\\}/, '@page{size:${rollW}mm ${h}mm;margin:${ROLL_MARGIN_MM}mm}'), true`
         );
 
         const opts = { silent: true, printBackground: true, margins: { marginType: "none" } };
@@ -664,11 +684,68 @@ const PAGE_SIZES = {
   Legal: { css: "216mm 356mm", size: "Legal", margin: 10 }, // "A4 big"
 };
 
+// ---- INTELLIGENT PAGE FITTING (print-page / save-pdf) --------------------------------------
+// A document that overshoots its page by a LITTLE should not spend a second sheet on the tail of a
+// table, and a 3-pages-and-one-line report should not emit a page holding one line. After the
+// offscreen window has laid the document out, we measure it against the page's content height and,
+// within a readability floor, compress the near-miss away with `zoom` (Chromium's zoom reflows at
+// the same physical width, so this is a real re-layout — smaller type and tighter lines — not a
+// squashed photograph of the A4 layout). Anything that genuinely needs its pages keeps them.
+const FIT_MIN_ZOOM = 0.75;      // one-pager floor — below 75%, readability loses to paper
+const FIT_MIN_ZOOM_MULTI = 0.85; // multi-page floor — only a GENTLE squeeze may absorb a tail page
+const FIT_NEAR_MISS = 1.3;      // ≤ 1.3 pages of content compresses onto one page
+const FIT_SLIVER = 0.35;        // a trailing page under 35% full is a tail worth absorbing…
+                                // …but only when the squeeze stays above FIT_MIN_ZOOM_MULTI, so a
+                                // legitimately-used last page is never crushed to save it.
+
+const pageFitScript = (availHMm) => `(() => {
+  const availPx = ${availHMm} * 96 / 25.4;
+  const doc = document.documentElement, body = document.body;
+  const measure = () => Math.max(doc.scrollHeight, Math.ceil(doc.getBoundingClientRect().height));
+  const content = measure();
+  if (content <= availPx + 1) return { pages: 1, zoom: 1 };
+  const pages = content / availPx;
+  const whole = Math.floor(pages), frac = pages - whole;
+  let target = 0;
+  if (pages <= ${FIT_NEAR_MISS}) target = 1;
+  else if (frac > 0.005 && frac < ${FIT_SLIVER}) target = whole;
+  if (!target) return { pages, zoom: 1 };
+  const floor = target === 1 ? ${FIT_MIN_ZOOM} : ${FIT_MIN_ZOOM_MULTI};
+  // The print engine keeps rows/keep-together blocks whole across page breaks, so every boundary
+  // can waste up to ~a row of height that a flat screen measurement never sees. Budget for it —
+  // otherwise a document measured as "exactly N pages" still spills a few lines onto page N+1.
+  const budget = target * availPx - (target - 1) * 36 - 4;
+  let z = budget / content;
+  if (z < floor) return { pages, zoom: 1 };
+  z = Math.min(1, z) - 0.005;
+  body.style.zoom = String(z);
+  // Zoom reflows the text, so the shrunken document is NOT exactly content×z — re-measure and
+  // nudge down until it truly fits the budget (or hits the readability floor).
+  for (let i = 0; i < 10; i += 1) {
+    if (measure() <= budget) break;
+    z -= 0.01;
+    if (z < floor) { body.style.zoom = ""; return { pages, zoom: 1 }; }
+    body.style.zoom = String(z);
+  }
+  return { pages, zoom: z };
+})()`;
+
 // Render inline-styled HTML at a real, fixed page size in an offscreen window, resolving once loaded
-// (fonts + images settled). Shared by print-page and save-pdf below — they differ only in what they do
-// with the rendered window.
-const renderPageWindow = (html, pageSize) => new Promise((resolve, reject) => {
+// (fonts + images settled) and page-fitted. Shared by print-page and save-pdf below — they differ
+// only in what they do with the rendered window.
+const renderPageWindow = (html, pageSize, { landscape = false, marginMm, fit = true } = {}) => new Promise((resolve, reject) => {
   const { css, margin } = PAGE_SIZES[pageSize] || PAGE_SIZES.A4;
+  // Orientation flips the page box; margins may be overridden by the hospital's print policy.
+  const cssSize = landscape ? css.split(" ").reverse().join(" ") : css;
+  const useMargin = Number.isFinite(marginMm) ? marginMm : margin;
+  // The content box left inside one page. The WIDTH is stated on <body> below so the offscreen
+  // window lays the document out at the printed width — the window is ~800px wide by default, and a
+  // document measured at 800px reflows TALLER at the page's real width, which made the fit pass
+  // under-count pages and let a "fitted" document spill onto an extra sheet.
+  const pageWMm = parseFloat(cssSize.split(" ")[0]) || 210;
+  const pageHMm = parseFloat(cssSize.split(" ")[1]) || 297;
+  const contentWMm = Math.max(30, pageWMm - 2 * useMargin);
+  const availHMm = Math.max(40, pageHMm - 2 * useMargin);
   let win;
   try {
     win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
@@ -676,9 +753,10 @@ const renderPageWindow = (html, pageSize) => new Promise((resolve, reject) => {
     return reject(e);
   }
   const doc = `<!doctype html><html><head><meta charset="utf-8"><style>` +
-    `@page{size:${css};margin:${margin}mm}` +
+    `@page{size:${cssSize};margin:${useMargin}mm}` +
     `*{-webkit-print-color-adjust:exact;print-color-adjust:exact}` +
     `html,body{margin:0;font-family:Arial,Helvetica,sans-serif}` +
+    `body{width:${contentWMm}mm}` +
     `</style></head><body>${html}</body></html>`;
   win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(doc)).catch((e) => reject(e));
   win.webContents.once("did-finish-load", async () => {
@@ -690,6 +768,10 @@ const renderPageWindow = (html, pageSize) => new Promise((resolve, reject) => {
           : new Promise((r) => { img.onload = img.onerror = r; })));
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       })()`);
+      if (fit) {
+        // Best-effort: a failed fit pass must never cost the print itself.
+        try { await win.webContents.executeJavaScript(pageFitScript(availHMm)); } catch (e) { /* print unfitted */ }
+      }
       resolve(win);
     } catch (e) { reject(e); }
   });
@@ -701,13 +783,17 @@ const renderPageWindow = (html, pageSize) => new Promise((resolve, reject) => {
 // in-app, so a second OS dialog would be redundant. Distinct from print-html above, which always uses
 // the 80mm thermal-roll geometry for ordinary receipts/slips.
 ipcMain.handle("print-page", async (_evt, payload) => {
-  const { html, deviceName, pageSize = "A4" } = payload || {};
+  const { html, deviceName, pageSize = "A4", landscape = false, copies = 1, marginMm, fit } = payload || {};
   if (!html) return { success: false, reason: "no-content" };
   let win;
   try {
-    win = await renderPageWindow(html, pageSize);
+    win = await renderPageWindow(html, pageSize, { landscape: !!landscape, marginMm, fit: fit !== false });
     const { size } = PAGE_SIZES[pageSize] || PAGE_SIZES.A4;
-    const opts = { silent: true, printBackground: true, margins: { marginType: "none" }, pageSize: size };
+    const opts = {
+      silent: true, printBackground: true, margins: { marginType: "none" }, pageSize: size,
+      landscape: !!landscape,
+      copies: Math.min(5, Math.max(1, parseInt(copies, 10) || 1)),
+    };
     if (deviceName) opts.deviceName = deviceName;
     return await new Promise((resolve) => {
       win.webContents.print(opts, (success, reason) => resolve({ success, reason: reason || null }));
@@ -723,13 +809,13 @@ ipcMain.handle("print-page", async (_evt, payload) => {
 // Render inline-styled HTML to a PDF at a real page size and let the user Save As — used by the same
 // government-form picker as print-page.
 ipcMain.handle("save-pdf", async (_evt, payload) => {
-  const { html, pageSize = "A4", filename = "report.pdf" } = payload || {};
+  const { html, pageSize = "A4", filename = "report.pdf", landscape = false, marginMm, fit } = payload || {};
   if (!html) return { success: false, reason: "no-content" };
   let win;
   try {
-    win = await renderPageWindow(html, pageSize);
+    win = await renderPageWindow(html, pageSize, { landscape: !!landscape, marginMm, fit: fit !== false });
     const { size } = PAGE_SIZES[pageSize] || PAGE_SIZES.A4;
-    const data = await win.webContents.printToPDF({ pageSize: size, printBackground: true, margins: { marginType: "none" } });
+    const data = await win.webContents.printToPDF({ pageSize: size, printBackground: true, margins: { marginType: "none" }, landscape: !!landscape });
     const { canceled, filePath } = await dialog.showSaveDialog({
       title: "Save PDF", defaultPath: filename, filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
