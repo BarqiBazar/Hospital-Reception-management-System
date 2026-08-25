@@ -20,6 +20,8 @@
  * offscreen window can do. The engine here is deliberately measurement-free.
  */
 
+import { THERMAL_TOKENS } from "./thermalPrintTheme";
+
 /** Thermal roll geometry per stock width. `printableMm` is what the head can actually reach. */
 export const ROLLS = {
   58: { widthMm: 58, printableMm: 48, cols: 32 },
@@ -54,7 +56,9 @@ export const formatKeyOf = (pageSize) => {
  * These are not "the A4 look shrunk": each set is chosen for its paper. A5 rows are genuinely
  * shorter and tighter (a compact form, still ≥8.5px), thermal collapses padding to almost nothing
  * because a 48–72mm column has no width to spend, and A4 keeps a comfortable financial-report
- * density without stretching sparse content across the sheet.
+ * density without stretching sparse content across the sheet. Thermal's own scale is deliberately
+ * kept in its own file (thermalPrintTheme.js, imported above as THERMAL_TOKENS) — its own hardware-
+ * verified numbers (see that file), editable without any risk of touching A4/A5/Legal next to it.
  *
  * Consumed via var(--pr-*) by ReportSheet/sheetStyles (and any other print component that opts
  * in). Every var() use carries the A4 value as its fallback, so markup rendered OUTSIDE a themed
@@ -73,10 +77,8 @@ const TOKENS = {
     base: "9.5px", sec: "8.5px", cell: "2.5px 4.5px", title: "13px", badge: "10px",
     lbl: "9px", logo: "30px", sig: "8.5px", line: "1.32", gap: "5px", sigSpace: "12px",
   },
-  thermal: {
-    base: "8.5px", sec: "7.5px", cell: "1.5px 2.5px", title: "11px", badge: "9px",
-    lbl: "8px", logo: "24px", sig: "7.5px", line: "1.25", gap: "3px", sigSpace: "8px",
-  },
+  // The thermal roll's own scale lives in its own module — see thermalPrintTheme.js for why.
+  thermal: THERMAL_TOKENS,
 };
 
 const tokensCss = (format) => {

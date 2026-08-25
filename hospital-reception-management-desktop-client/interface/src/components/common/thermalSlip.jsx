@@ -22,8 +22,11 @@ export const MONO = '"Consolas", "Courier New", monospace';
 /**
  * Type scale for a slip. `c` = compact (preview).
  *
- * Deliberately tight: every millimetre saved in the identity/details block is a millimetre the doctor
- * gets to write on, and roll length is what the hospital actually pays for.
+ * Restored to the ORIGINAL scale (commit daac9e4, "updated the printing flow for thermal printer")
+ * after a brief attempt to enlarge it turned out to be a guess made without the real receipt
+ * printer to test against. This scale is the one that shipped and was verified on the deployed
+ * Sewoo hardware — deliberately tight: every millimetre saved in the identity/details block is a
+ * millimetre the doctor gets to write on, and roll length is what the hospital actually pays for.
  */
 export const scale = (c) => ({
   base: c ? 9.5 : 10.5,
