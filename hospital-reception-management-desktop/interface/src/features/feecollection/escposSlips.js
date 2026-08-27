@@ -1,4 +1,4 @@
-import { Escpos, COLS, CHAR_W, LINE_H, ascii, wrap } from "@/utils/escpos";
+import { Escpos, COLS, CHAR_W, LINE_H, ascii, wrap, colsB } from "@/utils/escpos";
 import { DOONKHAV_NAME, DOONKHAV_PHONE } from "@/components/common/SlipBrandFooter";
 import { detailBandRaster, bandTextCols, headerBandRaster } from "@/utils/escposRaster";
 
@@ -145,10 +145,10 @@ const header = (p, settings, type, sub, opts = {}) => {
   } else {
     // Composition unavailable (no canvas) — the identity still prints, as text.
     p.bold(true).wrapped(name).bold(false);
-    if (place) p.font(1).wrapped(place, 64).font(0);
+    if (place) p.font(1).wrapped(place, colsB()).font(0);
   }
 
-  if (meta) p.center().font(1).wrapped(meta, 64).font(0);
+  if (meta) p.center().font(1).wrapped(meta, colsB()).font(0);
 
   // The DESK is the title. "OUT-DOOR PATIENT TICKET" above "GENERAL OPD" was two lines saying the same
   // thing, and the one people actually read is the desk name.
@@ -156,7 +156,7 @@ const header = (p, settings, type, sub, opts = {}) => {
   p.size(1, 2).bold(true).wrapped(type, Math.floor(COLS / 2)).bold(false).size(1, 1);
   // `sub` prints only when it CARRIES something — a specialty, a doctor, a triage level. A general
   // OPD ticket saying "General Consultant" told the holder nothing they could not see above it.
-  if (sub) p.font(1).wrapped(sub, 64).font(0);
+  if (sub) p.font(1).wrapped(sub, colsB()).font(0);
   // The single rule that closes the letterhead. It is also the only separator above the details, so
   // the serial and the patient read as one block instead of three fenced-off sections.
   return p.rule("-").left();
@@ -226,7 +226,7 @@ const writingArea = (p, inches) => {
   if (h <= 0) return p;
   p.ruleOnce("-").left();
   p.line("Provisional Diagnosis:");
-  p.font(1).text("Clinical Findings / Investigations / Treatment / Referral").font(0);
+  p.font(1).wrapped("Clinical Findings / Investigations / Treatment / Referral", colsB()).font(0);
   p.feedDots(h);
   return p.rule("-");
 };
@@ -241,7 +241,7 @@ const footer = (p, settings) => {
   // The hospital's own closing note, printed only when it says something the letterhead did not.
   const authority = settings?.receiptHeaderLine || settings?.receiptFooter || "";
   if (settings?.receiptFooter && settings.receiptFooter !== authority) {
-    p.wrapped(settings.receiptFooter, 64);
+    p.wrapped(settings.receiptFooter, colsB());
   }
   // Keep the ticket for the next visit — the QR above is only useful if the patient still has it.
   p.text("Please keep this slip for your next visit");
@@ -337,7 +337,7 @@ export const labReceiptEscpos = (t, settings, options) => {
     });
   }
 
-  p.center().font(1).text("results collected at the laboratory").font(0).left();
+  p.center().font(1).wrapped("results collected at the laboratory", colsB()).font(0).left();
 
   return footer(p, settings).build();
 };

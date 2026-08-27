@@ -1,7 +1,7 @@
 {
   "name": "hospital-reception-management-system",
   "version": "1.0.0",
-  "description": "Hospital Reception Management System \u2014 patient registration, appointments, fee collection, receipts, doctor scheduling, and reporting.",
+  "description": "Hospital Reception Management System — patient registration, appointments, fee collection, receipts, doctor scheduling, and reporting.",
   "main": "main.js",
   "scripts": {
     "test": "node --test \"server/test/**/*.test.js\"",
@@ -20,7 +20,7 @@
   "build": {
     "appId": "com.logicexer.hospitalreceptionmanagementsystem",
     "productName": "Hospital Reception Management System",
-    "copyright": "Copyright \u00a9 2026 DoonKhav Technologies, Islamabad",
+    "copyright": "Copyright © 2026 DoonKhav Technologies, Islamabad",
     "directories": {
       "output": "dist"
     },
@@ -120,5 +120,8 @@
     "papaparse": "^5.5.3",
     "winston": "^3.15.0",
     "winston-daily-rotate-file": "^5.0.0"
+  },
+  "allowScripts": {
+    "electron@32.3.3": true
   }
 }

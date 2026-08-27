@@ -34,13 +34,23 @@ export const setCols = (n) => {
   if (Number.isFinite(v) && v >= 24 && v <= 96) COLS = Math.floor(v);
   return COLS;
 };
-/** Font B is the printer's small face: 9x17 dots instead of 12x24, so 64 columns fit the same roll. */
-export const COLS_B = 64;
-
 /** 80mm roll at 203dpi = 576 addressable dots. Page-mode coordinates are in these units. */
 export const DOTS = 576;
 export const CHAR_W = 12;   // Font A cell width
 export const LINE_H = 24;   // Font A cell height
+export const CHAR_W_B = 9;  // Font B cell width — the printer's small face, 9x17 dots
+
+/**
+ * Printable columns at FONT B, for the current paper (derived from COLS, not a fixed number).
+ *
+ * Font B is narrower than Font A (9 dots vs 12), so more of it fits the same physical roll — but
+ * "more" has to scale with whatever COLS was actually measured at for THIS printer/roll, or a
+ * caption sized for an 80mm roll's Font B capacity silently runs off the edge of a 58mm one. Found
+ * exactly that way: a virtual-printer render of the writing-area caption on a 58mm/32-col roll
+ * overflowed past the printable width because it was wrapped (or not wrapped at all) against a
+ * hardcoded 64, which assumes the 80mm roll's width.
+ */
+export const colsB = () => Math.max(8, Math.floor((COLS * CHAR_W) / CHAR_W_B));
 
 const ESC = 0x1b;
 const GS = 0x1d;

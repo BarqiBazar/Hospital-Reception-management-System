@@ -30,5 +30,10 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.4"
+  },
+  "allowScripts": {
+    "fsevents@2.3.3": true,
+    "leveldown@5.6.0": true,
+    "leveldown@6.1.1": true
   }
 }
