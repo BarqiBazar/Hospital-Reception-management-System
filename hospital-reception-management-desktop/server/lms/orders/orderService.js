@@ -64,6 +64,10 @@ const fingerprintOf = (tx) => crypto.createHash("sha256").update(JSON.stringify(
   tests: cleanTests(tx),
 })).digest("hex");
 
+/** The desk identifier HMS uses for the token counter: the OPD/desk id, or "default" when the visit has none. */
+const deskIdOf = (tx) => (tx && tx.opd && tx.opd.id ? String(tx.opd.id) : "default");
+const deskNameOf = (tx) => (tx && tx.opd && tx.opd.name ? String(tx.opd.name).slice(0, 100) : null);
+
 const buildOrder = (tx, nowIso) => ({
   _id: orderIdFor(tx._id),
   type: "lms_order",
@@ -74,6 +78,9 @@ const buildOrder = (tx, nowIso) => ({
   hmsTokenNumber: tx.tokenNumber === undefined || tx.tokenNumber === null ? null : String(tx.tokenNumber),
   hmsStatus: tx.status || "paid",
   opdId: tx.opd && tx.opd.id ? String(tx.opd.id) : null,
+  // The HMS desk the visit was billed at. HMS numbers tokens per desk and month (counter key = desk id or "default"
+  // + YYYY-MM of the creation date, UTC), so a token is only unique together with its desk and month.
+  deskId: deskIdOf(tx), deskName: deskNameOf(tx),
   patient: snapshotOf(tx),
   walkIn: !tx.patient_id || tx.patient_id === "walk-in",
   tests: cleanTests(tx),
@@ -127,7 +134,13 @@ const createOrderService = ({ store, now = () => new Date() }) => {
     }
 
     const fingerprint = fingerprintOf(tx);
-    if (existing.sourceFingerprint === fingerprint) return { result: "duplicate", orderId: id };
+    if (existing.sourceFingerprint === fingerprint) {
+      // Orders created before token search existed lack the desk fields: add them quietly (no status or content change).
+      if (existing.deskId === undefined) {
+        await store.update(id, (d) => { if (d.deskId !== undefined) return null; d.deskId = deskIdOf(tx); d.deskName = deskNameOf(tx); return d; });
+      }
+      return { result: "duplicate", orderId: id };
+    }
 
     const cancelling = tx.status === "void" || tx.status === "delete";
     let outcome = "updated";
@@ -223,4 +236,4 @@ const createOrderService = ({ store, now = () => new Date() }) => {
   return { syncFromTransaction, syncSafe, reconcile, list, get };
 };
 
-module.exports = { createOrderService, isLabTransaction, orderIdFor, fingerprintOf, buildOrder, STATUS, ORDER_PREFIX };
+module.exports = { createOrderService, isLabTransaction, orderIdFor, fingerprintOf, buildOrder, deskIdOf, STATUS, ORDER_PREFIX };

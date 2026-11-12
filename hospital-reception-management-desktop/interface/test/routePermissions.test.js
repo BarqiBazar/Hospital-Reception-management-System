@@ -169,3 +169,11 @@ test("a technician without the view flag cannot open the sample screens even wit
   assert.equal(canAccessRoute("/lms/samples", { laborders: { create: true, edit: true } }), false);
   assert.equal(canAccessRoute("/lms/orders", { laborders: { create: true, edit: true } }), false);
 });
+// ---- Result entry (Phase 4) ----------------------------------------------------------------------------------------------
+test("the technician opens the Results screen with the view flag; create/edit alone do not open it; no other role does", () => {
+  const TECH = { laborders: { view: true, create: true, edit: true } };
+  assert.equal(canAccessRoute("/lms/results", TECH), true);
+  assert.equal(canAccessRoute("/lms/results", { laborders: { view: true } }), true, "view-only technicians can search and read results");
+  assert.equal(canAccessRoute("/lms/results", { laborders: { create: true, edit: true } }), false);
+  for (const [who, perms] of [["MS", MS], ["accountant", ACCOUNTANT], ["receptionist", RECEPTIONIST]]) assert.equal(canAccessRoute("/lms/results", perms), false, who);
+});

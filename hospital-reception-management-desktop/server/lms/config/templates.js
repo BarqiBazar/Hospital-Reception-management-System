@@ -15,6 +15,7 @@ const { normalizeCode, str, bool, isObj, head, touch, bad, sameJson } = require(
 
 const FIELD_TYPES = ["numeric", "decimal", "percentage", "text", "dropdown", "multiselect", "posneg"];
 const TYPE = "lms_template";
+const RESERVED_CODE = /^(PRICE|PRICES|FEE|FEES|AMOUNT|COST|CHARGE|CHARGES)$/;      // laboratory documents never carry money fields
 const VERSION_TYPE = "lms_template_version";
 
 /** Five generic starter layouts: structure only. */
@@ -45,6 +46,7 @@ const validateDefinition = (def) => {
       const fa = `${at}.fields[${j + 1}]`;
       if (!isObj(f)) throw bad(fa, "Each field must be an object.");
       const fcode = normalizeCode(f.code, `${fa}.code`);
+      if (RESERVED_CODE.test(fcode)) throw bad(`${fa}.code`, `${fcode} is a reserved word. Choose another field code.`);
       if (fieldCodes.has(fcode)) throw bad(`${fa}.code`, `Field code ${fcode} is used twice in this template.`);
       fieldCodes.add(fcode);
       if (!FIELD_TYPES.includes(f.type)) throw bad(`${fa}.type`, `Field type must be one of: ${FIELD_TYPES.join(", ")}.`);

@@ -96,6 +96,8 @@ const createLmsStore = ({ db } = {}) => {
     for (let attempt = 0; ; attempt += 1) {
       const current = await get(id);
       if (!current) throw new LmsError("LMS_NOT_FOUND", "Document not found", 404);
+      // Version documents (template, test and result versions) are history: they can be created, never changed.
+      if (typeof current.type === "string" && /_version$/.test(current.type)) throw new LmsError("LMS_IMMUTABLE", "Version documents are immutable.", 409);
       const next = await mutator(clone(current));
       if (!next) return { doc: current, changed: false };
       next._id = current._id;

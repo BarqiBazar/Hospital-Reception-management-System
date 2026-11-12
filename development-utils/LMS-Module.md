@@ -100,3 +100,17 @@ Validation errors answer 400 `{ message, code: "LMS_VALIDATION", details: { fiel
 
 ### Upgrading an existing installation
 The first start of this build updates the additive `_design/lms` document in `labtests` (adds views; nothing is deleted). An existing technician account has only `laborders.view`: the Super Admin ticks **Create** and **Edit** for that account in User Management (the preset for new technician accounts includes them). All new documents are `lms:` documents, covered by the LMS backup, excluded from HMS backup/restore/cloud push/reset, and not replicated.
+## Phase 4 - Result entry and validation (implemented, awaiting review)
+
+Ends at `submitted`. Manual pathologist approval, finalization, PDF and delivery belong to Phase 5.
+
+- **Data:** `lms:result:<tx>:<line>` (head: draft / submitted / correcting) and immutable `lms:resultver:<tx>:<line>:<n>`. The store refuses `update()` on any `*_version` document. A draft pins the test version (and so template version) current when it was created; corrections keep those pins.
+- **Gate:** results can be entered only after every required sample of the test line is received.
+- **Validation:** structural errors refuse even drafts; configured hard limits (min/max, precision, options, percentage 0-100) block submission; reference-range deviations are neutral warnings; ranges that cannot be applied are notices. Numbers are stored as typed text.
+- **Drafts:** incomplete allowed, saved manually only (no autosave), optimistic concurrency via `expectedRev`.
+- **Corrections:** submitted results are read-only. A correction needs a reason, creates a new version, and lists changed fields. It can be discarded. No route edits a submitted result or a version.
+- **Search:** HMS order number, patient ID, or token. A token search requires token + desk (including `default`) + UTC month, because HMS tokens restart monthly per desk.
+- **Permissions (existing `laborders` module):** view = search/read; create (+view) = drafts and submission; edit (+view) = corrections. MS and Accountant have none.
+- **Routes:** `GET /lms/results/desks`, `GET /lms/results/search`, and under `/lms/orders/:id/lines/:lineNo/result`: `GET`, `GET versions/:n`, `POST check`, `PUT draft`, `POST submit`, `POST correction`, `PUT correction/draft`, `POST correction/submit`, `POST correction/discard`.
+- **UI:** `/lms/results` (Navbar "Results"), `ResultsSearch`, `ResultEntryDialog`, `FormRenderer` entry mode; mirrored to the client with `npm run sync:client`.
+- **Backup:** result heads and versions are in the LMS backup and restore; HMS backup, restore, cloud push and reset skip them.

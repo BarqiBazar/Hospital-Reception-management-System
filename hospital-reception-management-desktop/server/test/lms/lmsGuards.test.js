@@ -87,7 +87,7 @@ test("the lms design document view functions run in PouchDB's sandbox", async ()
   const { makeTempDb } = require("./helpers");
   const t = await makeTempDb("design");
   try {
-    await t.db.put({ _id: "lms:order:1", type: "lms_order", hospitalId: "h", hmsOrderNumber: "R1", orderedAt: "2026-01-01", lmsCreatedAt: "2026-01-01", patient: { patientRef: "P-1" } });
+    await t.db.put({ _id: "lms:order:1", type: "lms_order", hospitalId: "h", hmsOrderNumber: "R1", hmsTokenNumber: "7", deskId: "d1", orderedAt: "2026-01-01", lmsCreatedAt: "2026-01-01", patient: { patientRef: "P-1" } });
     await t.db.put({ _id: "lms:audit:1", type: "lms_audit", hospitalId: "h", at: "2026-01-01", lmsCreatedAt: "2026-01-01" });
     await t.db.put({ _id: "lms:evt:1", type: "lms_event", hospitalId: "h", at: "2026-01-01", lmsCreatedAt: "2026-01-01" });
     await t.db.put({ _id: "plain-doc", type: "lms_order", hospitalId: "h", hmsOrderNumber: "R2", orderedAt: "2026-01-02" });   // no lms: prefix
@@ -95,12 +95,13 @@ test("the lms design document view functions run in PouchDB's sandbox", async ()
       ["lms:cat:A", "lms_category", { code: "A" }], ["lms:test:T", "lms_test", { code: "T" }], ["lms:stype:S", "lms_sample_type", { code: "S" }],
       ["lms:sample:L-261112-0001", "lms_sample", { orderId: "lms:order:1", status: "collected", collectedAt: "2026-01-01", patient: { patientRef: "P-1" } }],
       ["lms:sample:L-261112-0002", "lms_sample", { orderId: "lms:order:1", status: "received", collectedAt: "2026-01-02", patient: { patientRef: "P-1" } }],
+      ["lms:result:tx:1", "lms_result", { orderId: "lms:order:1", lineNo: 1 }],
     ]) await t.db.put({ _id: id, type, hospitalId: "h", lmsCreatedAt: "2026-01-01", ...extra });
     await t.db.put({ _id: "plain-sample", type: "lms_sample", hospitalId: "h", orderId: "x", status: "collected", code: "Z" });   // no lms: prefix: ignored everywhere
     const counts = {};
-    for (const view of Object.keys(lmsDesignDoc.views)) counts[view] = (await t.db.query(`lms/${view}`)).rows.length;
+    for (const view of Object.keys(lmsDesignDoc.views)) counts[view] = (await t.db.query(`lms/${view}`, { reduce: false })).rows.length;
     assert.deepEqual(counts, {
-      byTypeAndTime: 8, ordersByTime: 1, ordersByOrderNumber: 1, ordersByPatientRef: 1, auditByTime: 1, eventsByTime: 1,
+      byTypeAndTime: 9, ordersByToken: 1, ordersByDesk: 1, resultsByOrder: 1, ordersByTime: 1, ordersByOrderNumber: 1, ordersByPatientRef: 1, auditByTime: 1, eventsByTime: 1,
       configByType: 3, samplesByOrder: 2, samplesByStatus: 2, samplesByTime: 2, samplesByPatientRef: 2,
     });
   } finally { await t.cleanup(); }

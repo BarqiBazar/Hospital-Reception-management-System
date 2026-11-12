@@ -180,6 +180,7 @@ export default function Navbar() {
     if (staffRole === "lab_technician") {
       items.push(nav("Lab Orders", "pi pi-flask", "/lms/orders"));
       items.push(nav("Samples", "pi pi-qrcode", "/lms/samples"));
+      items.push(nav("Results", "pi pi-pencil", "/lms/results"));
       items.push(nav("Printer", "pi pi-print", "/printer"));
       return items.filter(Boolean);
     }
@@ -251,7 +252,7 @@ export default function Navbar() {
     if (userRole === "admin") {
       items.push({
         label: "Laboratory", icon: "pi pi-flask",
-        items: [nav("Lab Orders", "pi pi-list", "/lms/orders"), nav("Samples", "pi pi-qrcode", "/lms/samples"), nav("Configuration", "pi pi-sliders-h", "/lms/config"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
+        items: [nav("Lab Orders", "pi pi-list", "/lms/orders"), nav("Samples", "pi pi-qrcode", "/lms/samples"), nav("Results", "pi pi-pencil", "/lms/results"), nav("Configuration", "pi pi-sliders-h", "/lms/config"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
       });
     }
     if (userRole === "admin" || staffRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));

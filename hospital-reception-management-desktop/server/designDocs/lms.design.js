@@ -86,6 +86,34 @@ const lmsDesignDoc = {
         }
       }.toString(),
     },
+    // TOKEN SEARCH: HMS tokens are monthly serials per desk, so a token is only identified by desk + month + number.
+    // [hospitalId, deskId, YYYY-MM (UTC creation month), tokenNumber]. Orders created before the desk fields existed
+    // fall back to their OPD id, then to "default" (the same fallback HMS uses for its token counter).
+    ordersByToken: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_order" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId &&
+            doc.hmsTokenNumber !== null && doc.hmsTokenNumber !== undefined && typeof doc.orderedAt === "string" && doc.orderedAt.length >= 7) {
+          emit([doc.hospitalId, String(doc.deskId || doc.opdId || "default"), doc.orderedAt.slice(0, 7), String(doc.hmsTokenNumber)], null);
+        }
+      }.toString(),
+    },
+    // Desks seen on orders, for the token search: [hospitalId, deskId, deskName] with a count (group_level 3).
+    ordersByDesk: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_order" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId) {
+          emit([doc.hospitalId, String(doc.deskId || doc.opdId || "default"), String(doc.deskName || "")], 1);
+        }
+      }.toString(),
+      reduce: "_count",
+    },
+    // Result heads of one order: [hospitalId, orderId, lineNo].
+    resultsByOrder: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_result" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.orderId) {
+          emit([doc.hospitalId, doc.orderId, doc.lineNo], null);
+        }
+      }.toString(),
+    },
     // Integration log (order sync outcomes, errors): [hospitalId, at].
     eventsByTime: {
       map: function (doc) {

@@ -28,6 +28,9 @@ const PERMISSIONS = {
   "lms.samples.view": { technician: ["laborders", "view"] },
   "lms.samples.create": { technician: ["laborders", "create"], needs: ["laborders", "view"] },   // register a sample (needs view as well)
   "lms.samples.edit": { technician: ["laborders", "edit"], needs: ["laborders", "view"] },       // receive, start, complete, reject (needs view as well)
+  "lms.results.view": { technician: ["laborders", "view"] },
+  "lms.results.enter": { technician: ["laborders", "create"], needs: ["laborders", "view"] },     // save drafts and submit a result
+  "lms.results.correct": { technician: ["laborders", "edit"], needs: ["laborders", "view"] },     // start, save and submit a correction
   "lms.audit.view": { admin: true },
   "lms.backup.view": { admin: true },
   "lms.backup.manage": { admin: true },

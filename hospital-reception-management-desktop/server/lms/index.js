@@ -21,6 +21,7 @@ const { createTestService } = require("./config/tests");
 const { createCatalogueService } = require("./config/catalogue");
 const { createLabelConfigService } = require("./config/labelConfig");
 const { createSampleService } = require("./samples/sampleService");
+const { createResultService } = require("./results/resultService");
 
 const DEFAULTS = { enabled: true, intervalHours: 24, keep: 14, restoreTestEveryDays: 7 };
 const RECONCILE_EVERY_MS = 10 * 60 * 1000;
@@ -59,6 +60,7 @@ const build = () => {
   const catalogue = createCatalogueService({ fetchCatalogue, tests: testSvc });
   const label = createLabelConfigService({ store, audit });
   const samples = createSampleService({ store, audit, orders, tests: testSvc, sampleTypes, reasons, labelConfig: label });
+  const results = createResultService({ store, audit, orders, tests: testSvc, templates, samples });
   const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, label, catalogue };
 
   const configFile = path.join(appDataBase, "lms-backup-config.json");
@@ -100,7 +102,7 @@ const build = () => {
     return res.rows.map((r) => r.doc).filter((d) => d && !String(d._id).startsWith("_design/") && d.role === "admin").map((d) => d._id);
   };
 
-  return { store, audit, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples };
+  return { store, audit, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results };
 };
 
 const getServices = () => {

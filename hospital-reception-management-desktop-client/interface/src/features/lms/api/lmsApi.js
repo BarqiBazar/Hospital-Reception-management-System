@@ -39,6 +39,25 @@ export const lmsApi = {
     sampleLabel: async (sampleId) => (await apiClient.get(`lms/samples/${enc(sampleId)}/label`)).data.label,
     sampleAction: async (sampleId, action, body) => (await apiClient.post(`lms/samples/${enc(sampleId)}/${action}`, body || {})).data.sample,
 
+    // ---- results (Phase 4): search, open, draft, submit, corrections. A submitted result is read-only. ----
+    results: {
+        desks: async () => (await apiClient.get("lms/results/desks")).data.desks || [],
+        search: async (q) => {
+            const params = {};
+            for (const k of ["orderNumber", "patientRef", "token", "desk", "month"]) if (q && q[k]) params[k] = q[k];
+            return (await apiClient.get("lms/results/search", { params })).data.orders || [];
+        },
+        get: async (tx, line) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/result`)).data,
+        version: async (tx, line, n) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/result/versions/${n}`)).data.version,
+        check: async (tx, line, values) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/check`, { values })).data,
+        saveDraft: async (tx, line, values, expectedRev) => (await apiClient.put(`lms/orders/${enc(tx)}/lines/${line}/result/draft`, { values, expectedRev })).data,
+        submit: async (tx, line, expectedRev) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/submit`, { expectedRev })).data,
+        startCorrection: async (tx, line, reason, expectedRev) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/correction`, { reason, expectedRev })).data,
+        saveCorrection: async (tx, line, values, expectedRev) => (await apiClient.put(`lms/orders/${enc(tx)}/lines/${line}/result/correction/draft`, { values, expectedRev })).data,
+        submitCorrection: async (tx, line, expectedRev) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/correction/submit`, { expectedRev })).data,
+        discardCorrection: async (tx, line, expectedRev) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/correction/discard`, { expectedRev })).data,
+    },
+
     // ---- configuration (read: technician + Super Admin; change: Super Admin) ----
     config: {
         list: async (path) => (await apiClient.get(`lms/config/${path}`)).data,
@@ -65,3 +84,6 @@ export const lmsApi = {
 export const errorText = (error, fallback = "Something went wrong") => error?.response?.data?.message || error?.message || fallback;
 /** The field the server complained about (validation errors), for pointing at an input. */
 export const errorField = (error) => error?.response?.data?.details?.field || null;
+/** The structured details of a server error (e.g. the list of validation errors of a refused submission). */
+export const errorDetails = (error) => error?.response?.data?.details || null;
+export const errorCode = (error) => error?.response?.data?.code || null;

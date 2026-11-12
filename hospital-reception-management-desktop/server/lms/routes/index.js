@@ -12,6 +12,7 @@ const { describe } = require("../authorization/access");
 const { orderIdFor } = require("../orders/orderService");
 const { createConfigRouter } = require("./config");
 const { addSampleRoutes } = require("./samples");
+const { addResultRoutes } = require("./results");
 
 const ID_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 const intIn = (v, min, max, dflt) => {
@@ -19,7 +20,7 @@ const intIn = (v, min, max, dflt) => {
   return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), min), max) : dflt;
 };
 
-const createLmsRouter = ({ orders, audit, backup, fetchTransactions, config, samples }) => {
+const createLmsRouter = ({ orders, audit, backup, fetchTransactions, config, samples, results }) => {
   const router = express.Router();
   router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });   // patient data: never cached
 
@@ -60,6 +61,9 @@ const createLmsRouter = ({ orders, audit, backup, fetchTransactions, config, sam
 
   // ---- samples ----
   if (samples) addSampleRoutes(router, { samples });
+
+  // ---- result entry (Phase 4) ----
+  if (results) addResultRoutes(router, { results });
 
   // ---- audit (Super Admin) ----
   router.get("/audit", requirePermission("lms.audit.view"), asyncHandler(async (req, res) => {

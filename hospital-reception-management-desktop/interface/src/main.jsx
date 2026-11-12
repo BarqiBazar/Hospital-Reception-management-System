@@ -58,6 +58,7 @@ import LabOrdersPage from "./pages/lms/orders/index.jsx";
 import LabBackupPage from "./pages/lms/backup/index.jsx";
 import LabSamplesPage from "./pages/lms/samples/index.jsx";
 import LabConfigPage from "./pages/lms/config/index.jsx";
+import LabResultsPage from "./pages/lms/results/index.jsx";
 import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
@@ -170,6 +171,15 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/lms/samples">
                 <LabSamplesPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory result entry: search by order number, patient ID or token; enter, submit and correct results
+            path: "/lms/results",
+            element: (
+              <AuthLayout path="/lms/results">
+                <LabResultsPage />
               </AuthLayout>
             ),
           },
