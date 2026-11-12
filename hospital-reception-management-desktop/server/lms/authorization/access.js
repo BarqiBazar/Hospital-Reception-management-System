@@ -23,6 +23,11 @@
 const PERMISSIONS = {
   "lms.me": { any: true },                                   // every signed-in user may ask what they can do
   "lms.orders.view": { technician: ["laborders", "view"] },
+  "lms.config.view": { technician: ["laborders", "view"] },        // read the laboratory configuration (no prices)
+  "lms.config.manage": { admin: true },                            // create/edit categories, tests, templates, sample types, reasons, label
+  "lms.samples.view": { technician: ["laborders", "view"] },
+  "lms.samples.create": { technician: ["laborders", "create"], needs: ["laborders", "view"] },   // register a sample (needs view as well)
+  "lms.samples.edit": { technician: ["laborders", "edit"], needs: ["laborders", "view"] },       // receive, start, complete, reject (needs view as well)
   "lms.audit.view": { admin: true },
   "lms.backup.view": { admin: true },
   "lms.backup.manage": { admin: true },
@@ -49,7 +54,9 @@ const can = (user, permission) => {
   if (isSuperAdmin(user)) return true;                       // Super Admin: every LMS permission
   if (rule.admin) return false;
   const perms = user.permissions || {};
-  if (rule.technician && isTechnician(user) && flag(perms, rule.technician[0], rule.technician[1])) return true;
+  if (rule.technician && isTechnician(user) && flag(perms, rule.technician[0], rule.technician[1])) {
+    return !rule.needs || flag(perms, rule.needs[0], rule.needs[1]);   // e.g. registering or receiving a sample also needs "view"
+  }
   if (rule.staff && flag(perms, rule.staff[0], rule.staff[1])) return true;
   if (rule.reception && !isTechnician(user) && flag(perms, rule.reception[0], rule.reception[1])) return true;
   return false;

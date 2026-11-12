@@ -20,7 +20,7 @@ const { LmsError } = require("../common/errors");
 const { logError } = require("../../utils/logger");
 
 const ORDER_PREFIX = "lms:order:";
-const STATUS = { RECEIVED: "received", CANCELLED: "cancelled" };
+const STATUS = { RECEIVED: "received", IN_PROGRESS: "in_progress", CANCELLED: "cancelled" };
 
 const orderIdFor = (txId) => `${ORDER_PREFIX}${txId}`;
 

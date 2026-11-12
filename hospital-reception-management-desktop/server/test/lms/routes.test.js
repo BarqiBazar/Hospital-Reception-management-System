@@ -1,4 +1,4 @@
-﻿const { test, before, after } = require("node:test");
+const { test, before, after } = require("node:test");
 const assert = require("node:assert");
 const http = require("http");
 const express = require("express");

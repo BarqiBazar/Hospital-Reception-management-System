@@ -7,10 +7,12 @@ import { Column } from "primereact/column";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmsApi, errorText } from "../api/lmsApi";
+import { OrderDetailDialog } from "./OrderDetailDialog";
 
 const STATUS_OPTIONS = [
   { label: "All orders", value: "" },
   { label: "Received", value: "received" },
+  { label: "In progress", value: "in_progress" },
   { label: "Cancelled in HMS", value: "cancelled" },
 ];
 
@@ -24,13 +26,14 @@ const fmt = (iso) => {
  * Laboratory worklist: orders that HMS billed and sent to the Laboratory module. Read-only in this phase.
  * `canSync` (Super Admin) adds a button that re-examines recent HMS laboratory transactions.
  */
-export const LabOrders = ({ canSync = false }) => {
+export const LabOrders = ({ canSync = false, can = {} }) => {
   const { showGlobalToast } = useContext(GlobalToastContext);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [openTx, setOpenTx] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -74,7 +77,7 @@ export const LabOrders = ({ canSync = false }) => {
   );
   const statusBody = (o) => (
     <div className="flex flex-col gap-1">
-      <Tag value={o.status === "cancelled" ? "Cancelled in HMS" : "Received"} severity={o.status === "cancelled" ? "danger" : "success"} />
+      <Tag value={{ received: "Received", in_progress: "In progress", cancelled: "Cancelled in HMS" }[o.status] || o.status} severity={o.status === "cancelled" ? "danger" : o.status === "in_progress" ? "warning" : "success"} />
       {o.reviewRequired && <Tag value="Needs review" severity="warning" title={o.reviewRequired.reason} />}
     </div>
   );
@@ -99,7 +102,7 @@ export const LabOrders = ({ canSync = false }) => {
 
       {error && <div className="p-3 rounded bg-red-50 text-red-700 text-sm">{error}</div>}
 
-      <DataTable value={orders} size="small" stripedRows loading={loading} emptyMessage="No laboratory orders yet." dataKey="_id" paginator rows={20}>
+      <DataTable value={orders} size="small" stripedRows loading={loading} emptyMessage="No laboratory orders yet." dataKey="_id" paginator rows={20} selectionMode="single" onRowClick={(e) => setOpenTx(e.data.hmsTransactionId)}>
         <Column header="Order No." body={(o) => <span className="font-mono">{o.hmsOrderNumber || "-"}</span>} style={{ width: "9rem" }} />
         <Column header="Token" body={(o) => o.hmsTokenNumber ?? "-"} style={{ width: "5rem" }} />
         <Column header="Patient" body={patientBody} />
@@ -107,6 +110,8 @@ export const LabOrders = ({ canSync = false }) => {
         <Column header="Ordered" body={(o) => fmt(o.orderedAt)} style={{ width: "13rem" }} />
         <Column header="Status" body={statusBody} style={{ width: "11rem" }} />
       </DataTable>
+      <p className="text-xs text-gray-500">Click an order to see its tests and register samples.</p>
+      <OrderDetailDialog txId={openTx} onHide={() => setOpenTx(null)} can={can} onChanged={load} />
     </div>
   );
 };

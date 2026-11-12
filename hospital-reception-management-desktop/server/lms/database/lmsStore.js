@@ -21,6 +21,18 @@ const FORBIDDEN_FIELDS = ["admin", "adminId", "createdBy", "createdAt", "categor
 
 const isLmsId = (id) => typeof id === "string" && id.startsWith(ID_PREFIX);
 
+// Prices belong to HMS Hospital Setup only. No LMS document may carry a money-like field, at any depth.
+const MONEY_KEY_RE = /^(price|prices|fee|fees|amount|cost|charge|charges)$/i;
+const findMoneyKey = (value, depth = 0) => {
+  if (depth > 8 || !value || typeof value !== "object") return null;
+  for (const [k, v] of Object.entries(value)) {
+    if (MONEY_KEY_RE.test(k)) return k;
+    const inner = findMoneyKey(v, depth + 1);
+    if (inner) return inner;
+  }
+  return null;
+};
+
 /** Throws unless `doc` is a well-formed LMS document. */
 const assertLmsDoc = (doc) => {
   if (!doc || typeof doc !== "object") throw new LmsError("LMS_DOC_INVALID", "LMS document is required", 500);
@@ -30,6 +42,8 @@ const assertLmsDoc = (doc) => {
   for (const f of FORBIDDEN_FIELDS) {
     if (Object.prototype.hasOwnProperty.call(doc, f)) throw new LmsError("LMS_DOC_FIELD", `LMS documents must not use the HMS field "${f}"`, 500);
   }
+  const money = findMoneyKey(doc);
+  if (money) throw new LmsError("LMS_DOC_PRICE", `LMS documents must not store prices ("${money}"): prices are read from HMS Hospital Setup`, 500);
 };
 
 const clone = (o) => JSON.parse(JSON.stringify(o));

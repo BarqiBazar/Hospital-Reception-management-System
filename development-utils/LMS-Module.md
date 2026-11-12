@@ -1,13 +1,13 @@
 # Laboratory Management System (LMS) module
 
-The LMS is a **module of this application**, not a separate system: one Express 4 server, one login, one installer, the existing PouchDB/CouchDB infrastructure. Code lives in `hospital-reception-management-desktop/server/lms`, routes under `/lms`, screens in `interface/src/features/lms` and `interface/src/pages/lms`. Status: **Phase 2 of 6** (foundation and HMS order integration). Requirements: `LMS_Requirements_SRS.docx`, overridden by the project decisions in `LMS-MASTER-PROMPT.md` (pathologist approval is entirely manual and outside the software).
+The LMS is a **module of this application**, not a separate system: one Express 4 server, one login, one installer, the existing PouchDB/CouchDB infrastructure. Code lives in `hospital-reception-management-desktop/server/lms`, routes under `/lms`, screens in `interface/src/features/lms` and `interface/src/pages/lms`. Status: **Phase 3 of 6** (HMS order integration, laboratory configuration, samples). Result entry (Phase 4), manual-approval status, PDF reports and the receptionist report workflow (Phase 5) and dashboards (Phase 6) are not built yet. Requirements: `LMS_Requirements_SRS.docx`, overridden by the project decisions in `LMS-MASTER-PROMPT.md` (pathologist approval is entirely manual and outside the software).
 
 ## Who can do what
 
 | Account | LMS access |
 |---|---|
 | **Super Admin** (`req.user.role === "admin"`) | Everything: orders, audit, backup status/run/restore test/restore, order catch-up |
-| **Laboratory Technician** (`staffRole: "lab_technician"`, one account) | Only what the Super Admin granted with flags: `laborders.view` (worklist). Cannot run backups, see audit or configure |
+| **Laboratory Technician** (`staffRole: "lab_technician"`, one account) | Only what the Super Admin granted with flags on the existing `laborders` row: `view` (orders, samples, read-only configuration), `create` (register samples), `edit` (receive, process, reject). `create` and `edit` also need `view`. Cannot configure, run backups or see the audit |
 | **Receptionist** | Only finalized reports (flags `labreports.view`, `labreports.edit` = confirm receipt) - screens arrive in Phase 5. No other LMS access |
 | **Medical Superintendent, Accountant, anyone else** | None (the Medical Superintendent is `staffRole: "admin"` and is **not** treated as the Super Admin) |
 
@@ -64,3 +64,39 @@ Note: HMS's own automatic backup scheduler is deliberately off (`server/index.js
 ## Tests
 
 `node --test "server/test/**/*.test.js"` (from `hospital-reception-management-desktop`) runs HMS and LMS together; LMS tests are in `server/test/lms` and use a real temporary PouchDB, never an HMS database. Interface: `npm test --prefix interface`. The reception client UI is generated: run `npm run sync:client` after changing the desktop UI.
+
+## Phase 3: laboratory configuration and samples
+
+### Configuration (Super Admin creates and edits; the technician reads active entries only; prices never appear)
+Everything starts **empty**: nothing medical is preloaded (a test asserts that a fresh install holds no categories, tests, templates, sample types, reasons or label settings). Entries are deactivated, never deleted. Screen: **Laboratory -> Configuration**.
+
+| Item | Document | Rules |
+|---|---|---|
+| Categories | `lms:cat:<CODE>` | Tree: category -> subcategory -> subgroup (3 levels), unique codes (stored upper-case), no cycles; cannot be deactivated while active children or active tests use them |
+| Sample types, rejection reasons | `lms:stype:<CODE>`, `lms:reason:<CODE>` | code + name + description + active; a sample type in use by an active test cannot be deactivated |
+| Result templates | `lms:tpl:<CODE>` + immutable `lms:tplver:<CODE>:<n>` | Sections of fields (code, label, type, required). Types: whole number, decimal, percentage, text, dropdown, multiple choice, positive/negative. Structure only: units, decimals, options and ranges are set per test. A structure change makes a new version; a test keeps the version it is pinned to. Five generic **starter layouts** (no medical content) can be copied into an editable template; none is created automatically |
+| Tests | `lms:test:<CODE>` + immutable `lms:testver:<CODE>:<n>` | Linked to exactly one Hospital Setup test (`hmsTestId`, one-to-one, immutable). Category, required sample type(s), template + pinned template version, per-field settings: label, unit, decimals, lowest/highest allowed value, options, text note, **reference ranges by gender and age** (age in years, maximum exclusive, overlapping ranges refused). A draft may be incomplete; activation needs a complete valid configuration. Content changes make a new version; activation does not |
+| Label | `lms:cfg:label` | Width and height in mm (20-120 x 10-100) and which lines print; defaults 50 x 30 mm until saved |
+
+**Prices** are read live from HMS Hospital Setup (`settings.labTests`) and shown read-only to the Super Admin. The laboratory stores no price anywhere: `lmsStore` refuses any document containing a price-like field (`price`, `fee`, `amount`, `cost`, `charge`) at any depth, and a static test forbids building one. The only database handle added is one read-only query of the settings document. Add a new test or change a price in Hospital Setup, then configure the test here.
+
+### Samples
+* A sample `lms:sample:L-YYMMDD-NNNN` belongs to **one order** and to one or more of that order's tests (one tube can serve several tests; never several orders). The ID comes from a per-day counter (retried on conflict), is also the **Code 128** barcode value, and the HMS order number is the laboratory order number (no separate accession number).
+* Registration needs: a configured **active** test for every ticked line; a sample type that every ticked test uses and does not already have; an order that is not cancelled; a **registered patient** (walk-in visits must be registered in HMS first); a collection time not in the future and not before the order.
+* Status path, each step by the technician and recorded with who and when: `collected` -> `received` -> `processing` -> `completed`; rejection (reason required) from collected/received/processing. **Collection and receipt are separate steps.** A rejected sample's tests go back to "awaiting sample"; a replacement is registered with `replacesSampleId` (same type, only that sample's tests, each test replaced once; a shared sample can be replaced by several samples).
+* A test line shows `awaiting_sample`, `partial_samples` (needs more sample types), or the lowest progress of its samples. The first sample moves the order to `in_progress`; from then on HMS changes to the order are **flagged for review**, never applied silently.
+* Barcode scan: `GET /lms/samples/by-barcode/<id>` (a USB keyboard-style scanner types the ID into the scan box). Labels print through a hidden frame at the configured size; every ID encodes to a Code 128 barcode that an independent decoder reads back exactly (all 9,999 IDs of a day tested). A physical scanner and label stock still need one real scan to confirm.
+
+### API added in Phase 3 (all under `/lms`)
+| Method and path | Permission |
+|---|---|
+| `GET /config/{categories,sample-types,rejection-reasons,templates,tests,label,template-starters}`, `GET /config/templates/:code[/versions/:n]`, `GET /config/tests/:code` | `lms.config.view` (technician: active entries only) |
+| `POST /config/{categories,sample-types,rejection-reasons,templates,tests}`, `POST /config/templates/from-starter`, `PUT /config/<kind>/:code`, `POST /config/<kind>/:code/active`, `PUT /config/label`, `GET /config/catalogue` | `lms.config.manage` (Super Admin only) |
+| `GET /orders/:txId/detail`, `GET /samples`, `GET /samples/:id`, `GET /samples/by-barcode/:value`, `GET /samples/:id/label` | `lms.samples.view` |
+| `POST /orders/:txId/samples` | `lms.samples.create` |
+| `POST /samples/:id/{receive,start,complete,reject}` | `lms.samples.edit` |
+
+Validation errors answer 400 `{ message, code: "LMS_VALIDATION", details: { field } }`; conflicts 409 (`LMS_CODE_EXISTS`, `LMS_ALREADY_MAPPED`, `LMS_IN_USE`, `LMS_VERSION_CONFLICT`, `LMS_ALREADY_SAMPLED`, `LMS_SAMPLE_TYPE_MISMATCH`, `LMS_TEST_NOT_CONFIGURED`, `LMS_WALKIN_NOT_ALLOWED`, `LMS_ORDER_CANCELLED`, `LMS_BAD_TRANSITION`, `LMS_ALREADY_REPLACED`).
+
+### Upgrading an existing installation
+The first start of this build updates the additive `_design/lms` document in `labtests` (adds views; nothing is deleted). An existing technician account has only `laborders.view`: the Super Admin ticks **Create** and **Edit** for that account in User Management (the preset for new technician accounts includes them). All new documents are `lms:` documents, covered by the LMS backup, excluded from HMS backup/restore/cloud push/reset, and not replicated.

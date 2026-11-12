@@ -44,7 +44,7 @@ const MODULES = [
   { key: "staff", label: "Staff Overview", actions: ["view"] },
   { key: "dashboard", label: "Home", actions: ["view"] },
   // Laboratory module. `roles` limits which role's matrix shows the row (the server enforces the same rules).
-  { key: "laborders", label: "Laboratory: Orders & Worklist", actions: ["view"], roles: ["lab_technician"] },
+  { key: "laborders", label: "Laboratory: Orders & Samples (Create = register samples, Edit = receive/process/reject)", actions: ["view", "create", "edit"], roles: ["lab_technician"] },
   { key: "labreports", label: "Laboratory: Final Reports (Edit = confirm receipt)", actions: ["view", "edit"], roles: ["lab_technician", "receptionist"] },
   // No "settings" module: hospital identity / fees / appointment configuration is Super-Admin-only
   // (the server refuses staff writes), and the Super Admin bypasses this matrix entirely. It used to
@@ -60,7 +60,7 @@ const ROLE_PRESETS = {
   receptionist: { feecollection: ["create", "view"], patients: ["create", "view", "edit"], transactions: ["view"], dashboard: ["view"] },
   accountant: { transactions: ["view"], reconciliation: ["create", "view"], financialreports: ["create", "view"], salesummary: ["create", "view"], expenses: ["create", "view", "edit", "delete"], healthcard: ["create", "view"], dashboard: ["view"] },
   // The technician works only in the Laboratory module: no billing, no desk, no patient registration.
-  lab_technician: { laborders: ["view"], labreports: ["view"] },
+  lab_technician: { laborders: ["view", "create", "edit"], labreports: ["view"] },
 };
 
 /**

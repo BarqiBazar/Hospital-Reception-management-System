@@ -151,3 +151,21 @@ test("a technician with only laboratory permissions counts as having access", ()
   assert.equal(hasAnyPermission(TECHNICIAN), true);
   assert.equal(hasAnyPermission({ labreports: { view: true } }), false, "labreports alone has no screen yet");
 });
+
+// ---- Laboratory configuration and samples (Phase 3) ---------------------------------------------------------------
+test("the technician also opens the samples screen; configuration and backup stay Super Admin only", () => {
+  const TECH = { laborders: { view: true, create: true, edit: true }, labreports: { view: true } };
+  assert.equal(canAccessRoute("/lms/samples", TECH), true);
+  assert.equal(canAccessRoute("/lms/orders", TECH), true);
+  assert.equal(canAccessRoute("/lms/config", TECH), false, "no technician flag opens the configuration screen");
+  assert.equal(routePermissions["/lms/config"], undefined);
+  assert.equal(routePermissions["/lms/backup"], undefined);
+  for (const [who, perms] of [["MS", MS], ["accountant", ACCOUNTANT], ["receptionist", RECEPTIONIST]]) {
+    for (const path of ["/lms/samples", "/lms/config", "/lms/orders", "/lms/backup"]) assert.equal(canAccessRoute(path, perms), false, `${who} ${path}`);
+  }
+});
+
+test("a technician without the view flag cannot open the sample screens even with create/edit flags", () => {
+  assert.equal(canAccessRoute("/lms/samples", { laborders: { create: true, edit: true } }), false);
+  assert.equal(canAccessRoute("/lms/orders", { laborders: { create: true, edit: true } }), false);
+});

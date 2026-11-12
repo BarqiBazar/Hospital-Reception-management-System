@@ -10,6 +10,8 @@ const { LmsError } = require("../common/errors");
 const { requirePermission } = require("../authorization/requirePermission");
 const { describe } = require("../authorization/access");
 const { orderIdFor } = require("../orders/orderService");
+const { createConfigRouter } = require("./config");
+const { addSampleRoutes } = require("./samples");
 
 const ID_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 const intIn = (v, min, max, dflt) => {
@@ -17,7 +19,7 @@ const intIn = (v, min, max, dflt) => {
   return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), min), max) : dflt;
 };
 
-const createLmsRouter = ({ orders, audit, backup, fetchTransactions }) => {
+const createLmsRouter = ({ orders, audit, backup, fetchTransactions, config, samples }) => {
   const router = express.Router();
   router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });   // patient data: never cached
 
@@ -27,7 +29,7 @@ const createLmsRouter = ({ orders, audit, backup, fetchTransactions }) => {
   // ---- orders (received from HMS) ----
   router.get("/orders", requirePermission("lms.orders.view"), asyncHandler(async (req, res) => {
     const { orderNumber, patientRef, status } = req.query;
-    if (status !== undefined && !["received", "cancelled"].includes(String(status))) throw new LmsError("LMS_BAD_QUERY", "Unknown status filter", 400);
+    if (status !== undefined && !["received", "in_progress", "cancelled"].includes(String(status))) throw new LmsError("LMS_BAD_QUERY", "Unknown status filter", 400);
     const list = await orders.list({
       hospitalId: req.lms.hospitalId,
       orderNumber: typeof orderNumber === "string" ? orderNumber.slice(0, 60) : undefined,
@@ -52,6 +54,12 @@ const createLmsRouter = ({ orders, audit, backup, fetchTransactions }) => {
     if (!order) throw new LmsError("LMS_NOT_FOUND", "Order not found", 404);
     res.status(200).json({ order });
   }));
+
+  // ---- laboratory configuration (read: technician + Super Admin; change: Super Admin) ----
+  if (config) router.use("/config", createConfigRouter({ ...config, audit }));
+
+  // ---- samples ----
+  if (samples) addSampleRoutes(router, { samples });
 
   // ---- audit (Super Admin) ----
   router.get("/audit", requirePermission("lms.audit.view"), asyncHandler(async (req, res) => {

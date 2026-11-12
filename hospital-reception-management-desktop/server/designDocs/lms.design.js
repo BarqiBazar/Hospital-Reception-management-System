@@ -45,6 +45,47 @@ const lmsDesignDoc = {
         }
       }.toString(),
     },
+    // Laboratory configuration documents by type and code: [hospitalId, type, code].
+    configByType: {
+      map: function (doc) {
+        if (!doc._deleted && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.code &&
+            (doc.type === "lms_category" || doc.type === "lms_sample_type" || doc.type === "lms_rejection_reason" || doc.type === "lms_template" || doc.type === "lms_test")) {
+          emit([doc.hospitalId, doc.type, doc.code], null);
+        }
+      }.toString(),
+    },
+    // Samples of one order, oldest first: [hospitalId, orderId, lmsCreatedAt].
+    samplesByOrder: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_sample" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.orderId) {
+          emit([doc.hospitalId, doc.orderId, doc.lmsCreatedAt || ""], null);
+        }
+      }.toString(),
+    },
+    // Samples by status, newest first when read descending: [hospitalId, status, collectedAt].
+    samplesByStatus: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_sample" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.status) {
+          emit([doc.hospitalId, doc.status, doc.collectedAt || ""], null);
+        }
+      }.toString(),
+    },
+    // All samples by collection time: [hospitalId, collectedAt].
+    samplesByTime: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_sample" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId) {
+          emit([doc.hospitalId, doc.collectedAt || ""], null);
+        }
+      }.toString(),
+    },
+    // Samples of one patient (human patient id): [hospitalId, patientRef, collectedAt].
+    samplesByPatientRef: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_sample" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.patient && doc.patient.patientRef) {
+          emit([doc.hospitalId, String(doc.patient.patientRef), doc.collectedAt || ""], null);
+        }
+      }.toString(),
+    },
     // Integration log (order sync outcomes, errors): [hospitalId, at].
     eventsByTime: {
       map: function (doc) {

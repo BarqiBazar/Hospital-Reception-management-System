@@ -29,7 +29,21 @@ test("lmsStore opens only dbLabTests; index.js opens dbTransactions/dbAdmin read
   assert.ok(!/\.db(?!LabTests)[A-Z]\w+/.test(store.replace(/dbFactory/g, "")), "lmsStore mentions no other database handle");
   const wiring = fs.readFileSync(path.join(LMS, "index.js"), "utf8");
   assert.ok(!/config\.db(Transactions|Admin)\.(put|bulkDocs|remove|post)/.test(wiring), "HMS databases are only read");
-  for (const other of ["dbPatients", "dbSettings", "dbStaff", "dbAudit", "dbLedger", "dbClaims"]) assert.ok(!wiring.includes(other), `${other} is not used by the LMS module`);
+  for (const other of ["dbPatients", "dbStaff", "dbAudit", "dbLedger", "dbClaims"]) assert.ok(!wiring.includes(other), `${other} is not used by the LMS module`);
+  // Hospital Setup (settings) is the price/catalogue source: READ ONLY, one query, never written.
+  assert.match(wiring, /config\.dbSettings\.query\("settings\/byUserId"/);
+  assert.ok(!/config\.dbSettings\.(put|bulkDocs|remove|post|destroy)/.test(wiring), "LMS never writes Hospital Setup");
+  assert.equal((wiring.match(/dbSettings/g) || []).length, 1, "dbSettings is referenced exactly once (the catalogue read)");
+});
+
+test("LMS code never writes a price: no money-like field name is used when building LMS documents", () => {
+  const forbidden = /\b(price|fee|amount|cost|charge)s?\s*:/i;
+  for (const f of lmsFiles) {
+    const rel = path.relative(LMS, f).replace(/\\/g, "/");
+    if (["config/catalogue.js", "index.js"].includes(rel)) continue;        // the read-only catalogue view returns the HMS price to the Super Admin; it stores nothing
+    const text = fs.readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "");
+    assert.ok(!forbidden.test(text), `${rel} must not build a price field`);
+  }
 });
 
 test("no LMS file writes into the shared audit database or uses HMS audit helpers", () => {
@@ -77,9 +91,18 @@ test("the lms design document view functions run in PouchDB's sandbox", async ()
     await t.db.put({ _id: "lms:audit:1", type: "lms_audit", hospitalId: "h", at: "2026-01-01", lmsCreatedAt: "2026-01-01" });
     await t.db.put({ _id: "lms:evt:1", type: "lms_event", hospitalId: "h", at: "2026-01-01", lmsCreatedAt: "2026-01-01" });
     await t.db.put({ _id: "plain-doc", type: "lms_order", hospitalId: "h", hmsOrderNumber: "R2", orderedAt: "2026-01-02" });   // no lms: prefix
+    for (const [id, type, extra] of [
+      ["lms:cat:A", "lms_category", { code: "A" }], ["lms:test:T", "lms_test", { code: "T" }], ["lms:stype:S", "lms_sample_type", { code: "S" }],
+      ["lms:sample:L-261112-0001", "lms_sample", { orderId: "lms:order:1", status: "collected", collectedAt: "2026-01-01", patient: { patientRef: "P-1" } }],
+      ["lms:sample:L-261112-0002", "lms_sample", { orderId: "lms:order:1", status: "received", collectedAt: "2026-01-02", patient: { patientRef: "P-1" } }],
+    ]) await t.db.put({ _id: id, type, hospitalId: "h", lmsCreatedAt: "2026-01-01", ...extra });
+    await t.db.put({ _id: "plain-sample", type: "lms_sample", hospitalId: "h", orderId: "x", status: "collected", code: "Z" });   // no lms: prefix: ignored everywhere
     const counts = {};
     for (const view of Object.keys(lmsDesignDoc.views)) counts[view] = (await t.db.query(`lms/${view}`)).rows.length;
-    assert.deepEqual(counts, { byTypeAndTime: 3, ordersByTime: 1, ordersByOrderNumber: 1, ordersByPatientRef: 1, auditByTime: 1, eventsByTime: 1 });
+    assert.deepEqual(counts, {
+      byTypeAndTime: 8, ordersByTime: 1, ordersByOrderNumber: 1, ordersByPatientRef: 1, auditByTime: 1, eventsByTime: 1,
+      configByType: 3, samplesByOrder: 2, samplesByStatus: 2, samplesByTime: 2, samplesByPatientRef: 2,
+    });
   } finally { await t.cleanup(); }
 });
 

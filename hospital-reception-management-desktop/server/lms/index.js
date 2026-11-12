@@ -14,6 +14,13 @@ const { createAuditService } = require("./audit/auditService");
 const { createOrderService } = require("./orders/orderService");
 const { createFileStore } = require("./files/fileStore");
 const { createBackupService, startBackupScheduler } = require("./backup/backupService");
+const { createNamedListService } = require("./config/namedList");
+const { createCategoryService } = require("./config/categories");
+const { createTemplateService } = require("./config/templates");
+const { createTestService } = require("./config/tests");
+const { createCatalogueService } = require("./config/catalogue");
+const { createLabelConfigService } = require("./config/labelConfig");
+const { createSampleService } = require("./samples/sampleService");
 
 const DEFAULTS = { enabled: true, intervalHours: 24, keep: 14, restoreTestEveryDays: 7 };
 const RECONCILE_EVERY_MS = 10 * 60 * 1000;
@@ -31,6 +38,28 @@ const build = () => {
   const audit = createAuditService({ store });
   const orders = createOrderService({ store });
   const fileStore = createFileStore({ dir: path.join(appDataBase, "lms-files") });
+
+  // ---- laboratory configuration and samples (Phase 3) ----
+  /** The HMS lab catalogue from Hospital Setup (settings.labTests): READ ONLY. Prices stay in HMS and are never stored by LMS. */
+  const fetchCatalogue = async (hospitalId) => {
+    const { withItemIds } = require("../utils/patientBilling");
+    const res = await config.dbSettings.query("settings/byUserId", { key: hospitalId, include_docs: true });
+    const doc = res.rows.length ? res.rows[0].doc : null;
+    return withItemIds(doc && doc.labTests).map((t) => ({ id: t.id, name: t.name, price: Number(t.price) || 0 }));
+  };
+  let testSvc;   // created below; the other services only call it lazily
+  const sampleTypes = createNamedListService({
+    store, audit, prefix: "stype", type: "lms_sample_type", label: "Sample type",
+    blockedReason: async (h, code) => { const n = await testSvc.countActiveUsingSampleType(h, code); return n ? `${n} active test(s) use this sample type. Deactivate or change them first.` : null; },
+  });
+  const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Rejection reason" });
+  const categories = createCategoryService({ store, audit, testsUsingCategory: (h, c) => testSvc.countActiveInCategory(h, c) });
+  const templates = createTemplateService({ store, audit, activeTestsUsing: (h, c) => testSvc.countActiveUsingTemplate(h, c) });
+  testSvc = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue });
+  const catalogue = createCatalogueService({ fetchCatalogue, tests: testSvc });
+  const label = createLabelConfigService({ store, audit });
+  const samples = createSampleService({ store, audit, orders, tests: testSvc, sampleTypes, reasons, labelConfig: label });
+  const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, label, catalogue };
 
   const configFile = path.join(appDataBase, "lms-backup-config.json");
   const getSettings = () => {
@@ -71,7 +100,7 @@ const build = () => {
     return res.rows.map((r) => r.doc).filter((d) => d && !String(d._id).startsWith("_design/") && d.role === "admin").map((d) => d._id);
   };
 
-  return { store, audit, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds };
+  return { store, audit, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples };
 };
 
 const getServices = () => {

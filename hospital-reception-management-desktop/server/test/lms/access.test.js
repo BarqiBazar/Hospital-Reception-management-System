@@ -1,4 +1,4 @@
-﻿const { test } = require("node:test");
+const { test } = require("node:test");
 const assert = require("node:assert");
 const { PERMISSIONS, can, describe, hospitalIdOf } = require("../../lms/authorization/access");
 const { requirePermission } = require("../../lms/authorization/requirePermission");

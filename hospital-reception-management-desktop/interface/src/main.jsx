@@ -56,6 +56,8 @@ import HealthCardPage from "./pages/health-card/index.jsx";
 import PatientFlowPage from "./pages/patient-flow/index.jsx";
 import LabOrdersPage from "./pages/lms/orders/index.jsx";
 import LabBackupPage from "./pages/lms/backup/index.jsx";
+import LabSamplesPage from "./pages/lms/samples/index.jsx";
+import LabConfigPage from "./pages/lms/config/index.jsx";
 import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
@@ -159,6 +161,24 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/lms/orders">
                 <LabOrdersPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory samples: scan and track (technician with laborders.view, and the Super Admin)
+            path: "/lms/samples",
+            element: (
+              <AuthLayout path="/lms/samples">
+                <LabSamplesPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory configuration: Super Admin only (no staff permission maps to this path)
+            path: "/lms/config",
+            element: (
+              <AuthLayout path="/lms/config">
+                <LabConfigPage />
               </AuthLayout>
             ),
           },
