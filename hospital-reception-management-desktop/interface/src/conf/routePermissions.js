@@ -64,6 +64,9 @@ export const routePermissions = {
     "/expensecategory/create": "expensecategories.create",
     "/report/financial": "financialreports.view",
     "/report/salesummary": "salesummary.view",
+    // Laboratory module. Only the Laboratory Technician holds "laborders" (the server also requires the
+    // lab_technician role). "/lms/backup" is deliberately absent: it is Super Admin only.
+    "/lms/orders": "laborders.view",
 };
 
 /**
@@ -115,6 +118,8 @@ export const resolveLandingRoute = (permissions, staffRole) => {
         receptionist: ["/", "/registration", "/queue", "/patients"],
         accountant: ["/", "/reconciliation", "/transactions", "/dashboard", "/expenses"],
         admin: ["/", "/registration", "/transactions", "/dashboard", "/patients"],
+        // The laboratory technician works from the laboratory worklist.
+        lab_technician: ["/lms/orders", "/"],
     }[staffRole] || ["/"];
 
     for (const route of preferred) {

@@ -1,0 +1,63 @@
+/**
+ * @module LMS/Authorization
+ *
+ * One login: authorization is derived from `req.user`, which HMS's own `authenticateToken` already set
+ * (middlewares/auth.js). Nothing here validates tokens.
+ *
+ *  - Administrator       = the HMS Super Admin: `req.user.role === "admin"`. NEVER `staffRole === "admin"`
+ *                          (that is the Medical Superintendent, who passes many HMS "admin" checks).
+ *  - Laboratory Technician = a staff account with `staffRole === "lab_technician"`; each capability needs a
+ *                          flag such as `permissions.laborders.view` (granted by the Administrator in User Management).
+ *  - Receptionist reports  = staff accounts holding `permissions.labreports.view` (and `.edit` = confirm receipt).
+ *                          No other lab access.
+ *  - Everyone else (Medical Superintendent, Accountant, ...) is denied. Deny by default.
+ */
+
+/**
+ * permission -> how a non-admin account earns it. Flags use HMS's own two-level model
+ * (`permissions[module][action]`), so the Administrator grants them in the existing User Management screen:
+ *   technician: only an account with staffRole "lab_technician" AND the flag
+ *   staff:      any staff account holding the flag (an explicit Administrator grant)
+ *   reception:  a staff account that is NOT the technician (confirming receipt is the receptionist's act)
+ */
+const PERMISSIONS = {
+  "lms.me": { any: true },                                   // every signed-in user may ask what they can do
+  "lms.orders.view": { technician: ["laborders", "view"] },
+  "lms.audit.view": { admin: true },
+  "lms.backup.view": { admin: true },
+  "lms.backup.manage": { admin: true },
+  "lms.sync.run": { admin: true },
+  "lms.reports.view": { staff: ["labreports", "view"] },
+  "lms.reports.confirm": { reception: ["labreports", "edit"] },
+};
+
+const TECHNICIAN_ROLE = "lab_technician";
+
+const flag = (permissions, section, action) => !!(permissions && permissions[section] && permissions[section][action] === true);
+
+const isSuperAdmin = (user) => !!user && user.role === "admin";
+const isTechnician = (user) => !!user && !isSuperAdmin(user) && user.staffRole === TECHNICIAN_ROLE;
+
+/** The hospital scope key HMS uses everywhere: key = role === "admin" ? user._id : user.adminId. */
+const hospitalIdOf = (user) => (isSuperAdmin(user) ? user._id : user && user.adminId) || null;
+
+const can = (user, permission) => {
+  if (!user) return false;
+  const rule = PERMISSIONS[permission];
+  if (!rule) return false;                                   // unknown permission: deny
+  if (rule.any) return true;
+  if (isSuperAdmin(user)) return true;                       // Super Admin: every LMS permission
+  if (rule.admin) return false;
+  const perms = user.permissions || {};
+  if (rule.technician && isTechnician(user) && flag(perms, rule.technician[0], rule.technician[1])) return true;
+  if (rule.staff && flag(perms, rule.staff[0], rule.staff[1])) return true;
+  if (rule.reception && !isTechnician(user) && flag(perms, rule.reception[0], rule.reception[1])) return true;
+  return false;
+};
+
+const describe = (user) => ({
+  role: isSuperAdmin(user) ? "administrator" : isTechnician(user) ? "laboratory_technician" : "other",
+  permissions: Object.keys(PERMISSIONS).filter((p) => can(user, p)),
+});
+
+module.exports = { PERMISSIONS, TECHNICIAN_ROLE, can, describe, hospitalIdOf, isSuperAdmin, isTechnician };

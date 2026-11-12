@@ -1,0 +1,90 @@
+/**
+ * @module LMS/Routes
+ * HTTP surface of the LMS module, mounted by routes/lms.routes.js under `/lms`. Authentication is HMS's own
+ * global `authenticateToken` (server/index.js), so `req.user` is already the authenticated HMS account.
+ * Every route is permission-guarded on the server; deny by default.
+ */
+const express = require("express");
+const { asyncHandler } = require("../common/asyncHandler");
+const { LmsError } = require("../common/errors");
+const { requirePermission } = require("../authorization/requirePermission");
+const { describe } = require("../authorization/access");
+const { orderIdFor } = require("../orders/orderService");
+
+const ID_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+const intIn = (v, min, max, dflt) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), min), max) : dflt;
+};
+
+const createLmsRouter = ({ orders, audit, backup, fetchTransactions }) => {
+  const router = express.Router();
+  router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });   // patient data: never cached
+
+  // What can the signed-in user do? (drives the interface)
+  router.get("/me", requirePermission("lms.me"), (req, res) => res.status(200).json(describe(req.lms.user)));
+
+  // ---- orders (received from HMS) ----
+  router.get("/orders", requirePermission("lms.orders.view"), asyncHandler(async (req, res) => {
+    const { orderNumber, patientRef, status } = req.query;
+    if (status !== undefined && !["received", "cancelled"].includes(String(status))) throw new LmsError("LMS_BAD_QUERY", "Unknown status filter", 400);
+    const list = await orders.list({
+      hospitalId: req.lms.hospitalId,
+      orderNumber: typeof orderNumber === "string" ? orderNumber.slice(0, 60) : undefined,
+      patientRef: typeof patientRef === "string" ? patientRef.slice(0, 60) : undefined,
+      status: status ? String(status) : undefined,
+      limit: intIn(req.query.limit, 1, 200, 50),
+      skip: intIn(req.query.skip, 0, 100000, 0),
+    });
+    res.status(200).json({ orders: list });
+  }));
+
+  router.post("/orders/reconcile", requirePermission("lms.sync.run"), asyncHandler(async (req, res) => {
+    const days = intIn(req.body && req.body.days, 1, 400, 7);
+    const summary = await orders.reconcile({ hospitalId: req.lms.hospitalId, days, fetchTransactions });
+    await audit.record({ hospitalId: req.lms.hospitalId, user: req.user, action: "orders.reconcile", detail: summary });
+    res.status(200).json(summary);
+  }));
+
+  router.get("/orders/:id", requirePermission("lms.orders.view"), asyncHandler(async (req, res) => {
+    if (!ID_RE.test(req.params.id)) throw new LmsError("LMS_BAD_ID", "Invalid order id", 400);
+    const order = await orders.get({ hospitalId: req.lms.hospitalId, orderId: orderIdFor(req.params.id) });
+    if (!order) throw new LmsError("LMS_NOT_FOUND", "Order not found", 404);
+    res.status(200).json({ order });
+  }));
+
+  // ---- audit (Super Admin) ----
+  router.get("/audit", requirePermission("lms.audit.view"), asyncHandler(async (req, res) => {
+    const entries = await audit.list({ hospitalId: req.lms.hospitalId, limit: intIn(req.query.limit, 1, 500, 100), skip: intIn(req.query.skip, 0, 100000, 0) });
+    res.status(200).json({ entries });
+  }));
+
+  // ---- backup monitoring and control (Super Admin) ----
+  router.get("/backup/status", requirePermission("lms.backup.view"), asyncHandler(async (req, res) => {
+    res.status(200).json(backup.getOverview());
+  }));
+
+  router.post("/backup/run", requirePermission("lms.backup.manage"), asyncHandler(async (req, res) => {
+    const result = await backup.runBackup();
+    await audit.record({ hospitalId: req.lms.hospitalId, user: req.user, action: "backup.run", detail: { ok: result.ok, name: result.name || null } });
+    res.status(result.ok ? 200 : 500).json({ ...result, overview: backup.getOverview() });
+  }));
+
+  router.post("/backup/restore-test", requirePermission("lms.backup.manage"), asyncHandler(async (req, res) => {
+    const result = await backup.restoreTest();
+    await audit.record({ hospitalId: req.lms.hospitalId, user: req.user, action: "backup.restoreTest", detail: { ok: result.ok, backup: result.backup } });
+    res.status(result.ok ? 200 : 500).json({ result, overview: backup.getOverview() });
+  }));
+
+  // Real restore: only adds what is missing; existing documents are never overwritten. Needs an explicit confirmation word.
+  router.post("/backup/restore", requirePermission("lms.backup.manage"), asyncHandler(async (req, res) => {
+    if (!req.body || req.body.confirm !== "RESTORE") throw new LmsError("LMS_CONFIRM", 'Send {"confirm":"RESTORE"} to restore missing laboratory data from the newest backup.', 400);
+    const result = await backup.restoreMissing();
+    await audit.record({ hospitalId: req.lms.hospitalId, user: req.user, action: "backup.restore", detail: { ok: result.ok, added: result.added, differs: (result.differs || []).length } });
+    res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  return router;
+};
+
+module.exports = { createLmsRouter };

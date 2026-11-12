@@ -61,7 +61,9 @@ const computeBill = (settings, patient, input = {}) => {
       const hit = byName(s.labTests, name);
       if (!hit) { warnings.push(`Unknown lab test ignored: ${name}`); continue; }
       const rule = ruleForItem(type, "laboratory", hit);   // the catalogue entry carries the stable id
-      tests.push({ name: hit.name, price: num(hit.price) });
+      // `id` = the stable catalogue id, so the Laboratory module can map a billed test to its definition even
+      // after the test is renamed. Only added when the catalogue entry has one (old shape otherwise).
+      tests.push(hit.id ? { id: hit.id, name: hit.name, price: num(hit.price) } : { name: hit.name, price: num(hit.price) });
       lines.push({ name: hit.name, item: hit, ...priceLine(hit.price, rule, cardStatus) });
     }
   } else if (service === "specialist") {

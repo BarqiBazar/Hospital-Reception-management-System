@@ -25,6 +25,8 @@ const STAFF_ROLE_OPTIONS = [
   { label: "Medical Superintendent", value: "admin" },
   { label: "Receptionist", value: "receptionist" },
   { label: "Accountant", value: "accountant" },
+  // Laboratory module: only the Super Admin can assign this role (the server enforces it too).
+  { label: "Laboratory Technician", value: "lab_technician", superAdminOnly: true },
 ];
 
 // Modules that exist in the new flow (old catalogs — lab/procedure/OPD/doctor/appointments — are gone).
@@ -41,6 +43,9 @@ const MODULES = [
   { key: "expenses", label: "Expenses", actions: ["create", "view", "edit", "delete"] },
   { key: "staff", label: "Staff Overview", actions: ["view"] },
   { key: "dashboard", label: "Home", actions: ["view"] },
+  // Laboratory module. `roles` limits which role's matrix shows the row (the server enforces the same rules).
+  { key: "laborders", label: "Laboratory: Orders & Worklist", actions: ["view"], roles: ["lab_technician"] },
+  { key: "labreports", label: "Laboratory: Final Reports (Edit = confirm receipt)", actions: ["view", "edit"], roles: ["lab_technician", "receptionist"] },
   // No "settings" module: hospital identity / fees / appointment configuration is Super-Admin-only
   // (the server refuses staff writes), and the Super Admin bypasses this matrix entirely. It used to
   // be listed here AND force-granted to everyone, which made the System Settings screen the landing
@@ -54,6 +59,8 @@ const ROLE_PRESETS = {
   admin: { patients: ["view"], transactions: ["view"], financialreports: ["create", "view"], salesummary: ["create", "view"], reconciliation: ["view"], healthcard: ["view"], staff: ["view"], dashboard: ["view"] },
   receptionist: { feecollection: ["create", "view"], patients: ["create", "view", "edit"], transactions: ["view"], dashboard: ["view"] },
   accountant: { transactions: ["view"], reconciliation: ["create", "view"], financialreports: ["create", "view"], salesummary: ["create", "view"], expenses: ["create", "view", "edit", "delete"], healthcard: ["create", "view"], dashboard: ["view"] },
+  // The technician works only in the Laboratory module: no billing, no desk, no patient registration.
+  lab_technician: { laborders: ["view"], labreports: ["view"] },
 };
 
 /**
@@ -111,7 +118,7 @@ const readApiError = (error) => {
 export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = null, mode = "create" }) => {
   const { showGlobalToast } = useContext(GlobalToastContext);
   const { isAdmin } = useAuth();
-  const roleOptions = isAdmin ? STAFF_ROLE_OPTIONS : STAFF_ROLE_OPTIONS.filter((o) => o.value !== "admin");
+  const roleOptions = isAdmin ? STAFF_ROLE_OPTIONS : STAFF_ROLE_OPTIONS.filter((o) => o.value !== "admin" && !o.superAdminOnly);
   const { createStaff, isLoading, updateStaff } = useStaff();
 
   const seededDesks = readDesks(initialData);
@@ -494,7 +501,7 @@ export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = nul
               </tr>
             </thead>
             <tbody>
-              {MODULES.map(({ key, label, actions }) => (
+              {MODULES.filter((m) => !m.roles || m.roles.includes(formData.staffRole)).map(({ key, label, actions }) => (
                 <tr key={key} className="hover:bg-blue-50/40" style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td className="py-1.5 px-2 font-medium text-gray-700">{label}</td>
                   <td className="py-1.5 px-2 text-center"><Checkbox checked={rowAllOn(key)} onChange={(e) => toggleRow(key, e.checked)} /></td>

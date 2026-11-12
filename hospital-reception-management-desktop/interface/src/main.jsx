@@ -54,6 +54,8 @@ import QueueIndex from "./pages/queue/index.jsx";
 import LedgerPage from "./pages/ledger/index.jsx";
 import HealthCardPage from "./pages/health-card/index.jsx";
 import PatientFlowPage from "./pages/patient-flow/index.jsx";
+import LabOrdersPage from "./pages/lms/orders/index.jsx";
+import LabBackupPage from "./pages/lms/backup/index.jsx";
 import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
@@ -148,6 +150,24 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/hospital-setup">
                 <HospitalSetupPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory module (LMS): the worklist of orders received from HMS billing
+            path: "/lms/orders",
+            element: (
+              <AuthLayout path="/lms/orders">
+                <LabOrdersPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory backup status: Super Admin only (no staff permission maps to this path)
+            path: "/lms/backup",
+            element: (
+              <AuthLayout path="/lms/backup">
+                <LabBackupPage />
               </AuthLayout>
             ),
           },

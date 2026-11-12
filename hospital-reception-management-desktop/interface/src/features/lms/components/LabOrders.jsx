@@ -1,0 +1,112 @@
+import { useCallback, useContext, useEffect, useState } from "react";
+import { Button } from "primereact/button";
+import { InputText } from "primereact/inputtext";
+import { Dropdown } from "primereact/dropdown";
+import { DataTable } from "primereact/datatable";
+import { Column } from "primereact/column";
+import { Tag } from "primereact/tag";
+import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { lmsApi, errorText } from "../api/lmsApi";
+
+const STATUS_OPTIONS = [
+  { label: "All orders", value: "" },
+  { label: "Received", value: "received" },
+  { label: "Cancelled in HMS", value: "cancelled" },
+];
+
+const fmt = (iso) => {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "-" : d.toLocaleString();
+};
+
+/**
+ * Laboratory worklist: orders that HMS billed and sent to the Laboratory module. Read-only in this phase.
+ * `canSync` (Super Admin) adds a button that re-examines recent HMS laboratory transactions.
+ */
+export const LabOrders = ({ canSync = false }) => {
+  const { showGlobalToast } = useContext(GlobalToastContext);
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const q = search.trim();
+      // "P-000123" is a patient id; anything else is treated as an HMS order (receipt) number.
+      const filters = { status: status || undefined, limit: 100 };
+      if (q) { if (/^P-/i.test(q)) filters.patientRef = q.toUpperCase(); else filters.orderNumber = q; }
+      setOrders(await lmsApi.listOrders(filters));
+    } catch (e) {
+      setOrders([]);
+      setError(errorText(e, "Could not load laboratory orders."));
+    } finally {
+      setLoading(false);
+    }
+  }, [search, status]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const sync = async () => {
+    setLoading(true);
+    try {
+      const r = await lmsApi.reconcile(7);
+      showGlobalToast({ severity: "success", summary: "Synchronised with HMS", detail: `${r.created} new, ${r.cancelled} cancelled, ${r.duplicate} already up to date.`, life: 4000 });
+      await load();
+    } catch (e) {
+      showGlobalToast({ severity: "error", summary: "Sync failed", detail: errorText(e), life: 4000 });
+      setLoading(false);
+    }
+  };
+
+  const testsBody = (o) => (
+    <div className="flex flex-wrap gap-1">{(o.tests || []).map((t) => <Tag key={`${o._id}-${t.lineNo}`} value={t.name} severity="info" />)}</div>
+  );
+  const patientBody = (o) => (
+    <div>
+      <div className="font-medium">{o.patient?.name || "Walk-in"}</div>
+      <div className="text-xs text-gray-500">{o.patient?.patientRef || (o.walkIn ? "Walk-in (no patient id)" : "")}{o.patient?.age != null && o.patient?.age !== "" ? ` · ${o.patient.age}y` : ""}{o.patient?.gender ? ` · ${o.patient.gender}` : ""}</div>
+    </div>
+  );
+  const statusBody = (o) => (
+    <div className="flex flex-col gap-1">
+      <Tag value={o.status === "cancelled" ? "Cancelled in HMS" : "Received"} severity={o.status === "cancelled" ? "danger" : "success"} />
+      {o.reviewRequired && <Tag value="Needs review" severity="warning" title={o.reviewRequired.reason} />}
+    </div>
+  );
+
+  return (
+    <div className="p-4 space-y-4">
+      <div className="flex flex-wrap items-end gap-3 justify-between">
+        <div>
+          <h2 className="text-xl font-semibold flex items-center gap-2"><i className="pi pi-flask" style={{ color: "#2563eb" }} />Laboratory Orders</h2>
+          <p className="text-sm text-gray-500">Orders billed in HMS and received by the laboratory. Patients are registered in HMS only.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="p-input-icon-left">
+            <i className="pi pi-search" />
+            <InputText value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Order number or patient id (P-…)" className="w-72" />
+          </span>
+          <Dropdown value={status} options={STATUS_OPTIONS} onChange={(e) => setStatus(e.value)} className="w-48" />
+          <Button icon="pi pi-refresh" label="Refresh" outlined onClick={load} loading={loading} />
+          {canSync && <Button icon="pi pi-sync" label="Sync from HMS" severity="secondary" onClick={sync} loading={loading} tooltip="Re-check the last 7 days of laboratory fees" />}
+        </div>
+      </div>
+
+      {error && <div className="p-3 rounded bg-red-50 text-red-700 text-sm">{error}</div>}
+
+      <DataTable value={orders} size="small" stripedRows loading={loading} emptyMessage="No laboratory orders yet." dataKey="_id" paginator rows={20}>
+        <Column header="Order No." body={(o) => <span className="font-mono">{o.hmsOrderNumber || "-"}</span>} style={{ width: "9rem" }} />
+        <Column header="Token" body={(o) => o.hmsTokenNumber ?? "-"} style={{ width: "5rem" }} />
+        <Column header="Patient" body={patientBody} />
+        <Column header="Assigned tests" body={testsBody} />
+        <Column header="Ordered" body={(o) => fmt(o.orderedAt)} style={{ width: "13rem" }} />
+        <Column header="Status" body={statusBody} style={{ width: "11rem" }} />
+      </DataTable>
+    </div>
+  );
+};

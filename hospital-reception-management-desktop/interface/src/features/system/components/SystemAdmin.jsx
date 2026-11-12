@@ -12,6 +12,7 @@ import { SyncStatus } from "./SyncStatus";
 import { EnvSelector } from "./EnvSelector";
 import { ReadinessPanel } from "./ReadinessPanel";
 import { DevicesPanel } from "./DevicesPanel";
+import { LabBackupStatus } from "@/features/lms/components/LabBackupStatus";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
 const toISODate = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
@@ -187,6 +188,12 @@ export const SystemAdmin = () => {
                     <Button label="Restore from File" icon="pi pi-upload" severity="secondary" outlined onClick={() => fileRef.current?.click()} />
                     <input ref={fileRef} type="file" accept="application/json" onChange={handleRestoreFile} className="hidden" />
                   </div>
+                </section>
+
+                <section className="border-t pt-5">
+                  <h3 className="font-semibold mb-2 flex items-center gap-2"><i className="pi pi-flask" style={{ color: "#2563eb" }} />Laboratory Backup</h3>
+                  <p className="text-sm text-gray-500 mb-3">Laboratory (LMS) records and PDF files are not part of the backup above and are not synchronised to other computers. They have their own automatic backup, integrity check and restore test.</p>
+                  <LabBackupStatus />
                 </section>
               </div>
 

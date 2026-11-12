@@ -180,6 +180,8 @@ const routes = [
   './routes/system.routes',
   // Public (no-auth) hospital identity for the login screen
   './routes/public.routes',
+  // Laboratory Management System module (everything under /lms); permission-guarded in server/lms
+  './routes/lms.routes',
 ];
 
 routes.forEach(route => app.use('/', requireFromBase(route)));
@@ -300,6 +302,10 @@ async function startServer() {
         setImmediate(() => { warmViews(); });
         // Automatic scheduled local backups are DISABLED — the admin downloads a backup on demand
         // (System → Data & Backup → Download Backup) and CouchDB sync provides the live off-machine copy.
+        // The Laboratory module is the exception to the note above: its data is NOT synced to CouchDB, so it
+        // runs its own automatic backups (records + PDF files, integrity check, restore test) and an order
+        // catch-up job.
+        try { requireFromBase('./lms').startLms(); } catch (e) { console.error('[LMS] failed to start (non-fatal):', e.message); }
         resolve();
       });
       server.on('error', (error) => {
@@ -318,6 +324,7 @@ function stopServer(killProcess = false) {
   return new Promise((resolve, reject) => {
     if (server) {
       console.log('Shutting down server...');
+      try { requireFromBase('./lms').stopLms(); } catch (e) { /* non-fatal */ }
       server.close((err) => {
         if (err) {
           console.error(`Error closing server: ${err.message}`);

@@ -15,6 +15,7 @@ const { createStockHistoryEntry } = require("./stockHistory.controller");
 const eventBus = require("../utils/eventBus");
 const rollup = require("../utils/rollup");
 const { appendAudit } = require("../utils/audit");
+const { syncOrderSafe } = require("../lms");
 
 /**
  * RAISE THE CLAIM for a visit a card scheme owes for (or that the patient fronted against an inactive
@@ -361,6 +362,8 @@ const createTransaction = async (req, res) => {
     const raised = await raiseClaim(transaction, req.user);
     const saved = raised ? await stampClaimRef(transaction, raised) : transaction;
     invalidateRollup(adminId, nowIso);
+    // Laboratory module: a billed lab visit becomes an LMS order (idempotent; never blocks or fails billing).
+    await syncOrderSafe(saved);
     // Live-refresh: a new fee affects the queue, transactions list, dashboard, reports & closing.
     eventBus.broadcast("transactions");
     eventBus.broadcast("queue");
@@ -893,6 +896,7 @@ const voidTransaction = async (req, res) => {
     tx.voidedAt = new Date().toISOString();
     tx.updatedAt = tx.voidedAt;
     await dbTransactions.put(tx);
+    await syncOrderSafe(tx);   // Laboratory module: cancel (or flag) the LMS order for a voided lab visit
     // The scheme is no longer owed for a visit that did not happen.
     await voidClaimsFor(tx, req.user, reason);
     invalidateRollup(adminId, tx.createdAt);
@@ -1447,6 +1451,7 @@ const deleteTransaction = async (req, res) => {
     transaction.updatedAt = nowIso;
 
     await dbTransactions.put(transaction);
+    await syncOrderSafe(transaction);   // Laboratory module: cancel (or flag) the LMS order for a deleted lab visit
     await appendAudit({
       adminId: transaction.adminId || transaction.admin,
       user: req.user,

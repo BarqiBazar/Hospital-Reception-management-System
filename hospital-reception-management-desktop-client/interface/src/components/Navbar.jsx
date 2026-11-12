@@ -176,6 +176,13 @@ export default function Navbar() {
         }
         : null;
 
+    // Laboratory Technician → a FLAT bar with just the laboratory worklist (and their printer).
+    if (staffRole === "lab_technician") {
+      items.push(nav("Lab Orders", "pi pi-flask", "/lms/orders"));
+      items.push(nav("Printer", "pi pi-print", "/printer"));
+      return items.filter(Boolean);
+    }
+
     // Accountant → a FLAT top bar (no dropdowns): they have a small, focused set of screens, with the
     // Daily Closing (cash reconciliation) front and centre. Everything is one click, nothing nested.
     if (staffRole === "accountant") {
@@ -239,6 +246,13 @@ export default function Navbar() {
     // The MS needs this screen too: they are the role allowed to set the day-end closing time
     // (HospitalSetup's own canEditClosing says so), and the link was only ever shown to the Super
     // Admin — so that control existed but was unreachable. Fees stay read-only for them.
+    // Laboratory module: Super Admin only (the Medical Superintendent has no laboratory access).
+    if (userRole === "admin") {
+      items.push({
+        label: "Laboratory", icon: "pi pi-flask",
+        items: [nav("Lab Orders", "pi pi-list", "/lms/orders"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
+      });
+    }
     if (userRole === "admin" || staffRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));
     if (userRole === "admin") items.push(nav("User Management", "pi pi-user-edit", "/staff"));
     if (hasPermission("system", "view")) items.push(nav("System Config", "pi pi-cog", "/system"));

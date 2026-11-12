@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const { dbStaff } = require("../db/config");
 const { logError, logInfo } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
+const { checkGrant: checkLabGrant } = require("../lms/authorization/staffGuard");
 
 // User management is the Super Admin's job only (paper-slip model, 2026-07). The Medical Superintendent
 // no longer creates/edits/deletes accounts. Scope every staff record to the owning hospital admin.
@@ -36,6 +37,9 @@ const createStaffMember = async (req, res) => {
     if (req.user.role !== "admin" && staffRole === "admin") {
       return res.status(403).json({ message: "Only the Super Admin can create a Medical Superintendent account." });
     }
+    // Laboratory access (technician role, lab permissions) is granted by the Super Admin only.
+    const labDenied = checkLabGrant(req.user, { staffRole, permissions }, null);
+    if (labDenied) return res.status(403).json({ message: labDenied });
     // Required fields, rejected with a field key so the form can point at the offending input rather
     // than showing a generic failure.
     const missing = !`${name || ""}`.trim() ? { field: "name", message: "A name is required." }
@@ -328,6 +332,10 @@ const editStaff = async (req, res) => {
 
     // Extract data from the request body
     const { name, cnic, contactNumber, username, password, permissions, staffRole, department, defaultCategory, allowedOpds, opdType } = req.body;
+
+    // Laboratory access (technician role, lab permissions) is changed by the Super Admin only.
+    const labDenied = checkLabGrant(req.user, { staffRole, permissions }, staffMember);
+    if (labDenied) return res.status(403).json({ message: labDenied });
 
     // Only the values that actually CHANGED need a uniqueness check.
     //

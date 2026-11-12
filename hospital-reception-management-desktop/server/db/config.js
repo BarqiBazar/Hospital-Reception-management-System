@@ -243,7 +243,11 @@ syncDatabase(dbRefundRef, "refundRef");
 syncDatabase(dbDoctors, "doctor")
 syncDatabase(dbOpds, "opds");
 syncDatabase(dbVisitCategories, "visitcategories");
-syncDatabase(dbLabTests, "labtests");
+// `labtests` is deliberately NOT synced. The retired HMS catalogue no longer uses it, and it now holds the
+// Laboratory module's patient data (documents `lms:*`), which must stay on the Server PC and never replicate to
+// CouchDB or to other HMS computers. The LMS has its own backup (server/lms/backup). Every other database
+// above and below keeps syncing exactly as before.
+// syncDatabase(dbLabTests, "labtests");
 syncDatabase(dbProcedures, "procedures");
 syncDatabase(dbLocations, "locations");
 syncDatabase(dbClosings, "closings");
