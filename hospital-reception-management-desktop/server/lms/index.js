@@ -24,6 +24,7 @@ const { createSampleService } = require("./samples/sampleService");
 const { createResultService } = require("./results/resultService");
 const { createReportConfigService } = require("./config/reportConfig");
 const { createReportService } = require("./reports/reportService");
+const { createDashboardService } = require("./dashboard/dashboardService");
 
 const DEFAULTS = { enabled: true, intervalHours: 24, keep: 14, restoreTestEveryDays: 7 };
 const RECONCILE_EVERY_MS = 10 * 60 * 1000;
@@ -103,6 +104,7 @@ const build = () => {
   });
 
   backupRef = backup;
+  const dashboard = createDashboardService({ store, reports, backup });
 
   /** HMS laboratory transactions of one hospital since `sinceIso` (existing view, existing index). */
   const fetchTransactions = async (hospitalId, sinceIso) => {
@@ -117,7 +119,7 @@ const build = () => {
     return res.rows.map((r) => r.doc).filter((d) => d && !String(d._id).startsWith("_design/") && d.role === "admin").map((d) => d._id);
   };
 
-  return { store, audit, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports };
+  return { store, audit, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, dashboard };
 };
 
 const getServices = () => {

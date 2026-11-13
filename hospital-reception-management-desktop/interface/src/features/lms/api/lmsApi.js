@@ -8,6 +8,7 @@ const enc = encodeURIComponent;
 
 export const lmsApi = {
     me: async () => (await apiClient.get("lms/me")).data,
+    dashboard: async () => (await apiClient.get("lms/dashboard")).data,
 
     // ---- orders (received from HMS) ----
     listOrders: async ({ orderNumber, patientRef, status, limit, skip } = {}) => {

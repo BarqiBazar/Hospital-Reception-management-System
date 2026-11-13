@@ -60,6 +60,7 @@ import LabSamplesPage from "./pages/lms/samples/index.jsx";
 import LabConfigPage from "./pages/lms/config/index.jsx";
 import LabResultsPage from "./pages/lms/results/index.jsx";
 import LabReportsPage from "./pages/lms/reports/index.jsx";
+import LabDashboardPage from "./pages/lms/dashboard/index.jsx";
 import ReceptionLabReportsPage from "./pages/lms/lab-reports/index.jsx";
 import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
@@ -164,6 +165,15 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/lms/orders">
                 <LabOrdersPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory dashboard: work queues and statistics (technician with laborders.view, and the Super Admin)
+            path: "/lms/dashboard",
+            element: (
+              <AuthLayout path="/lms/dashboard">
+                <LabDashboardPage />
               </AuthLayout>
             ),
           },

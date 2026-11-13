@@ -38,7 +38,10 @@ const PERMISSIONS = {
   // Laboratory side of reports (Phase 5): the worklist and PDF preview, and the manual-approval / generate / publish steps.
   "lms.reports.worklist": { technician: ["laborders", "view"] },
   "lms.reports.approve": { technician: ["laborders", "edit"], needs: ["laborders", "view"] },
-  "lms.config.report": { admin: true },                            // report header/footer text
+  // Dashboards (Phase 6): queues and recent activity for the technician; the Super Admin additionally gets totals, per-user activity, configuration and backup health.
+  "lms.dashboard.view": { technician: ["laborders", "view"] },
+  "lms.dashboard.admin": { admin: true },
+  "lms.config.report": { admin: true },                          // report header/footer text
   // Reception side: only finalized (published) reports. Confirming receipt also needs view.
   "lms.reports.view": { staff: ["labreports", "view"] },
   "lms.reports.confirm": { reception: ["labreports", "edit"], needs: ["labreports", "view"] },

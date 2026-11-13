@@ -187,3 +187,11 @@ test("the technician opens the Reports worklist with laborders.view; reception o
   assert.equal(canAccessRoute("/lms/lab-reports", { laborders: { view: true, create: true, edit: true } }), false, "laborders flags do not open the reception screen");
   for (const [who, perms] of [["MS", MS], ["accountant", ACCOUNTANT]]) { assert.equal(canAccessRoute("/lms/reports", perms), false, who); assert.equal(canAccessRoute("/lms/lab-reports", perms), false, who); }
 });
+
+test("laboratory dashboard: technician with laborders.view only; reception, MS and accountant cannot open it", () => {
+  assert.equal(canAccessRoute("/lms/dashboard", { laborders: { view: true } }), true);
+  assert.equal(canAccessRoute("/lms/dashboard", { laborders: { create: true } }), false);
+  assert.equal(canAccessRoute("/lms/dashboard", { labreports: { view: true } }), false);
+  assert.equal(canAccessRoute("/lms/dashboard", MS), false);
+  assert.equal(canAccessRoute("/lms/dashboard", ACCOUNTANT), false);
+});

@@ -178,6 +178,7 @@ export default function Navbar() {
 
     // Laboratory Technician → a FLAT bar with just the laboratory worklist (and their printer).
     if (staffRole === "lab_technician") {
+      items.push(nav("Dashboard", "pi pi-chart-bar", "/lms/dashboard"));
       items.push(nav("Lab Orders", "pi pi-flask", "/lms/orders"));
       items.push(nav("Samples", "pi pi-qrcode", "/lms/samples"));
       items.push(nav("Results", "pi pi-pencil", "/lms/results"));
@@ -254,7 +255,7 @@ export default function Navbar() {
     if (userRole === "admin") {
       items.push({
         label: "Laboratory", icon: "pi pi-flask",
-        items: [nav("Lab Orders", "pi pi-list", "/lms/orders"), nav("Samples", "pi pi-qrcode", "/lms/samples"), nav("Results", "pi pi-pencil", "/lms/results"), nav("Reports", "pi pi-file-pdf", "/lms/reports"), nav("Configuration", "pi pi-sliders-h", "/lms/config"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
+        items: [nav("Dashboard", "pi pi-chart-bar", "/lms/dashboard"), nav("Lab Orders", "pi pi-list", "/lms/orders"), nav("Samples", "pi pi-qrcode", "/lms/samples"), nav("Results", "pi pi-pencil", "/lms/results"), nav("Reports", "pi pi-file-pdf", "/lms/reports"), nav("Configuration", "pi pi-sliders-h", "/lms/config"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
       });
     }
     if (userRole === "admin" || staffRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));

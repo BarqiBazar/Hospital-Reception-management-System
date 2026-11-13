@@ -22,10 +22,10 @@ const superAdmin = { role: "admin", _id: "admin-1" };
 
 test("PERMISSIONS: the existing laborders row drives everything: view / create / edit; configuration changes stay Super Admin only", () => {
   const want = (u) => Object.keys(PERMISSIONS).filter((p) => can(u, p)).sort();
-  assert.deepEqual(want(tech({ view: true })), ["lms.config.view", "lms.me", "lms.orders.view", "lms.reports.worklist", "lms.results.view", "lms.samples.view"]);
-  assert.deepEqual(want(tech({ view: true, create: true })), ["lms.config.view", "lms.me", "lms.orders.view", "lms.reports.worklist", "lms.results.enter", "lms.results.view", "lms.samples.create", "lms.samples.view"]);
-  assert.deepEqual(want(tech({ view: true, edit: true })), ["lms.config.view", "lms.me", "lms.orders.view", "lms.reports.approve", "lms.reports.worklist", "lms.results.correct", "lms.results.view", "lms.samples.edit", "lms.samples.view"]);
-  assert.deepEqual(want(tech({ view: true, create: true, edit: true })), ["lms.config.view", "lms.me", "lms.orders.view", "lms.reports.approve", "lms.reports.worklist", "lms.results.correct", "lms.results.enter", "lms.results.view", "lms.samples.create", "lms.samples.edit", "lms.samples.view"]);
+  assert.deepEqual(want(tech({ view: true })), ["lms.config.view", "lms.dashboard.view", "lms.me", "lms.orders.view", "lms.reports.worklist", "lms.results.view", "lms.samples.view"]);
+  assert.deepEqual(want(tech({ view: true, create: true })), ["lms.config.view", "lms.dashboard.view", "lms.me", "lms.orders.view", "lms.reports.worklist", "lms.results.enter", "lms.results.view", "lms.samples.create", "lms.samples.view"]);
+  assert.deepEqual(want(tech({ view: true, edit: true })), ["lms.config.view", "lms.dashboard.view", "lms.me", "lms.orders.view", "lms.reports.approve", "lms.reports.worklist", "lms.results.correct", "lms.results.view", "lms.samples.edit", "lms.samples.view"]);
+  assert.deepEqual(want(tech({ view: true, create: true, edit: true })), ["lms.config.view", "lms.dashboard.view", "lms.me", "lms.orders.view", "lms.reports.approve", "lms.reports.worklist", "lms.results.correct", "lms.results.enter", "lms.results.view", "lms.samples.create", "lms.samples.edit", "lms.samples.view"]);
   assert.equal(can(tech({ view: true, create: true, edit: true }), "lms.config.manage"), false, "a fully-flagged technician cannot configure");
   assert.deepEqual(want(tech({ create: true })), ["lms.me"], "create without view grants nothing useful");
   assert.equal(want(superAdmin).length, Object.keys(PERMISSIONS).length, "the Super Admin holds every permission");

@@ -66,6 +66,7 @@ export const routePermissions = {
     "/report/salesummary": "salesummary.view",
     // Laboratory module. Only the Laboratory Technician holds "laborders" (the server also requires the
     // lab_technician role). "/lms/backup" is deliberately absent: it is Super Admin only.
+    "/lms/dashboard": "laborders.view",
     "/lms/orders": "laborders.view",
     "/lms/samples": "laborders.view",
     "/lms/results": "laborders.view",

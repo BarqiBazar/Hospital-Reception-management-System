@@ -8,7 +8,7 @@ const express = require("express");
 const { asyncHandler } = require("../common/asyncHandler");
 const { LmsError } = require("../common/errors");
 const { requirePermission } = require("../authorization/requirePermission");
-const { describe } = require("../authorization/access");
+const { describe, can } = require("../authorization/access");
 const { orderIdFor } = require("../orders/orderService");
 const { createConfigRouter } = require("./config");
 const { addSampleRoutes } = require("./samples");
@@ -21,9 +21,31 @@ const intIn = (v, min, max, dflt) => {
   return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), min), max) : dflt;
 };
 
-const createLmsRouter = ({ orders, audit, backup, fetchTransactions, config, samples, results, reports }) => {
+const DENIED_THROTTLE_MS = 5 * 60 * 1000;
+
+const createLmsRouter = ({ orders, audit, backup, fetchTransactions, config, samples, results, reports, dashboard }) => {
   const router = express.Router();
   router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });   // patient data: never cached
+
+  // Phase 6 hardening: refused attempts by signed-in accounts are written to the audit trail (once per account and
+  // path per 5 minutes, so a held-down button cannot flood it). Method and route only: no query string, no body.
+  const lastDenied = new Map();
+  router.use((req, res, next) => {
+    res.on("finish", () => {
+      if (res.statusCode !== 403 || !req.user) return;
+      const route = `${req.method} ${req.baseUrl || ""}${req.path}`.replace(/[0-9a-f]{24,}|[A-Za-z0-9_-]{20,}/g, ":id").slice(0, 200);
+      const who = String(req.user._id || req.user.username || "");
+      const key = `${who}|${route}`;
+      const nowMs = Date.now();
+      if (lastDenied.get(key) > nowMs - DENIED_THROTTLE_MS) return;
+      lastDenied.set(key, nowMs);
+      if (lastDenied.size > 2000) lastDenied.clear();
+      const hospitalId = req.user.role === "admin" ? req.user._id : req.user.adminId;
+      if (!hospitalId) return;
+      Promise.resolve(audit.record({ hospitalId, user: req.user, action: "access.denied", detail: { route } })).catch(() => {});
+    });
+    next();
+  });
 
   // What can the signed-in user do? (drives the interface)
   router.get("/me", requirePermission("lms.me"), (req, res) => res.status(200).json(describe(req.lms.user)));
@@ -68,6 +90,14 @@ const createLmsRouter = ({ orders, audit, backup, fetchTransactions, config, sam
 
   // ---- manual approval, report PDFs and delivery (Phase 5) ----
   if (reports) addReportRoutes(router, { reports });
+
+  // ---- dashboards (Phase 6): read-only counts; the Super Admin gets the extra sections ----
+  if (dashboard) {
+    router.get("/dashboard", requirePermission("lms.dashboard.view"), asyncHandler(async (req, res) => {
+      const admin = can(req.lms.user, "lms.dashboard.admin");
+      res.status(200).json({ dashboard: await dashboard.overview({ hospitalId: req.lms.hospitalId, admin }), scope: admin ? "administrator" : "technician" });
+    }));
+  }
 
   // ---- audit (Super Admin) ----
   router.get("/audit", requirePermission("lms.audit.view"), asyncHandler(async (req, res) => {

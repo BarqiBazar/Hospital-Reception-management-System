@@ -98,6 +98,8 @@ const createLmsStore = ({ db } = {}) => {
       if (!current) throw new LmsError("LMS_NOT_FOUND", "Document not found", 404);
       // Version documents (template, test and result versions) are history: they can be created, never changed.
       if (typeof current.type === "string" && /_version$/.test(current.type)) throw new LmsError("LMS_IMMUTABLE", "Version documents are immutable.", 409);
+      // The audit trail and the integration log are append-only (Phase 6 hardening): an entry can be added, never changed.
+      if (current.type === "lms_audit" || current.type === "lms_event") throw new LmsError("LMS_IMMUTABLE", "Audit and event records are append-only.", 409);
       const next = await mutator(clone(current));
       if (!next) return { doc: current, changed: false };
       next._id = current._id;

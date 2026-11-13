@@ -127,3 +127,9 @@ Pathologist approval stays **outside the software**. The laboratory technician o
 - **Routes (under `/lms`):** `GET reports/worklist`, `GET|POST orders/:id/lines/:lineNo/report[/file|approve|revoke|generate|publish]`, `GET reports/desk`, `GET reports/desk/:id/:lineNo/file`, `POST reports/desk/:id/:lineNo/confirm`, `GET|PUT config/report`. No PUT/PATCH/DELETE exists on a report.
 - **Audit:** `report.approve|revoke|generate|publish|view|download|confirm`, attributed from the session, never carrying result values.
 - **UI:** `/lms/reports` (ReportsWorklist, ReportTab in configuration) and `/lms/lab-reports` (ReceptionReports); mirrored to the client with `npm run sync:client`.
+
+## Phase 6 - Dashboards, hardening, operations
+
+- **Dashboard** (`GET /lms/dashboard`, UI `/lms/dashboard`, Navbar "Dashboard"): read-only counts. Technician (`laborders.view`): work queues (awaiting approval record, approved but no PDF, PDF not published, published but not confirmed, open corrections, drafts, samples collected/received) plus today and the last 7 days. Super Admin adds 30-day totals, a 14-day daily series, activity per account (7 days), configuration completeness and backup health. Activity is counted from the audit trail; queues from live documents. No prices, no result values. Permissions: `lms.dashboard.view` (technician view) and `lms.dashboard.admin` (Super Admin).
+- **Audit hardening:** `lms:audit` and `lms:evt` records are append-only (the store refuses to change them). Refused (403) requests by signed-in accounts are audited as `access.denied` (method + route only, no query or body), once per account and route per 5 minutes.
+- **Operations:** see `development-utils/LMS-Operations.md` (first-time setup, accounts, backup/restore, upgrade, troubleshooting, tests).
