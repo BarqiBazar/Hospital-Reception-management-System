@@ -7,12 +7,12 @@ The laboratory module is part of the HMS app. There is no separate server, port,
 2. **Configuration -> Report:** enter hospital name, laboratory name, address and footer (Latin letters only). Reports stay unbranded until you do.
 3. **Configuration -> Label:** choose the sample label size.
 4. **User Management:** create ONE technician (`Laboratory Technician`, tick laborders View, Create, Edit). Reception accounts that handle reports need `labreports` View (and Edit to confirm receipt). The Medical Superintendent and Accountant have no laboratory access.
-5. **Lab Backup:** choose where backups go (see 2) and press **Back up now**, then **Test restore**.
+5. **System Config -> Backup:** set the HMS backup folder to a USB drive or network share (LMS backups follow it, see 2). Then open **Laboratory -> Lab Backup**, press **Back up now**, then **Test restore**.
 
 ## 2. Backup (the only copy of laboratory data)
 Laboratory records are NOT synchronised to CouchDB or other PCs. They live in the `labtests` database on the Server PC; report PDFs live in `%APPDATA%\hospital-reception-management-system\server\lms-files`.
-- Backups run every 24 h (default), keep 14, and a restore test runs every 7 days. Files go to the HMS backup folder under `lms\`. Settings: `%APPDATA%\hospital-reception-management-system\server\lms-backup-config.json` (`enabled`, `intervalHours`, `keep`, `restoreTestEveryDays`, `dir`).
-- **Point the folder at a USB drive or network share**, not the same drive as the live data. The dashboard and Lab Backup page warn if it is on the same drive.
+- Backups run every 24 h (default), keep 14, and a restore test runs every 7 days. Files go to a folder named `lms` inside the HMS backup folder (set in **System Config -> Backup**; the Lab Backup page only shows it). `dir` in the settings file overrides this and has no screen: edit the file and restart the app. Settings: `%APPDATA%\hospital-reception-management-system\server\lms-backup-config.json` (`enabled`, `intervalHours`, `keep`, `restoreTestEveryDays`, `dir`).
+- **Point the folder at a USB drive or network share**, not the same drive as the live data. The dashboard, the Lab Backup page and System readiness warn if it is on the same drive.
 - Watch **Dashboard -> Backup** (Super Admin): Healthy / Needs attention, last backup time.
 - HMS Download Backup, HMS restore, cloud push and reset intentionally skip laboratory documents. Back up LMS separately as above.
 
