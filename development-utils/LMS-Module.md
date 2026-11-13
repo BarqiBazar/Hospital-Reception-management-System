@@ -114,3 +114,16 @@ Ends at `submitted`. Manual pathologist approval, finalization, PDF and delivery
 - **Routes:** `GET /lms/results/desks`, `GET /lms/results/search`, and under `/lms/orders/:id/lines/:lineNo/result`: `GET`, `GET versions/:n`, `POST check`, `PUT draft`, `POST submit`, `POST correction`, `PUT correction/draft`, `POST correction/submit`, `POST correction/discard`.
 - **UI:** `/lms/results` (Navbar "Results"), `ResultsSearch`, `ResultEntryDialog`, `FormRenderer` entry mode; mirrored to the client with `npm run sync:client`.
 - **Backup:** result heads and versions are in the LMS backup and restore; HMS backup, restore, cloud push and reset skip them.
+
+## Phase 5 - Manual approval record, PDF report, publication and reception delivery
+
+Pathologist approval stays **outside the software**. The laboratory technician only *records* that it was completed; no signature, upload or pathologist account exists.
+
+- **Flow:** `submitted` result -> `approve` (records user, time, optional note, and the result version seen via `expectedVersion`) -> `generate` (built-in, dependency-free PDF writer; Latin-1 only, other characters become `?` with a warning) -> `publish` -> reception `view` -> `confirm` receipt. Generation before approval, generating twice for one approval, approving a stale version, and approving while a correction is open are all refused (409).
+- **Corrections:** a corrected result makes the old report `superseded` (reception sees "replaced", cannot open it) and needs a NEW approval and a new report number. Old PDFs are kept unchanged. A published report cannot be un-approved (`revoke` works only before publication, with a reason).
+- **Report header:** hospital name, lab name, address and footer are entered by the Super Admin (Laboratory -> Configuration -> Report). Empty by default; nothing is invented. Non-Latin text is refused with a clear error. The PDF carries no prices or fees.
+- **Data:** `lms:report:<tx>:<line>` (head) and immutable `lms:reportver:...`; PDFs live in the private folder `<appData>/hospital-reception-management-system/server/lms-files/` (hash-checked on every read; a tampered or missing file is never served). All are in the LMS backup/restore; HMS backup, restore, cloud push and reset skip them.
+- **Permissions:** `lms.reports.worklist` (laboratory technician: view worklist/PDF), `lms.reports.approve` (create+edit: approve/revoke/generate/publish), `lms.config.report` (Super Admin only). Reception uses the existing `labreports` module: **view** = list/download published reports (result values never included), **edit** = confirm receipt. MS and Accountant have no access.
+- **Routes (under `/lms`):** `GET reports/worklist`, `GET|POST orders/:id/lines/:lineNo/report[/file|approve|revoke|generate|publish]`, `GET reports/desk`, `GET reports/desk/:id/:lineNo/file`, `POST reports/desk/:id/:lineNo/confirm`, `GET|PUT config/report`. No PUT/PATCH/DELETE exists on a report.
+- **Audit:** `report.approve|revoke|generate|publish|view|download|confirm`, attributed from the session, never carrying result values.
+- **UI:** `/lms/reports` (ReportsWorklist, ReportTab in configuration) and `/lms/lab-reports` (ReceptionReports); mirrored to the client with `npm run sync:client`.

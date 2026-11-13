@@ -58,6 +58,22 @@ export const lmsApi = {
         discardCorrection: async (tx, line, expectedRev) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/correction/discard`, { expectedRev })).data,
     },
 
+    // ---- reports (Phase 5): manual approval, PDF, delivery to reception ----
+    reports: {
+        worklist: async (q = {}) => { const params = {}; for (const k of ["stage", "orderNumber", "patientRef"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/worklist", { params })).data.rows || []; },
+        get: async (tx, line) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report`)).data,
+        approve: async (tx, line, expectedVersion, note) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/approve`, { expectedVersion, note })).data,
+        revoke: async (tx, line, reason) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/revoke`, { reason })).data,
+        generate: async (tx, line) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/generate`, {})).data,
+        publish: async (tx, line) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/publish`, {})).data,
+        /** The PDF as a Blob (the file is fetched with the session token, never by a public URL). */
+        file: async (tx, line, reportNo) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report/file`, { params: reportNo ? { reportNo } : {}, responseType: "blob" })).data,
+        // reception: only published reports
+        desk: async (q = {}) => { const params = {}; for (const k of ["stage", "orderNumber", "patientRef"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk", { params })).data.reports || []; },
+        deskFile: async (tx, line) => (await apiClient.get(`lms/reports/desk/${enc(tx)}/${line}/file`, { responseType: "blob" })).data,
+        confirm: async (tx, line) => (await apiClient.post(`lms/reports/desk/${enc(tx)}/${line}/confirm`, {})).data,
+    },
+
     // ---- configuration (read: technician + Super Admin; change: Super Admin) ----
     config: {
         list: async (path) => (await apiClient.get(`lms/config/${path}`)).data,
@@ -69,6 +85,8 @@ export const lmsApi = {
         templateVersion: async (code, n) => (await apiClient.get(`lms/config/templates/${enc(code)}/versions/${n}`)).data.version,
         label: async () => (await apiClient.get("lms/config/label")).data.label,
         saveLabel: async (body) => (await apiClient.put("lms/config/label", body)).data.label,
+        reportSettings: async () => (await apiClient.get("lms/config/report")).data.report,
+        saveReportSettings: async (body) => (await apiClient.put("lms/config/report", body)).data.report,
         catalogue: async () => (await apiClient.get("lms/config/catalogue")).data,
     },
 

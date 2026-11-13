@@ -35,8 +35,13 @@ const PERMISSIONS = {
   "lms.backup.view": { admin: true },
   "lms.backup.manage": { admin: true },
   "lms.sync.run": { admin: true },
+  // Laboratory side of reports (Phase 5): the worklist and PDF preview, and the manual-approval / generate / publish steps.
+  "lms.reports.worklist": { technician: ["laborders", "view"] },
+  "lms.reports.approve": { technician: ["laborders", "edit"], needs: ["laborders", "view"] },
+  "lms.config.report": { admin: true },                            // report header/footer text
+  // Reception side: only finalized (published) reports. Confirming receipt also needs view.
   "lms.reports.view": { staff: ["labreports", "view"] },
-  "lms.reports.confirm": { reception: ["labreports", "edit"] },
+  "lms.reports.confirm": { reception: ["labreports", "edit"], needs: ["labreports", "view"] },
 };
 
 const TECHNICIAN_ROLE = "lab_technician";
@@ -60,8 +65,9 @@ const can = (user, permission) => {
   if (rule.technician && isTechnician(user) && flag(perms, rule.technician[0], rule.technician[1])) {
     return !rule.needs || flag(perms, rule.needs[0], rule.needs[1]);   // e.g. registering or receiving a sample also needs "view"
   }
-  if (rule.staff && flag(perms, rule.staff[0], rule.staff[1])) return true;
-  if (rule.reception && !isTechnician(user) && flag(perms, rule.reception[0], rule.reception[1])) return true;
+  const needsOk = !rule.needs || flag(perms, rule.needs[0], rule.needs[1]);
+  if (rule.staff && flag(perms, rule.staff[0], rule.staff[1]) && needsOk) return true;
+  if (rule.reception && !isTechnician(user) && flag(perms, rule.reception[0], rule.reception[1]) && needsOk) return true;
   return false;
 };
 

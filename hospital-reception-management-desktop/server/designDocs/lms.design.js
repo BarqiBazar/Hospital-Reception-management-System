@@ -114,6 +114,30 @@ const lmsDesignDoc = {
         }
       }.toString(),
     },
+    // Result heads by status, for the report worklist: [hospitalId, status, lmsUpdatedAt].
+    resultsByStatus: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_result" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.status) {
+          emit([doc.hospitalId, doc.status, doc.lmsUpdatedAt || doc.lmsCreatedAt || ""], null);
+        }
+      }.toString(),
+    },
+    // Report heads of one order: [hospitalId, orderId, lineNo].
+    reportsByOrder: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_report" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.orderId) {
+          emit([doc.hospitalId, doc.orderId, doc.lineNo], null);
+        }
+      }.toString(),
+    },
+    // Report heads by last change, newest first when read descending: [hospitalId, lmsUpdatedAt].
+    reportsByTime: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_report" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId) {
+          emit([doc.hospitalId, doc.lmsUpdatedAt || doc.lmsCreatedAt || ""], null);
+        }
+      }.toString(),
+    },
     // Integration log (order sync outcomes, errors): [hospitalId, at].
     eventsByTime: {
       map: function (doc) {

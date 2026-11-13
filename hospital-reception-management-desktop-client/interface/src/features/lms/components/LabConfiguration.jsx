@@ -5,6 +5,7 @@ import { TemplatesTab } from "./config/TemplatesTab";
 import { NamedListTab } from "./config/NamedListTab";
 import { CatalogueTab } from "./config/CatalogueTab";
 import { LabelTab } from "./config/LabelTab";
+import { ReportTab } from "./config/ReportTab";
 
 /**
  * Laboratory configuration (Super Admin). Everything starts EMPTY: nothing medical is preloaded. Tests and prices come
@@ -25,6 +26,7 @@ export const LabConfiguration = () => (
       <TabPanel header="Rejection reasons"><NamedListTab path="rejection-reasons" listKey="rejectionReasons" singular="Rejection reason" hint="Reasons the technician can choose when rejecting a sample." /></TabPanel>
       <TabPanel header="Hospital Setup tests"><CatalogueTab /></TabPanel>
       <TabPanel header="Labels"><LabelTab /></TabPanel>
+      <TabPanel header="Report header"><ReportTab /></TabPanel>
     </TabView>
   </div>
 );

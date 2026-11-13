@@ -68,7 +68,9 @@ export const routePermissions = {
     // lab_technician role). "/lms/backup" is deliberately absent: it is Super Admin only.
     "/lms/orders": "laborders.view",
     "/lms/samples": "laborders.view",
-    "/lms/results": "laborders.view",     // (/lms/config and /lms/backup are deliberately absent: Super Admin only)
+    "/lms/results": "laborders.view",
+    "/lms/reports": "laborders.view",
+    "/lms/lab-reports": "labreports.view",     // (/lms/config and /lms/backup are deliberately absent: Super Admin only)
 };
 
 /**

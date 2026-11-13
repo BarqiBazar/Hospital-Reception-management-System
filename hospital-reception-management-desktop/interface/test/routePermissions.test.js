@@ -149,7 +149,7 @@ test("existing roles keep their landing page", () => {
 
 test("a technician with only laboratory permissions counts as having access", () => {
   assert.equal(hasAnyPermission(TECHNICIAN), true);
-  assert.equal(hasAnyPermission({ labreports: { view: true } }), false, "labreports alone has no screen yet");
+  assert.equal(hasAnyPermission({ labreports: { view: true } }), true, "labreports.view opens the reception Lab Reports screen (Phase 5)");
 });
 
 // ---- Laboratory configuration and samples (Phase 3) ---------------------------------------------------------------
@@ -176,4 +176,14 @@ test("the technician opens the Results screen with the view flag; create/edit al
   assert.equal(canAccessRoute("/lms/results", { laborders: { view: true } }), true, "view-only technicians can search and read results");
   assert.equal(canAccessRoute("/lms/results", { laborders: { create: true, edit: true } }), false);
   for (const [who, perms] of [["MS", MS], ["accountant", ACCOUNTANT], ["receptionist", RECEPTIONIST]]) assert.equal(canAccessRoute("/lms/results", perms), false, who);
+});
+// ---- Laboratory reports (Phase 5) ------------------------------------------------------------------------------------
+test("the technician opens the Reports worklist with laborders.view; reception opens Lab Reports with labreports.view; nobody else does", () => {
+  assert.equal(canAccessRoute("/lms/reports", { laborders: { view: true } }), true);
+  assert.equal(canAccessRoute("/lms/reports", { laborders: { create: true, edit: true } }), false);
+  assert.equal(canAccessRoute("/lms/reports", { labreports: { view: true } }), false, "reception flags do not open the laboratory worklist");
+  assert.equal(canAccessRoute("/lms/lab-reports", { labreports: { view: true } }), true);
+  assert.equal(canAccessRoute("/lms/lab-reports", { labreports: { edit: true } }), false);
+  assert.equal(canAccessRoute("/lms/lab-reports", { laborders: { view: true, create: true, edit: true } }), false, "laborders flags do not open the reception screen");
+  for (const [who, perms] of [["MS", MS], ["accountant", ACCOUNTANT]]) { assert.equal(canAccessRoute("/lms/reports", perms), false, who); assert.equal(canAccessRoute("/lms/lab-reports", perms), false, who); }
 });

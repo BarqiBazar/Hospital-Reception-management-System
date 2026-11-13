@@ -59,6 +59,8 @@ import LabBackupPage from "./pages/lms/backup/index.jsx";
 import LabSamplesPage from "./pages/lms/samples/index.jsx";
 import LabConfigPage from "./pages/lms/config/index.jsx";
 import LabResultsPage from "./pages/lms/results/index.jsx";
+import LabReportsPage from "./pages/lms/reports/index.jsx";
+import ReceptionLabReportsPage from "./pages/lms/lab-reports/index.jsx";
 import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
@@ -171,6 +173,24 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/lms/samples">
                 <LabSamplesPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory reports worklist: record manual approval, generate the PDF, publish to reception
+            path: "/lms/reports",
+            element: (
+              <AuthLayout path="/lms/reports">
+                <LabReportsPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Reception: published laboratory reports (view, print, download, confirm receipt)
+            path: "/lms/lab-reports",
+            element: (
+              <AuthLayout path="/lms/lab-reports">
+                <ReceptionLabReportsPage />
               </AuthLayout>
             ),
           },

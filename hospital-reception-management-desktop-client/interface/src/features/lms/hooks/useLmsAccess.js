@@ -16,5 +16,5 @@ export const useLmsAccess = () => {
     return () => { live = false; };
   }, []);
   const has = (p) => state.permissions.includes(p);
-  return { ...state, has, isAdministrator: state.role === "administrator", can: { create: has("lms.samples.create"), edit: has("lms.samples.edit"), configure: has("lms.config.manage"), sync: has("lms.sync.run"), enterResults: has("lms.results.enter"), correctResults: has("lms.results.correct") } };
+  return { ...state, has, isAdministrator: state.role === "administrator", can: { create: has("lms.samples.create"), edit: has("lms.samples.edit"), configure: has("lms.config.manage"), sync: has("lms.sync.run"), enterResults: has("lms.results.enter"), correctResults: has("lms.results.correct"), approveReports: has("lms.reports.approve"), viewDeskReports: has("lms.reports.view"), confirmReports: has("lms.reports.confirm") } };
 };

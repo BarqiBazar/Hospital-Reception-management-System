@@ -22,6 +22,8 @@ const { createCatalogueService } = require("./config/catalogue");
 const { createLabelConfigService } = require("./config/labelConfig");
 const { createSampleService } = require("./samples/sampleService");
 const { createResultService } = require("./results/resultService");
+const { createReportConfigService } = require("./config/reportConfig");
+const { createReportService } = require("./reports/reportService");
 
 const DEFAULTS = { enabled: true, intervalHours: 24, keep: 14, restoreTestEveryDays: 7 };
 const RECONCILE_EVERY_MS = 10 * 60 * 1000;
@@ -61,7 +63,18 @@ const build = () => {
   const label = createLabelConfigService({ store, audit });
   const samples = createSampleService({ store, audit, orders, tests: testSvc, sampleTypes, reasons, labelConfig: label });
   const results = createResultService({ store, audit, orders, tests: testSvc, templates, samples });
-  const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, label, catalogue };
+  const reportSettings = createReportConfigService({ store, audit });
+  let backupRef;   // set below: a backup is requested (debounced) after each report is generated
+  let backupTimer;
+  const reports = createReportService({
+    store, audit, orders, results, tests: testSvc, templates, files: fileStore, settings: reportSettings,
+    onGenerated: () => {
+      if (backupTimer) return;
+      backupTimer = setTimeout(() => { backupTimer = null; Promise.resolve(backupRef && backupRef.runBackup()).catch((e) => logError("[LMS] backup after report failed: ", e && e.message)); }, 15000);
+      if (backupTimer.unref) backupTimer.unref();
+    },
+  });
+  const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, label, reportSettings, catalogue };
 
   const configFile = path.join(appDataBase, "lms-backup-config.json");
   const getSettings = () => {
@@ -89,6 +102,8 @@ const build = () => {
     liveDataDir: appDataBase, createTempDb, appVersion, logInfo, logError,
   });
 
+  backupRef = backup;
+
   /** HMS laboratory transactions of one hospital since `sinceIso` (existing view, existing index). */
   const fetchTransactions = async (hospitalId, sinceIso) => {
     const res = await config.dbTransactions.query("transactions/byCategoryDate", {
@@ -102,7 +117,7 @@ const build = () => {
     return res.rows.map((r) => r.doc).filter((d) => d && !String(d._id).startsWith("_design/") && d.role === "admin").map((d) => d._id);
   };
 
-  return { store, audit, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results };
+  return { store, audit, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports };
 };
 
 const getServices = () => {

@@ -1,0 +1,46 @@
+/**
+ * Report screens: the pure logic behind them. Fixtures are fake; no medical values.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DESK_FILTERS, STAGES, WORK_FILTERS, approvalText, deskAction, nextStep, pdfName } from "../src/features/lms/utils/reportHelpers.js";
+
+const FULL = { approveReports: true, confirmReports: true };
+
+test("every workflow stage has a plain label and no diagnostic wording", () => {
+  for (const k of ["no_result", "awaiting_approval", "approved", "generated", "published", "viewed", "confirmed", "superseded"]) assert.ok(STAGES[k] && STAGES[k].label, k);
+  for (const s of Object.values(STAGES)) assert.ok(!/(abnormal|critical|diagnos|disease)/i.test(s.label));
+  assert.equal(STAGES.approved.label, "Manual approval completed");
+  assert.ok(WORK_FILTERS.some((f) => f.value === "awaiting_approval") && WORK_FILTERS.some((f) => f.value === "all"));
+  assert.ok(DESK_FILTERS.some((f) => f.value === "pending"));
+});
+
+test("the next laboratory step follows the server flags and the technician's permission", () => {
+  assert.equal(nextStep({ canApprove: true }, FULL).key, "approve");
+  assert.equal(nextStep({ canGenerate: true }, FULL).key, "generate");
+  assert.equal(nextStep({ canPublish: true }, FULL).key, "publish");
+  assert.equal(nextStep({}, FULL), null);
+  for (const row of [{ canApprove: true }, { canGenerate: true }, { canPublish: true }]) assert.equal(nextStep(row, { approveReports: false }), null, "a view-only technician gets no action button");
+  assert.equal(nextStep({ canApprove: true }, {}), null);
+});
+
+test("reception can open only current reports and confirm only after viewing, and only with the confirm permission", () => {
+  assert.deepEqual(deskAction({ canDownload: true, stage: "published" }, FULL), { view: true, confirm: false }, "must open it first");
+  assert.deepEqual(deskAction({ canDownload: true, stage: "viewed" }, FULL), { view: true, confirm: true });
+  assert.deepEqual(deskAction({ canDownload: true, stage: "viewed" }, { confirmReports: false }), { view: true, confirm: false });
+  assert.deepEqual(deskAction({ canDownload: true, stage: "confirmed" }, FULL), { view: true, confirm: false });
+  assert.deepEqual(deskAction({ canDownload: false, stage: "superseded" }, FULL), { view: false, confirm: false }, "a replaced report cannot be opened");
+});
+
+test("file names are safe and stable", () => {
+  assert.equal(pdfName({ orderNumber: "R-1001", lineNo: 2, reportNo: 3 }), "report-R-1001-2-3.pdf");
+  assert.equal(pdfName({ orderNumber: "../x y", lineNo: 1 }, 5), "report-x-y".replace("x-y", "xy") + "-1-5.pdf");
+  assert.equal(pdfName({ lineNo: 1 }), "report-order-1-1.pdf");
+});
+
+test("approval text names who recorded it, without claiming a signature", () => {
+  assert.equal(approvalText(null), "");
+  assert.equal(approvalText({ by: { name: "Tech One" } }), "Manual approval recorded by Tech One");
+  assert.equal(approvalText({ by: {} }), "Manual approval recorded by staff");
+  assert.ok(!/signature|signed/i.test(approvalText({ by: { name: "x" } })));
+});

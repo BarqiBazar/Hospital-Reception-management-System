@@ -181,6 +181,7 @@ export default function Navbar() {
       items.push(nav("Lab Orders", "pi pi-flask", "/lms/orders"));
       items.push(nav("Samples", "pi pi-qrcode", "/lms/samples"));
       items.push(nav("Results", "pi pi-pencil", "/lms/results"));
+      items.push(nav("Reports", "pi pi-file-pdf", "/lms/reports"));
       items.push(nav("Printer", "pi pi-print", "/printer"));
       return items.filter(Boolean);
     }
@@ -227,6 +228,7 @@ export default function Navbar() {
     if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
     if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
     if (isReception) items.push(nav("Day List", "pi pi-list", "/patient-list"));
+    if (isReception) items.push(nav("Lab Reports", "pi pi-file-pdf", "/lms/lab-reports"));
     if (isReception) items.push(nav("My Ledger", "pi pi-wallet", "/my-ledger"));
 
     const reports = [
@@ -252,7 +254,7 @@ export default function Navbar() {
     if (userRole === "admin") {
       items.push({
         label: "Laboratory", icon: "pi pi-flask",
-        items: [nav("Lab Orders", "pi pi-list", "/lms/orders"), nav("Samples", "pi pi-qrcode", "/lms/samples"), nav("Results", "pi pi-pencil", "/lms/results"), nav("Configuration", "pi pi-sliders-h", "/lms/config"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
+        items: [nav("Lab Orders", "pi pi-list", "/lms/orders"), nav("Samples", "pi pi-qrcode", "/lms/samples"), nav("Results", "pi pi-pencil", "/lms/results"), nav("Reports", "pi pi-file-pdf", "/lms/reports"), nav("Configuration", "pi pi-sliders-h", "/lms/config"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
       });
     }
     if (userRole === "admin" || staffRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));

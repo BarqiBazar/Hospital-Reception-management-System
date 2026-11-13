@@ -17,7 +17,7 @@ const code = (req) => {
   return req.params.code;
 };
 
-const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests, label, catalogue, audit }) => {
+const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests, label, reportSettings, catalogue, audit }) => {
   const router = express.Router();
   const view = requirePermission("lms.config.view");
   const manage = requirePermission("lms.config.manage");
@@ -69,6 +69,12 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
   // Label settings
   router.get("/label", view, asyncHandler(async (req, res) => res.status(200).json({ label: await label.get(req.lms.hospitalId) })));
   router.put("/label", manage, asyncHandler(async (req, res) => res.status(200).json({ label: await label.save({ ...ctx(req), body: bodyOf(req) }) })));
+
+  // Report header/footer text (printed on report PDFs; empty until the Super Admin enters it)
+  if (reportSettings) {
+    router.get("/report", view, asyncHandler(async (req, res) => res.status(200).json({ report: await reportSettings.get(req.lms.hospitalId) })));
+    router.put("/report", requirePermission("lms.config.report"), asyncHandler(async (req, res) => res.status(200).json({ report: await reportSettings.save({ ...ctx(req), body: bodyOf(req) }) })));
+  }
 
   // Hospital Setup catalogue (prices read-only) and its mapping status: Super Admin only
   router.get("/catalogue", manage, asyncHandler(async (req, res) => res.status(200).json(await catalogue.overview(req.lms.hospitalId))));
