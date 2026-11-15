@@ -6,6 +6,8 @@ import { Dropdown } from "primereact/dropdown";
 import { Tag } from "primereact/tag";
 import { Dialog } from "primereact/dialog";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { orderedByName, orderedByTitle } from "../utils/orderedBy";
 import { lmApi, errorText } from "../api/lmApi";
 import { deskAction, downloadBlob, openBlob, pdfName } from "../utils/reportHelpers";
 import { fmtTime } from "../utils/resultHelpers";
@@ -37,6 +39,8 @@ export const ReceptionReports = ({ can }) => {
     catch (e) { setRows([]); showGlobalToast({ severity: "warn", summary: "Reports", detail: errorText(e), life: 6000 }); }
   }, [showGlobalToast]);
   useEffect(() => { load(EMPTY); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  // A submitted/approved/published report appears without a reload (the server only ever returns this account's own orders).
+  useLiveRefresh("lm-reports", () => load(f));
   const search = () => load(f);
   const reset = () => { setF(EMPTY); load(EMPTY); };
 
@@ -85,7 +89,7 @@ export const ReceptionReports = ({ can }) => {
       {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">No reports match.</div>}
       {rows && rows.length > 0 && (
         <div className="overflow-x-auto"><table className="w-full text-sm border rounded">
-          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Patient</th><th>Order / Token</th><th>Test</th><th>Group</th><th>Sample collected</th><th>Report date</th><th>Report status</th><th>Approval</th><th /></tr></thead>
+          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Patient</th><th>Order / Token</th><th>Ordered by</th><th>Test</th><th>Group</th><th>Sample collected</th><th>Report date</th><th>Report status</th><th>Approval</th><th /></tr></thead>
           <tbody>
             {rows.map((r) => {
               const act = deskAction(r, can); const key = `${r.transactionId}:${r.lineNo}`;
@@ -93,6 +97,7 @@ export const ReceptionReports = ({ can }) => {
                 <tr key={key} className="border-t align-top">
                   <td className="p-2">{r.patient?.name || "Walk-in"}<div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></td>
                   <td className="font-mono">{r.orderNumber}<div className="text-xs text-gray-500">token {r.token ?? "-"}</div></td>
+                  <td title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</td>
                   <td>{r.testName}</td>
                   <td>{r.group || "-"}<div className="text-xs text-gray-500">{r.subgroup}</div></td>
                   <td>{day(r.collectedAt)}</td>

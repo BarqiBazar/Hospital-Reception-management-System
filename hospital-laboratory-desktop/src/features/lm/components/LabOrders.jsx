@@ -8,6 +8,7 @@ import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../api/lmApi";
 import { OrderDetailDialog } from "./OrderDetailDialog";
+import { orderedByName, orderedByRole, accountCodeOf, orderedByTitle } from "../utils/orderedBy";
 
 const STATUS_OPTIONS = [
   { label: "All orders", value: "" },
@@ -69,6 +70,13 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
   const testsBody = (o) => (
     <div className="flex flex-wrap gap-1">{(o.tests || []).map((t) => <Tag key={`${o._id}-${t.lineNo}`} value={t.name} severity="info" />)}</div>
   );
+  // The HMS account (receptionist) that created the order: name, short account id; full id / username / role on hover.
+  const orderedByBody = (o) => (
+    <div title={orderedByTitle(o.orderedBy)}>
+      <div className="font-medium">{orderedByName(o.orderedBy)}</div>
+      {o.orderedBy?.accountId && <div className="text-xs text-gray-500"><span className="font-mono">ID {accountCodeOf(o.orderedBy)}</span>{orderedByRole(o.orderedBy) ? ` · ${orderedByRole(o.orderedBy)}` : ""}</div>}
+    </div>
+  );
   const patientBody = (o) => (
     <div>
       <div className="font-medium">{o.patient?.name || "Walk-in"}</div>
@@ -107,6 +115,7 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
         <Column header="Token" body={(o) => o.hmsTokenNumber ?? "-"} style={{ width: "5rem" }} />
         <Column header="Patient" body={patientBody} />
         <Column header="Assigned tests" body={testsBody} />
+        <Column header="Ordered by" body={orderedByBody} style={{ width: "12rem" }} />
         <Column header="Ordered" body={(o) => fmt(o.orderedAt)} style={{ width: "13rem" }} />
         <Column header="Status" body={statusBody} style={{ width: "11rem" }} />
       </DataTable>

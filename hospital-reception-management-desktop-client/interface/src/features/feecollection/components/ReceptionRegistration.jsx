@@ -30,6 +30,7 @@ import { LabTicket } from "./LabTicket";
 import { LabTestPicker } from "@/features/lm/components/LabTestPicker";
 import { lmApi } from "@/features/lm/api/lmApi";
 import { rowsOrFallback } from "@/features/lm/utils/registrationCatalogue";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { PatientRecordPanel } from "./PatientRecordPanel";
 import { patientApi } from "@/features/patients/api/patientApi";
 import { newRequestId } from "@/utils/idempotency";
@@ -167,6 +168,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const [configuredFormat, setConfiguredFormat] = useState("thermal");
   const [deskFormat, setDeskFormat] = useState("thermal");
   const [catalogueRows, setCatalogueRows] = useState(null);   // laboratory catalogue (group / subgroup / code), null until loaded
+  const [catalogueTick, setCatalogueTick] = useState(0);        // bumped when the shared laboratory configuration changes (here or on another computer)
+  useLiveRefresh("lm-config", () => setCatalogueTick((t) => t + 1));
   const [testSearch, setTestSearch] = useState("");
   // The laboratory catalogue (groups, subgroups, codes, active state) is read live from Laboratory Configuration; reloaded whenever the
   // Hospital Setup test list changes. If it cannot be loaded the picker falls back to the flat Hospital Setup list.
@@ -175,7 +178,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     let alive = true;
     lmApi.registrationCatalogue().then((c) => { if (alive) setCatalogueRows(c.tests || []); }).catch(() => { if (alive) setCatalogueRows(null); });
     return () => { alive = false; };
-  }, [isLaboratory, settings?.labTests]);        // search within the lab-tests box
+  }, [isLaboratory, settings?.labTests, catalogueTick]);        // search within the lab-tests box
   const [specSearch, setSpecSearch] = useState("");        // search within the specialty box
   const nameRef = useRef(null);
   const formRef = useRef(null);

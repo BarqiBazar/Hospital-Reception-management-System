@@ -29,6 +29,16 @@ const lmDesignDoc = {
         }
       }.toString(),
     },
+    // Orders of ONE creating HMS account (receptionist / Super Admin), newest first: [hospitalId, orderedBy.accountId, orderedAt].
+    // Drives "each receptionist sees the reports of their own orders" without scanning the whole hospital.
+    ordersByCreator: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_order" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId &&
+            doc.orderedBy && doc.orderedBy.accountId) {
+          emit([doc.hospitalId, String(doc.orderedBy.accountId), doc.orderedAt || doc.lmsCreatedAt || ""], null);
+        }
+      }.toString(),
+    },
     // Exact lookup by the human patient id (P-######): [hospitalId, patientRef, orderedAt].
     ordersByPatientRef: {
       map: function (doc) {

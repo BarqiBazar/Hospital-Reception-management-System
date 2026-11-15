@@ -28,6 +28,7 @@ const { createReportService } = require("./reports/reportService");
 const { createDashboardService } = require("./dashboard/dashboardService");
 const { createRecoveryService } = require("./recovery/recoveryService");
 const { registerRecoveryHandlers } = require("./recovery/handlers");
+const { migrateConfigToShared, inspectSharedConfig } = require("./migration/configMigration");
 
 const DEFAULTS = { enabled: true, intervalHours: 24, keep: 14, restoreTestEveryDays: 7 };
 const HOSPITALS_CACHE_MS = 60 * 1000;
@@ -37,18 +38,22 @@ const RECOVERY_EVERY_MS = 10 * 1000;       // due retries are 5 s .. 2 min apart
 let services;          // undefined = not built yet, null = LM database unavailable (e.g. under test)
 let timers = [];
 
-const build = () => {
-  const config = require("../db/config");
+/** @param {object} [injected] databases for tests / tools; defaults to the running HMS server's (db/config). */
+const build = (injected) => {
+  const config = injected || require("../db/config");
   if (!config || !config.dbLabTests) return null;
   const { appDataBase } = require("../utils/paths");
   const hmsBackup = require("../utils/backup");
 
-  const store = createLmStore({ db: config.dbLabTests });
+  // Patient-related data -> labtests (never replicated). Shared laboratory configuration -> labconfig (replicated with the central HMS database).
+  const store = createLmStore({ db: config.dbLabTests, configDb: config.dbLabConfig });
   const audit = createAuditService({ store });
   // Automatic rollback / compensation / retry for failed or interrupted workflows. Invisible: no routes, no screens.
   const eventBus = require("../utils/eventBus");
   const recoveryHandlers = {}; const recoveryAuditBuilders = {};
   const recovery = createRecoveryService({ store, audit, handlers: recoveryHandlers, auditBuilders: recoveryAuditBuilders, broadcast: (t, p) => eventBus.broadcast(t, p), logError, logInfo });
+  // The creating account (receptionist / Super Admin) is read from the HMS transaction itself (createdBy, createdByUser): the
+  // LM module never opens the staff database.
   const orders = createOrderService({ store, recovery });
   const fileStore = createFileStore({ dir: path.join(appDataBase, "lms-files") });
 
@@ -208,7 +213,23 @@ const build = () => {
     return ids;
   };
 
-  return { fetchPayment, inactiveBilledTests, registrationCatalogue, tokenStatus, store, audit, recovery, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, dashboard };
+  const notify = (topic) => eventBus.broadcast(topic);
+
+  /** Shared-configuration health for the Super Admin: how many documents, conflicts, duplicates, and the last migration. */
+  const migration = { last: null };
+  const sharedConfigStatus = async () => {
+    const separate = !!config.dbLabConfig && config.dbLabConfig !== config.dbLabTests;
+    if (!separate) return { shared: false, documents: 0, conflicts: [], duplicates: [], migration: migration.last };
+    return { shared: true, ...(await inspectSharedConfig(config.dbLabConfig)), migration: migration.last };
+  };
+  /** Copy configuration still held only in labtests into the shared database (idempotent, never deletes or overwrites). */
+  const migrateConfig = async ({ dryRun = false } = {}) => {
+    const r = await migrateConfigToShared({ source: config.dbLabTests, target: config.dbLabConfig, dryRun });
+    if (!dryRun) migration.last = { ...r, at: new Date().toISOString() };
+    return r;
+  };
+  configServices.shared = { status: sharedConfigStatus, migrate: migrateConfig };
+  return { sharedConfigStatus, migrateConfig, rawDatabases: { patient: config.dbLabTests, config: config.dbLabConfig }, notify, fetchTransaction, fetchPayment, inactiveBilledTests, registrationCatalogue, tokenStatus, store, audit, recovery, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, dashboard };
 };
 
 const getServices = () => {
@@ -257,8 +278,56 @@ const startLm = () => {
       }
     } catch (e) { logError("[LM] catch-up failed: ", e && e.message); }
   };
-  const first = setTimeout(catchUp, 30000);
-  const every = setInterval(catchUp, RECONCILE_EVERY_MS);
+  // Once per start: orders created before receptionist tracking get their creating account from the HMS transaction (idempotent).
+  let backfilled = false;
+  const backfillCreators = async () => {
+    if (backfilled) return;
+    try {
+      for (const hospitalId of await s.hospitalIds()) {
+        const r = await s.orders.backfillOrderedBy({ hospitalId, fetchTransaction: s.fetchTransaction });
+        if (r.examined) logInfo(`[LM] order creator backfill: ${JSON.stringify(r)}`);
+      }
+      backfilled = true;
+    } catch (e) { logError("[LM] order creator backfill failed (retried at the next catch-up): ", e && e.message); }
+  };
+  // SHARED CONFIGURATION: configuration still held only in this computer's labtests database is copied into the shared
+  // labconfig database (once the first catch-up with the central database is done, so the central catalogue wins; at most
+  // 60 s). Idempotent: nothing is deleted or overwritten, only missing documents are added. Retried at the next catch-up.
+  let configMigrated = false;
+  const migrateSharedConfig = async () => {
+    if (configMigrated) return;
+    try {
+      const { SYNC_ENABLED } = require("../db/config");
+      if (SYNC_ENABLED) {
+        const tracker = require("../utils/syncTracker");
+        for (let i = 0; i < 30; i += 1) {
+          const st = tracker.snapshot().dbs.find((d) => d.name === "labconfig");
+          if (st && st.status === "paused") break;
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      }
+      const r = await s.migrateConfig();
+      configMigrated = true;
+      if (r.examined) logInfo(`[LM] shared configuration: ${r.copied} copied to the shared database, ${r.alreadyShared} already there${r.differs.length ? `, ${r.differs.length} differ (kept as is)` : ""}.`);
+      if (r.differs.length) logError("[LM] these configuration documents differ between this computer and the shared database (the shared one is used): ", r.differs.join(", "));
+    } catch (e) { logError("[LM] shared configuration migration failed (retried later): ", e && e.message); }
+  };
+  const migrateFirst = setTimeout(migrateSharedConfig, 3000);
+  if (migrateFirst.unref) migrateFirst.unref();
+  timers.push(migrateFirst);
+  // LIVE: tell every open laboratory screen when the shared configuration changes (here or on another computer).
+  try {
+    const cfgDb = s.rawDatabases.config;
+    if (cfgDb && cfgDb !== s.rawDatabases.patient && cfgDb.changes) {
+      let debounce = null;
+      const feed = cfgDb.changes({ since: "now", live: true });
+      feed.on("change", () => { clearTimeout(debounce); debounce = setTimeout(() => { try { s.notify("lm-config"); } catch (e) { /* best effort */ } }, 300); if (debounce.unref) debounce.unref(); });
+      feed.on("error", (e) => logError("[LM] configuration change feed stopped: ", e && e.message));
+      timers.push({ unref() {}, stop: () => { try { feed.cancel(); } catch (e) { /* ignore */ } } });
+    }
+  } catch (e) { logError("[LM] configuration change feed could not start: ", e && e.message); }
+  const first = setTimeout(async () => { await catchUp(); await backfillCreators(); await migrateSharedConfig(); }, 30000);
+  const every = setInterval(async () => { await catchUp(); await backfillCreators(); await migrateSharedConfig(); }, RECONCILE_EVERY_MS);
   if (first.unref) first.unref();
   if (every.unref) every.unref();
   timers = [first, every];
@@ -286,4 +355,4 @@ const stopLm = () => {
   timers = [];
 };
 
-module.exports = { getServices, syncOrderSafe, inactiveTestsSafe, startLm, stopLm };
+module.exports = { getServices, syncOrderSafe, inactiveTestsSafe, startLm, stopLm, build };

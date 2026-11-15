@@ -23,9 +23,29 @@ const intIn = (v, min, max, dflt) => {
 
 const DENIED_THROTTLE_MS = 5 * 60 * 1000;
 
-const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samples, results, reports, dashboard, fetchPayment, registrationCatalogue, tokenStatus }) => {
+const LIVE_TOPIC = "lm-reports";
+// Successful laboratory changes that move a report's status as reception sees it (sample registered/received, result
+// submitted or corrected, approval, generation, publication, receipt). A dry-run check changes nothing.
+const CHANGES_REPORT_STATUS = /^\/(orders\/[^/]+\/(samples|lines\/[^/]+\/(result|report))|samples\/|reports\/desk\/)/;
+const DRY_RUN = /\/check$/;
+
+const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samples, results, reports, dashboard, fetchPayment, registrationCatalogue, tokenStatus, notify = () => {} }) => {
   const router = express.Router();
   router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });   // patient data: never cached
+
+  // LIVE REFRESH: after such a change every open laboratory-report screen is told to reload ("lm-reports" on HMS's existing
+  // /events stream). The signal carries NO data: each screen reloads through its own permission- and owner-checked endpoint,
+  // so the receptionist who created the order (and the Super Admin) see a submitted report at once, and nobody else learns of it.
+  router.use((req, res, next) => {
+    if (req.method !== "GET") {
+      res.on("finish", () => {
+        if (res.statusCode >= 200 && res.statusCode < 300 && CHANGES_REPORT_STATUS.test(req.path) && !DRY_RUN.test(req.path)) {
+          try { notify(LIVE_TOPIC); } catch (e) { /* live refresh is best effort */ }
+        }
+      });
+    }
+    next();
+  });
 
   // Phase 6 hardening: refused attempts by signed-in accounts are written to the audit trail (once per account and
   // path per 5 minutes, so a held-down button cannot flood it). Method and route only: no query string, no body.
@@ -158,4 +178,4 @@ const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samp
   return router;
 };
 
-module.exports = { createLmRouter };
+module.exports = { createLmRouter, LIVE_TOPIC, CHANGES_REPORT_STATUS };

@@ -138,6 +138,9 @@ const createTransaction = async (req, res) => {
     _id: req.user._id,
     role: req.user.role,
     name: req.user.name || req.user.fullName || req.user.username || "",
+    // Snapshot for the laboratory module (which receptionist account created a lab order). Additive; display only.
+    username: req.user.username || req.user.email || "",
+    staffRole: req.user.role === "admin" ? null : (req.user.staffRole || "receptionist"),
     adminId,
   };
 

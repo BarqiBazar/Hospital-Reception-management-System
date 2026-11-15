@@ -35,7 +35,7 @@ const labTx = (over = {}) => ({
   patient_id: "p-civil", patient_ref: "P-000001", patient_name: "Civil Person", patient_father: "Father", patient_age: 34, patient_gender: "male",
   category: { code: "laboratory", name: "Laboratory" }, opd: { id: "lab-desk" },
   fee: { base: 0, tests: [{ id: "cbc", name: "CBC", price: 400 }, { id: "x-ray-chest", name: "X-Ray Chest", price: 600 }], total: 1000 },
-  grandTotal: 1000, status: "paid", adminId: "admin-1", createdBy: "staff-1", createdAt: "2026-11-12T08:00:00.000Z",
+  grandTotal: 1000, status: "paid", adminId: "admin-1", createdBy: "r-1", createdByUser: { _id: "r-1", role: "staff", name: "Recep One", username: "recep1", staffRole: "receptionist", adminId: "admin-1" }, createdAt: "2026-11-12T08:00:00.000Z",
   ...over,
 });
 

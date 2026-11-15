@@ -8,7 +8,8 @@
  *  Reception (flags on `labreports`):
  *    view      (lms.reports.view)      labreports.view            list PUBLISHED reports, download (marks viewed)
  *    confirm   (lms.reports.confirm)   labreports.edit + view     confirm receipt (after viewing)
- *  The Super Admin holds all of them. Reception never gets raw results, samples or configuration.
+ *  The Super Admin holds all of them and sees every report. Any other account sees ONLY the reports of orders it created
+ *  (whatever shift or desk is working); another account's report answers 404. Reception never gets raw results, samples or configuration.
  */
 const { asyncHandler } = require("../common/asyncHandler");
 const { LmError } = require("../common/errors");
@@ -62,14 +63,14 @@ const addReportRoutes = (router, { reports }) => {
   // ---- reception: published reports only ----
   router.get("/reports/desk", deskView, asyncHandler(async (req, res) => {
     const q = req.query;
-    res.status(200).json({ reports: await reports.deskList({ hospitalId: req.lm.hospitalId, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), stage: str(q.stage, 20) }) });
+    res.status(200).json({ reports: await reports.deskList({ hospitalId: req.lm.hospitalId, user: req.user, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), stage: str(q.stage, 20) }) });
   }));
   // All report lines of matching orders with their real status (pending / processing / pending approval / approved / delivered).
   // Only released reports can be opened; unfinished ones show their status and never a PDF or a result value.
   router.get("/reports/desk/search", deskView, asyncHandler(async (req, res) => {
     const q = req.query;
     res.status(200).json({ rows: await reports.deskSearch({
-      hospitalId: req.lm.hospitalId, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), patientName: str(q.patientName, 100),
+      hospitalId: req.lm.hospitalId, user: req.user, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), patientName: str(q.patientName, 100),
       token: str(q.token, 30), test: str(q.test, 100), from: str(q.from, 10), to: str(q.to, 10), status: str(q.status, 30), limit: Number(q.limit) || undefined,
     }) });
   }));

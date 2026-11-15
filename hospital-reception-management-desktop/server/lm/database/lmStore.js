@@ -9,7 +9,17 @@
  *   - none of the field names HMS views key on (admin, adminId, createdBy, createdAt, category, customer,
  *     patient_ref) is used, so an LM document can never be picked up by an HMS view or report
  *
- * It never opens another database. A static test (test/lm/lmGuards.test.js) forbids any other LM file from
+ * TWO databases, split by what the document IS (never by who wrote it):
+ *   - SHARED CONFIGURATION  -> `labconfig` (dbLabConfig): categories, tests, templates (and their immutable versions),
+ *                              sample types, rejection reasons and the report/label settings. No patient data. This database
+ *                              is replicated with the central HMS CouchDB like every other shared HMS database, so every
+ *                              installation of the same hospital loads the same laboratory catalogue.
+ *   - PATIENT-RELATED DATA  -> `labtests` (dbLabTests): orders, samples, results, reports, audit, events, recovery journal.
+ *                              Deliberately NOT replicated: it stays on the Server PC (own LM backup).
+ * Routing is by document id prefix (see CONFIG_ID_PREFIXES) and, for queries, by view name, so no LM service needs to know
+ * which database a document lives in. Without a separate config handle everything uses the one handle (older tests).
+ *
+ * It never opens any other database. A static test (test/lm/lmGuards.test.js) forbids any other LM file from
  * requiring db/config.
  */
 const { LmError, isConflict, isNotFound } = require("../common/errors");
@@ -17,6 +27,11 @@ const { LmError, isConflict, isNotFound } = require("../common/errors");
 const ID_PREFIX = "lms:";
 const TYPE_PREFIX = "lms_";
 const DESIGN_ID = "_design/lms";
+// Documents that belong to the SHARED laboratory configuration (see header). Version documents are included: a result
+// refers to the test and template VERSION it was entered against, so every installation must hold the same versions.
+const CONFIG_ID_PREFIXES = ["lms:cat:", "lms:test:", "lms:testver:", "lms:tpl:", "lms:tplver:", "lms:stype:", "lms:reason:", "lms:cfg:"];
+const CONFIG_VIEWS = ["configByType"];
+const isConfigId = (id) => typeof id === "string" && CONFIG_ID_PREFIXES.some((p) => id.startsWith(p));
 const FORBIDDEN_FIELDS = ["admin", "adminId", "createdBy", "createdAt", "category", "customer", "patient_ref"];
 
 const isLmId = (id) => typeof id === "string" && id.startsWith(ID_PREFIX);
@@ -53,8 +68,9 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
  * @param {object} [opts.db]  PouchDB-like handle. Default: the real `dbLabTests` (loaded lazily so merely
  *                            requiring this file never opens a database).
  */
-const createLmStore = ({ db } = {}) => {
+const createLmStore = ({ db, configDb } = {}) => {
   let handle = db || null;
+  let cfgHandle = configDb || null;
   const getDb = () => {
     if (!handle) {
       // eslint-disable-next-line global-require
@@ -64,10 +80,20 @@ const createLmStore = ({ db } = {}) => {
     return handle;
   };
 
+  /** The shared configuration database; the patient-data handle when none was given (single-database mode). */
+  const getConfigDb = () => {
+    if (!cfgHandle && !db) {
+      // eslint-disable-next-line global-require
+      cfgHandle = require("../../db/config").dbLabConfig || null;
+    }
+    return cfgHandle || getDb();
+  };
+  const dbFor = (id) => (isConfigId(id) ? getConfigDb() : getDb());
+
   const get = async (id) => {
     if (!isLmId(id)) throw new LmError("LMS_DOC_ID", "Not an LM document id", 400);
     try {
-      return await getDb().get(id);
+      return await dbFor(id).get(id);
     } catch (e) {
       if (isNotFound(e)) return null;
       throw e;
@@ -79,7 +105,7 @@ const createLmStore = ({ db } = {}) => {
     assertLmDoc(doc);
     if (doc._rev) throw new LmError("LMS_DOC_REV", "create() takes a document without _rev", 500);
     try {
-      const r = await getDb().put(doc);
+      const r = await dbFor(doc._id).put(doc);
       return { ...doc, _rev: r.rev };
     } catch (e) {
       if (isConflict(e)) throw new LmError("LMS_DUPLICATE", "Document already exists", 409);
@@ -106,7 +132,7 @@ const createLmStore = ({ db } = {}) => {
       next._rev = current._rev;
       assertLmDoc(next);
       try {
-        const r = await getDb().put(next);
+        const r = await dbFor(next._id).put(next);
         return { doc: { ...next, _rev: r.rev }, changed: true };
       } catch (e) {
         if (isConflict(e) && attempt < retries) continue;
@@ -118,19 +144,29 @@ const createLmStore = ({ db } = {}) => {
 
   /** Named view of the LM design document, e.g. query("ordersByTime", {...}). */
   const query = async (view, opts = {}) => {
-    const res = await getDb().query(`lms/${view}`, opts);
+    const target = CONFIG_VIEWS.includes(view) ? getConfigDb() : getDb();
+    const res = await target.query(`lms/${view}`, opts);
     return res.rows || [];
   };
 
+  const RANGE = { startkey: ID_PREFIX, endkey: `${ID_PREFIX}￰` };
+  const separate = () => getConfigDb() !== getDb();
+
   /** Every LM document (design documents and legacy labtests documents excluded). Used by backup. */
   const allLmDocs = async () => {
-    const res = await getDb().allDocs({ startkey: ID_PREFIX, endkey: `${ID_PREFIX}￰`, include_docs: true });
-    return res.rows.map((r) => r.doc).filter((d) => d && isLmId(d._id));
+    const res = await getDb().allDocs({ ...RANGE, include_docs: true });
+    const docs = res.rows.map((r) => r.doc).filter((d) => d && isLmId(d._id));
+    if (!separate()) return docs;
+    // Two databases: configuration comes ONLY from the shared one (an older copy left behind in labtests is ignored).
+    const cfg = await getConfigDb().allDocs({ ...RANGE, include_docs: true });
+    return [...docs.filter((d) => !isConfigId(d._id)), ...cfg.rows.map((r) => r.doc).filter((d) => d && isLmId(d._id) && isConfigId(d._id))];
   };
 
   const countLmDocs = async () => {
-    const res = await getDb().allDocs({ startkey: ID_PREFIX, endkey: `${ID_PREFIX}￰` });
-    return res.rows.length;
+    const res = await getDb().allDocs(RANGE);
+    if (!separate()) return res.rows.length;
+    const cfg = await getConfigDb().allDocs(RANGE);
+    return res.rows.filter((r) => !isConfigId(r.id)).length + cfg.rows.filter((r) => isConfigId(r.id)).length;
   };
 
   /**
@@ -146,4 +182,4 @@ const createLmStore = ({ db } = {}) => {
   return { get, create, update, query, allLmDocs, countLmDocs, removeOperation };
 };
 
-module.exports = { createLmStore, assertLmDoc, isLmId, ID_PREFIX, TYPE_PREFIX, DESIGN_ID, FORBIDDEN_FIELDS };
+module.exports = { createLmStore, assertLmDoc, isLmId, isConfigId, CONFIG_ID_PREFIXES, CONFIG_VIEWS, ID_PREFIX, TYPE_PREFIX, DESIGN_ID, FORBIDDEN_FIELDS };

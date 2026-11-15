@@ -28,6 +28,7 @@ const {
   dbOpds,
   dbVisitCategories,
   dbLabTests,
+  dbLabConfig,
   dbProcedures,
   dbLocations,
   dbLedger,
@@ -89,6 +90,7 @@ async function setupDesignDocs() {
     { db: dbOpds, doc: opdDesignDoc },
     { db: dbVisitCategories, doc: visitCategoryDesignDoc },
     { db: dbLabTests, doc: labTestDesignDoc },
+    { db: dbLabConfig, doc: lmDesignDoc },   // shared laboratory configuration (replicated): needs the configByType view
     { db: dbLabTests, doc: lmDesignDoc },    // Laboratory module views (additive; documents `lms:*` only)
     { db: dbProcedures, doc: procedureDesignDoc },
     { db: dbLocations, doc: locationDesignDoc },

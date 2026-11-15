@@ -6,6 +6,8 @@ import { SelectButton } from "primereact/selectbutton";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../api/lmApi";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { orderedByName, orderedByTitle } from "../utils/orderedBy";
 import { STAGES, WORK_FILTERS, approvalText, downloadBlob, nextStep, openBlob, pdfName } from "../utils/reportHelpers";
 import { fmtTime } from "../utils/resultHelpers";
 
@@ -33,6 +35,7 @@ export const ReportsWorklist = ({ can }) => {
     catch (e) { setRows([]); showGlobalToast({ severity: "warn", summary: "Reports", detail: errorText(e), life: 6000 }); }
   }, [stage, orderNumber, patientRef, showGlobalToast]);
   useEffect(() => { load(); }, [stage]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useLiveRefresh("lm-reports", () => load());
 
   const act = async (key, row, fn, okMsg) => {
     setBusy(`${key}:${row.transactionId}:${row.lineNo}`);
@@ -85,7 +88,7 @@ export const ReportsWorklist = ({ can }) => {
       {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">Nothing here.</div>}
       {rows && rows.length > 0 && (
         <table className="w-full text-sm border rounded">
-          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Order</th><th>Patient</th><th>Test</th><th>Result</th><th>Report</th><th /></tr></thead>
+          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Order</th><th>Patient</th><th>Ordered by</th><th>Test</th><th>Result</th><th>Report</th><th /></tr></thead>
           <tbody>
             {rows.map((r) => {
               const st = STAGES[r.stage] || { label: r.stage, severity: "info" };
@@ -93,6 +96,7 @@ export const ReportsWorklist = ({ can }) => {
                 <tr key={`${r.transactionId}:${r.lineNo}`} className="border-t align-top">
                   <td className="p-2 font-mono">{r.orderNumber}<div className="text-xs text-gray-500">token {r.token ?? "-"}</div></td>
                   <td>{r.patient?.name || "Walk-in"}<div className="text-xs text-gray-500">{r.patient?.patientRef || ""}</div></td>
+                  <td title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</td>
                   <td>{r.testName}</td>
                   <td>v{r.resultVersion}{r.correctionOpen ? <div className="text-xs text-amber-700">correction open</div> : null}</td>
                   <td>

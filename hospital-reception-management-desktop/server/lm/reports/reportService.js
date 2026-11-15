@@ -18,6 +18,9 @@
  *    is kept in the private file store (id lookup only) and its SHA-256 is verified on every download.
  *  - Reception sees only published, current reports (never raw results, samples or configuration). Confirming
  *    receipt requires that the report was viewed first.
+ *  - OWNERSHIP: every reception endpoint is limited to the orders the signed-in account CREATED (order.orderedBy.accountId,
+ *    the immutable HMS account id), whatever shift or desk is working. The Super Admin sees every report. Someone else's
+ *    report answers 404 (its existence is not revealed). An order without a recorded creator is visible to the Super Admin only.
  */
 const { LmError } = require("../common/errors");
 const { head, touch, str } = require("../config/common");
@@ -28,6 +31,7 @@ const { describeDesigns, isDesign } = require("./reportDesigns");
 const { buildSamplePdf } = require("./sampleReport");
 const { sha256 } = require("../files/fileStore");
 const { NOOP } = require("../recovery/recoveryService");
+const { isSuperAdmin } = require("../authorization/access");
 const { isTemporary } = require("../recovery/retryPolicy");
 
 const PUBLISHED = ["published", "viewed", "confirmed"];
@@ -38,6 +42,13 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
   const verId = (txId, lineNo, n) => `lms:reportver:${txId}:${lineNo}:${n}`;
   const resultHeadId = (txId, lineNo) => results.headId(txId, lineNo);
   const actorOf = (u) => ({ id: (u && u._id) || "", name: String((u && (u.name || u.username)) || "").slice(0, 100) });
+  /** Who created the order, for display: id, short code, name, username, role. */
+  const creatorOf = (order) => (order && order.orderedBy ? { accountId: order.orderedBy.accountId, accountCode: order.orderedBy.accountCode, name: order.orderedBy.name, username: order.orderedBy.username, staffRole: order.orderedBy.staffRole, role: order.orderedBy.role } : null);
+  /** Reception access to one order: the Super Admin always; anyone else only for an order their own account created. */
+  const ownsOrder = (user, order) => isSuperAdmin(user) || (!!user && !!user._id && !!order && !!order.orderedBy && order.orderedBy.accountId === String(user._id));
+  const assertOwner = (user, order) => { if (!ownsOrder(user, order)) throw new LmError("LMS_NOT_FOUND", "Report not found.", 404); };
+  /** The account filter for reception lists: none for the Super Admin, the signed-in account otherwise. */
+  const scopeOf = (user) => (isSuperAdmin(user) ? undefined : String((user && user._id) || "!no-account!"));
   const ref = (order, lineNo, n) => `RPT-${String(order.hmsOrderNumber).replace(/[^A-Za-z0-9-]/g, "")}-${lineNo}-${n}`;
 
   const locks = new Map();
@@ -174,6 +185,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const d = describe(order, result, report);
     return {
       transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName || null,
+      orderedBy: creatorOf(order),
       patient: order.patient ? { name: order.patient.name, patientRef: order.patient.patientRef } : null,
       lineNo: line.lineNo, testName: line.name, orderStatus: order.status,
       resultStatus: result ? result.status : "none", resultVersion: result ? result.currentVersion : 0,
@@ -483,6 +495,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const lineNo = parseLine(raw);
     return withLock(headId(txId, lineNo), async () => {
       const { order, result, report } = await load(hospitalId, txId, lineNo);
+      assertOwner(user, order);
       const d = describe(order, result, report);
       if (!report || !PUBLISHED.includes(d.stage)) {
         // Not released yet: a submitted result is still viewable by reception as the PRELIMINARY copy (clearly stamped NOT APPROVED
@@ -511,6 +524,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const lineNo = parseLine(raw);
     return withLock(headId(txId, lineNo), async () => {
       const { order, line, result, report } = await load(hospitalId, txId, lineNo);
+      assertOwner(user, order);
       const d = describe(order, result, report);
       if (!report || !PUBLISHED.includes(d.stage)) throw new LmError("LMS_NOT_FOUND", d.outdated ? "This report was replaced by a correction." : "Report not found.", 404);
       if (d.stage === "confirmed") return { report: receptionRow(order, line, result, report) };    // idempotent
@@ -610,7 +624,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
   const receptionRow = (order, line, result, report) => {
     const d = describe(order, result, report);
     return {
-      transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber,
+      transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, orderedBy: creatorOf(order),
       patient: order.patient ? { name: order.patient.name, patientRef: order.patient.patientRef } : null,
       lineNo: line.lineNo, testName: line.name, reportNo: report.currentReport,
       stage: d.outdated ? "superseded" : d.stage, canDownload: !d.outdated && PUBLISHED.includes(d.stage),
@@ -618,12 +632,13 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     };
   };
 
-  const deskList = async ({ hospitalId, orderNumber, patientRef, stage, limit = 100 }) => {
+  const deskList = async ({ hospitalId, user, orderNumber, patientRef, stage, limit = 100 }) => {
+    const mine = scopeOf(user);
     const lim = Math.min(Math.max(1, Number(limit) || 100), MAX_ROWS);
     if (stage !== undefined && stage !== "" && !["published", "viewed", "confirmed", "pending"].includes(stage)) throw new LmError("LMS_BAD_QUERY", "Unknown report stage.", 400);
     let heads = [];
-    if (orderNumber || patientRef) {
-      const found = await orders.list({ hospitalId, orderNumber: orderNumber || undefined, patientRef: patientRef ? String(patientRef).toUpperCase() : undefined, limit: 50 });
+    if (orderNumber || patientRef || mine) {
+      const found = await orders.list({ hospitalId, orderNumber: orderNumber || undefined, patientRef: patientRef ? String(patientRef).toUpperCase() : undefined, orderedBy: mine, limit: mine && !orderNumber && !patientRef ? MAX_ROWS : 50 });
       for (const o of found) {
         const rows = await store.query("reportsByOrder", { startkey: [hospitalId, o._id], endkey: [hospitalId, o._id, {}], include_docs: true });
         heads.push(...rows.map((r) => r.doc).filter(Boolean));
@@ -636,7 +651,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     for (const h of heads) {
       if (!PUBLISHED.includes(h.status) && !(h.history || []).length) continue;
       const order = await store.get(h.orderId);
-      if (!order || order.hospitalId !== hospitalId) continue;
+      if (!order || order.hospitalId !== hospitalId || !ownsOrder(user, order)) continue;
       const line = order.tests.find((t) => t.lineNo === h.lineNo);
       const result = await getResultHead(hospitalId, h.hmsTransactionId, h.lineNo);
       if (!line || !result) continue;
@@ -675,12 +690,12 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     return { key: submitted || (result && result.status === "draft") ? "processing" : "pending", approval: "Not approved", canDownload: false, final: false, source: null };
   };
 
-  const deskSearch = async ({ hospitalId, orderNumber, patientRef, patientName, token, test, from, to, status, limit = 100 }) => {
+  const deskSearch = async ({ hospitalId, user, orderNumber, patientRef, patientName, token, test, from, to, status, limit = 100 }) => {
     const lim = Math.min(Math.max(1, Number(limit) || 100), MAX_ROWS);
     if (status !== undefined && status !== "" && status !== "all" && !DESK_STATUSES.includes(status)) throw new LmError("LMS_BAD_QUERY", "Unknown report status.", 400);
     const fromMs = from ? Date.parse(from) : null; const toMs = to ? Date.parse(to) + 86400000 : null;   // `to` is a whole day, inclusive
     if ((from && Number.isNaN(fromMs)) || (to && Number.isNaN(toMs))) throw new LmError("LMS_BAD_QUERY", "Invalid date.", 400);
-    const found = await orders.list({ hospitalId, orderNumber: orderNumber || undefined, patientRef: patientRef ? String(patientRef).toUpperCase() : undefined, limit: 200 });
+    const found = await orders.list({ hospitalId, orderNumber: orderNumber || undefined, patientRef: patientRef ? String(patientRef).toUpperCase() : undefined, orderedBy: scopeOf(user), limit: 200 });
     const [testRows, cats] = await Promise.all([tests.list(hospitalId), categories ? categories.list(hospitalId) : []]);
     const byHms = new Map(testRows.map((t) => [t.hmsTestId, t]));
     const catMap = new Map(cats.map((c) => [c.code, c]));
@@ -689,7 +704,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const nameQ = patientName ? String(patientName).trim().toLowerCase() : ""; const testQ = test ? String(test).trim().toLowerCase() : "";
     const out = [];
     for (const order of found) {
-      if (order.hospitalId !== hospitalId) continue;
+      if (order.hospitalId !== hospitalId || !ownsOrder(user, order)) continue;
       const orderedMs = Date.parse(order.orderedAt || "") || 0;
       if (fromMs !== null && orderedMs < fromMs) continue;
       if (toMs !== null && orderedMs >= toMs) continue;
@@ -718,7 +733,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
           reportDate = (result && result.submittedAt) || null;
         }
         out.push({
-          transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, orderedAt: order.orderedAt,
+          transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, orderedAt: order.orderedAt, orderedBy: creatorOf(order),
           patient: order.patient ? { name: order.patient.name, patientRef: order.patient.patientRef } : null,
           lineNo: line.lineNo, testName: line.name, group: chain[0] ? chain[0].name : "", subgroup: chain.length > 1 ? chain.slice(1).map((c) => c.name).join(" > ") : "",
           collectedAt: collected, reportDate, status: st.key, statusLabel: DESK_LABELS[st.key], approvalStatus: st.approval,

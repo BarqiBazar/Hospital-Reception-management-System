@@ -33,7 +33,7 @@ test("BACKUP covers report heads, report versions AND the PDF files; a restore a
     const ver = await s.store.get("lms:reportver:tx-1:1:1");
     await s.db.remove(await s.store.get("lms:report:tx-1:1")); await s.db.remove(ver);
     fs.unlinkSync(path.join(s.dir, ver.file.id));
-    assert.equal((await s.reports.deskList({ hospitalId: H })).length, 0);
+    assert.equal((await s.reports.deskList({ hospitalId: H, user: recep })).length, 0);
     const r = await backup.restoreMissing();
     assert.equal(r.ok, true); assert.equal(r.differs.length, 0); assert.equal(r.filesRestored, 1);
     const back = await s.reports.downloadForReception(s.r("tx-1", 1, recep));

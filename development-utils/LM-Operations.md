@@ -48,3 +48,24 @@ LM repairs interrupted or failed workflows by itself. There is no recovery page,
 - **Retry:** only temporary failures (network, timeout, busy database or file) are repeated, after about 5 s, 15 s, 45 s and 2 min (with jitter). Validation, permission, invalid sample type, medical result validation and missing manual approval are never retried. PDF generation and publishing are repeated only while the same approval is still current.
 - **Journal:** `lms:op:*` documents (type `lms_operation`) in the `labtests` database hold ids, steps, retry count and error codes only. Finished entries are removed after 7 days; `unresolved` entries are kept.
 - **Unresolved:** if automatic recovery cannot finish safely it stops, keeps all data, writes an audit entry `recovery.unresolved` (Super Admin audit view) and raises `recovery.unresolved` in the Super Admin dashboard data.
+
+## Shared laboratory configuration (several computers, one hospital)
+
+**What is shared.** The laboratory catalogue and everything needed to read a result: categories and subcategories, tests (with all their versions), result templates (with all their versions), sample types, rejection reasons, and the report and label settings. They live in their own database, `labconfig`, which holds **no patient data** and is replicated with the central HMS CouchDB (`hrms_labconfig`) exactly like the other shared HMS databases (settings, staff, doctors ...). Prices were never part of it: they stay in Hospital Setup (settings), which is already shared.
+
+**What is not shared.** Orders, samples, results, reports (and their PDFs), the audit trail and the recovery journal stay in `labtests` on the Server PC. `labtests` is still never replicated (see `db/config.js`).
+
+**A new laboratory computer (nothing to re-enter).**
+1. Install the application and point it at the same central CouchDB as the other computers (`COUCH_DB_URI_PROD`), so the `admin`, `staff`, `settings` and `labconfig` databases replicate.
+2. Start it and wait until System > Sync shows `labconfig` as caught up. The tests, categories, subcategories and templates appear on their own. Do **not** run the starter seed or create tests again: a test is identified by its code (`lms:test:<CODE>`), and a Hospital Setup test can be linked to only one laboratory test, so the application refuses duplicates.
+3. Who may change what is unchanged: the technician reads the configuration; only the Super Admin changes it. A change by the Super Admin reaches every connected computer within seconds, and open Patient Registration screens reload the catalogue by themselves.
+Desktop client computers (reception desks) talk to the Server PC and therefore always see that server's copy; they need no setup.
+
+**Upgrading a computer that already has configuration.** Nothing to do. A few seconds after the server starts it copies the configuration still held in `labtests` into `labconfig` (after the first catch-up with the central database when sync is on, so the central version wins). It never deletes anything, never overwrites a document that is already shared, never copies patient data, and running it again changes nothing. The old copies stay in `labtests` as a safety net and are ignored from then on. The server log shows `[LM] shared configuration: N copied ...`.
+Command-line check or migration of a data folder while the app is closed: `node server/scripts/migrate-lm-config.js` (dry run) and `--apply`.
+
+**Status for the Super Admin.** `GET /lms/config/shared-status` shows how many configuration documents exist, any synchronisation conflicts, possible duplicates and the last migration. `POST /lms/config/shared-migrate` re-runs the migration (`{"dryRun": true}` only reports).
+
+**Conflicts (rare).** If two computers change the same entry while they cannot reach each other, both edits are kept; every computer then shows the same one (chosen by the database, identically everywhere) and the other revision is listed under `conflicts` in the shared status. Edit the entry once more to settle it. Two different laboratory tests that point to the same Hospital Setup test are listed under `duplicates`; deactivate the extra one. Results already entered keep working: each result stores the test and template **version** it was entered against, and all versions are shared.
+
+**Backup.** The LM backup includes both databases (the configuration is read from `labconfig` only) and a restore puts every document back into its own database. The HMS backup, restore, cloud push and reset tools do not touch `lms:` documents in either database.

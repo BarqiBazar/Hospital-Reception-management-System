@@ -53,7 +53,7 @@ test("generating stores a PDF in the private file store, with an immutable versi
 });
 
 test("until release: the published-report list is empty, but reception can open the submitted result as a preview copy (nothing stored)", async () => {
-  assert.deepEqual(await s.reports.deskList({ hospitalId: H }), []);
+  assert.deepEqual(await s.reports.deskList({ hospitalId: H, user: recep }), []);
   const cp = await s.reports.downloadForReception({ ...s.r("tx-1", 1, recep) });
   assert.ok(cp.buffer.toString("latin1").startsWith("%PDF-1.4"), "a real PDF");
   assert.ok(/^PREVIEW-|^RPT-/.test(cp.filename) || cp.filename.includes("PREVIEW") || cp.filename.includes("RPT"), cp.filename);
@@ -65,9 +65,9 @@ test("publish -> reception lists only the report (no raw results), download mark
   const p = await s.reports.publish(s.r());
   assert.equal(p.report.stage, "published");
   assert.equal(await code(s.reports.publish(s.r())), "LMS_ALREADY_PUBLISHED");
-  const list = await s.reports.deskList({ hospitalId: H });
+  const list = await s.reports.deskList({ hospitalId: H, user: recep });
   assert.equal(list.length, 1);
-  assert.deepEqual(Object.keys(list[0]).sort(), ["canDownload", "confirmedAt", "lineNo", "orderNumber", "patient", "publishedAt", "reportNo", "stage", "testName", "token", "transactionId", "viewedAt"].sort());
+  assert.deepEqual(Object.keys(list[0]).sort(), ["canDownload", "confirmedAt", "lineNo", "orderNumber", "orderedBy", "patient", "publishedAt", "reportNo", "stage", "testName", "token", "transactionId", "viewedAt"].sort());
   assert.ok(!JSON.stringify(list).includes('"values"') && !JSON.stringify(list).includes("evaluations"));
   assert.equal(await code(s.reports.confirm({ ...s.r("tx-1", 1, recep) })), "LMS_NOT_VIEWED");
   const f = await s.reports.downloadForReception(s.r("tx-1", 1, recep));
@@ -81,12 +81,12 @@ test("publish -> reception lists only the report (no raw results), download mark
 });
 
 test("reception search by order number and patient ID", async () => {
-  assert.equal((await s.reports.deskList({ hospitalId: H, orderNumber: "R-1001" })).length, 1);
-  assert.equal((await s.reports.deskList({ hospitalId: H, patientRef: "P-000001" })).length >= 0, true);
-  assert.equal((await s.reports.deskList({ hospitalId: H, orderNumber: "NOPE" })).length, 0);
-  assert.equal((await s.reports.deskList({ hospitalId: H, stage: "confirmed" })).length, 1);
-  assert.equal((await s.reports.deskList({ hospitalId: H, stage: "pending" })).length, 0);
-  assert.equal(await code(s.reports.deskList({ hospitalId: H, stage: "bogus" })), "LMS_BAD_QUERY");
+  assert.equal((await s.reports.deskList({ hospitalId: H, user: recep, orderNumber: "R-1001" })).length, 1);
+  assert.equal((await s.reports.deskList({ hospitalId: H, user: recep, patientRef: "P-000001" })).length >= 0, true);
+  assert.equal((await s.reports.deskList({ hospitalId: H, user: recep, orderNumber: "NOPE" })).length, 0);
+  assert.equal((await s.reports.deskList({ hospitalId: H, user: recep, stage: "confirmed" })).length, 1);
+  assert.equal((await s.reports.deskList({ hospitalId: H, user: recep, stage: "pending" })).length, 0);
+  assert.equal(await code(s.reports.deskList({ hospitalId: H, user: recep, stage: "bogus" })), "LMS_BAD_QUERY");
 });
 
 test("a correction makes the published report OUTDATED: reception cannot download it, a new approval is needed, history is kept", async () => {
@@ -101,7 +101,7 @@ test("a correction makes the published report OUTDATED: reception cannot downloa
   const outdatedCopy = await s.reports.downloadForReception(s.r("tx-1", 1, recep));
   assert.ok(pdfText(outdatedCopy.buffer).join(String.fromCharCode(10)).includes("NOT APPROVED"), "reception gets the corrected result as a NOT APPROVED copy, never the old published report");
   assert.ok(!outdatedCopy.buffer.equals((await s.reports.downloadForLab({ ...s.r(), reportNo: "1" })).buffer));
-  const sup = await s.reports.deskList({ hospitalId: H });
+  const sup = await s.reports.deskList({ hospitalId: H, user: recep });
   assert.equal(sup.length, 1); assert.equal(sup[0].stage, "superseded"); assert.equal(sup[0].canDownload, false, "an outdated report is shown as superseded and cannot be downloaded");
   assert.equal(await code(s.reports.approve(approveV(1))), "LMS_STALE_RESULT");
   await s.reports.approve(approveV(2));
@@ -114,8 +114,8 @@ test("a correction makes the published report OUTDATED: reception cannot downloa
   const full = await s.reports.getReport(s.r());
   assert.equal(full.versions.length, 2); assert.equal(full.history.length, 1); assert.equal(full.history[0].stage, "confirmed");
   await s.reports.publish(s.r());
-  assert.equal((await s.reports.deskList({ hospitalId: H })).length, 1);
-  assert.equal((await s.reports.deskList({ hospitalId: H }))[0].reportNo, 2);
+  assert.equal((await s.reports.deskList({ hospitalId: H, user: recep })).length, 1);
+  assert.equal((await s.reports.deskList({ hospitalId: H, user: recep }))[0].reportNo, 2);
 });
 
 test("revoking: needs a reason, only before publication, kept in the history; a published report cannot be un-approved", async () => {

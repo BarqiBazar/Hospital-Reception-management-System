@@ -19,10 +19,22 @@ const code = (req) => {
   return req.params.code;
 };
 
-const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests, label, reportSettings, catalogue, audit }) => {
+const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests, label, reportSettings, catalogue, audit, shared }) => {
   const router = express.Router();
   const view = requirePermission("lms.config.view");
   const manage = requirePermission("lms.config.manage");
+
+  // Shared (replicated) configuration: health for the Super Admin (document count, sync conflicts, possible duplicates, last
+  // migration) and a manual re-run of the migration. The migration never deletes or overwrites anything.
+  if (shared) {
+    router.get("/shared-status", manage, asyncHandler(async (req, res) => res.status(200).json(await shared.status())));
+    router.post("/shared-migrate", manage, asyncHandler(async (req, res) => {
+      const dryRun = bodyOf(req).dryRun === true;
+      const result = await shared.migrate({ dryRun });
+      if (!dryRun && audit) await audit.record({ hospitalId: req.lm.hospitalId, user: req.user, action: "config.shared.migrate", detail: { copied: result.copied, alreadyShared: result.alreadyShared, differs: result.differs.length } });
+      res.status(200).json(result);
+    }));
+  }
   const ctx = (req) => ({ hospitalId: req.lm.hospitalId, user: req.user });
   const wide = (req) => can(req.lm.user, "lms.config.manage");             // the Super Admin also sees inactive entries
 

@@ -70,7 +70,30 @@ const fingerprintOf = (tx) => crypto.createHash("sha256").update(JSON.stringify(
 const deskIdOf = (tx) => (tx && tx.opd && tx.opd.id ? String(tx.opd.id) : "default");
 const deskNameOf = (tx) => (tx && tx.opd && tx.opd.name ? String(tx.opd.name).slice(0, 100) : null);
 
-const buildOrder = (tx, nowIso) => ({
+/**
+ * The HMS account that created the order (the receptionist at the fee desk, or the Super Admin). The ACCOUNT ID is the
+ * immutable, unique HMS account `_id` (staff uuid / Super Admin id): it is what ownership is matched on. Name, username and
+ * role are a SNAPSHOT for display (a later rename does not change who owns the order). `accountCode` is a short display form
+ * of the id (first 8 letters/digits, upper case); it is never used for matching.
+ */
+const accountCodeOf = (id) => String(id || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase();
+const orderedByOf = (tx, account = null) => {
+  const u = (tx && tx.createdByUser) || {};
+  const accountId = String((tx && tx.createdBy) || u._id || "");
+  if (!accountId) return null;
+  const a = account || {};
+  const role = u.role === "admin" || a.role === "admin" ? "admin" : "staff";
+  return {
+    accountId,
+    accountCode: accountCodeOf(accountId),
+    name: String(u.name || a.name || a.fullName || u.username || a.username || "").slice(0, 100),
+    username: String(u.username || a.username || "").slice(0, 100),
+    role,
+    staffRole: role === "admin" ? null : (u.staffRole || a.staffRole ? String(u.staffRole || a.staffRole).slice(0, 40) : null),
+  };
+};
+
+const buildOrder = (tx, nowIso, account = null) => ({
   _id: orderIdFor(tx._id),
   type: "lms_order",
   schemaVersion: 1,
@@ -86,6 +109,7 @@ const buildOrder = (tx, nowIso) => ({
   patient: snapshotOf(tx),
   walkIn: !tx.patient_id || tx.patient_id === "walk-in",
   tests: cleanTests(tx),
+  orderedBy: orderedByOf(tx, account),
   status: tx.status === "void" || tx.status === "delete" ? STATUS.CANCELLED : STATUS.RECEIVED,
   reviewRequired: null,
   sourceFingerprint: fingerprintOf(tx),
@@ -94,7 +118,19 @@ const buildOrder = (tx, nowIso) => ({
   lmsUpdatedAt: nowIso,
 });
 
-const createOrderService = ({ store, recovery = NOOP, now = () => new Date() }) => {
+const createOrderService = ({ store, recovery = NOOP, now = () => new Date(), lookupAccount = async () => null }) => {
+  /** Display details of the creating account when the transaction itself carries only the id (older HMS records). Best effort. */
+  const creatorOf = async (tx) => {
+    const u = (tx && tx.createdByUser) || {};
+    const id = (tx && tx.createdBy) || u._id;
+    if (!id) return null;
+    let account = null;
+    if (!u.name || !u.username || (u.role !== "admin" && !u.staffRole)) {
+      try { account = await lookupAccount(String(id)); } catch (e) { account = null; }
+    }
+    return orderedByOf(tx, account);
+  };
+
   const logEvent = async (hospitalId, kind, orderId, detail) => {
     const at = now().toISOString();
     try {
@@ -125,7 +161,9 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date() }) 
 
     if (!existing) {
       try {
-        await store.create(buildOrder(tx, nowIso));
+        const order = buildOrder(tx, nowIso);
+        order.orderedBy = await creatorOf(tx);
+        await store.create(order);
       } catch (e) {
         // Lost a race with another creator of the same order: that is the "duplicate" outcome, not an error.
         if (e instanceof LmError && e.code === "LMS_DUPLICATE") return { result: "duplicate", orderId: id };
@@ -141,13 +179,17 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date() }) 
       if (existing.deskId === undefined) {
         await store.update(id, (d) => { if (d.deskId !== undefined) return null; d.deskId = deskIdOf(tx); d.deskName = deskNameOf(tx); return d; });
       }
+      // Orders created before receptionist tracking existed: record the creating account once (never overwritten later).
+      if (!existing.orderedBy) await fillOrderedBy(id, tx);
       return { result: "duplicate", orderId: id };
     }
 
     const cancelling = tx.status === "void" || tx.status === "delete";
     let outcome = "updated";
+    const creator = existing.orderedBy ? null : await creatorOf(tx);
     const { changed } = await store.update(id, (cur) => {
       if (cur.sourceFingerprint === fingerprint) return null;           // someone else already applied it
+      if (!cur.orderedBy && creator) cur.orderedBy = creator;           // set once, never replaced: the creator owns the order
       const stamp = now().toISOString();
       cur.hmsStatus = tx.status || cur.hmsStatus;
       cur.sourceFingerprint = fingerprint;
@@ -175,6 +217,35 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date() }) 
     if (!changed) return { result: "duplicate", orderId: id };
     await logEvent(hospitalId, `order.${outcome}`, id, { hmsStatus: tx.status || "" });
     return { result: outcome, orderId: id };
+  };
+
+  const fillOrderedBy = async (id, tx) => {
+    const creator = await creatorOf(tx);
+    if (!creator) return false;
+    const { changed } = await store.update(id, (d) => { if (d.orderedBy) return null; d.orderedBy = creator; return d; });
+    return !!changed;
+  };
+
+  /**
+   * One-off repair for orders created before receptionist tracking: read the creating account from the HMS transaction.
+   * Idempotent (an order that already has `orderedBy` is never changed). `fetchTransaction(txId)` returns the HMS document.
+   */
+  const backfillOrderedBy = async ({ hospitalId, fetchTransaction }) => {
+    const summary = { examined: 0, filled: 0, missingTransaction: 0, noCreator: 0 };
+    const PAGE = 200;
+    for (let skip = 0; ; skip += PAGE) {
+      const rows = await store.query("ordersByTime", { startkey: [hospitalId], endkey: [hospitalId, {}], include_docs: true, limit: PAGE, skip });
+      for (const r of rows) {
+        const d = r.doc;
+        if (!d || d.orderedBy) continue;
+        summary.examined += 1;
+        const tx = await fetchTransaction(d.hmsTransactionId);
+        if (!tx) { summary.missingTransaction += 1; continue; }
+        if (await fillOrderedBy(d._id, tx)) summary.filled += 1; else summary.noCreator += 1;
+      }
+      if (rows.length < PAGE) break;
+    }
+    return summary;
   };
 
   /** For HMS controllers: never throws, never blocks billing. */
@@ -218,12 +289,17 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date() }) 
   };
 
   /** Worklist query: newest first, optional exact filters. */
-  const list = async ({ hospitalId, orderNumber, patientRef, status, limit = 50, skip = 0 }) => {
+  const list = async ({ hospitalId, orderNumber, patientRef, status, orderedBy, limit = 50, skip = 0 }) => {
     const lim = Math.min(Math.max(1, Number(limit) || 50), 200);
     const sk = Math.max(0, Number(skip) || 0);
     let rows;
     if (orderNumber) {
       rows = await store.query("ordersByOrderNumber", { key: [hospitalId, String(orderNumber)], include_docs: true, limit: lim, skip: sk });
+    } else if (orderedBy && !patientRef) {
+      // One account's own orders, newest first (index: [hospitalId, accountId, orderedAt]).
+      rows = await store.query("ordersByCreator", {
+        startkey: [hospitalId, String(orderedBy), {}], endkey: [hospitalId, String(orderedBy)], descending: true, include_docs: true, limit: lim, skip: sk,
+      });
     } else if (patientRef) {
       rows = await store.query("ordersByPatientRef", {
         startkey: [hospitalId, String(patientRef), {}], endkey: [hospitalId, String(patientRef)], descending: true, include_docs: true, limit: lim, skip: sk,
@@ -233,7 +309,8 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date() }) 
         startkey: [hospitalId, {}], endkey: [hospitalId], descending: true, include_docs: true, limit: lim, skip: sk,
       });
     }
-    const docs = rows.map((r) => r.doc).filter(Boolean);
+    let docs = rows.map((r) => r.doc).filter(Boolean);
+    if (orderedBy) docs = docs.filter((d) => d.orderedBy && d.orderedBy.accountId === String(orderedBy));
     return status ? docs.filter((d) => d.status === status) : docs;
   };
 
@@ -243,7 +320,7 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date() }) 
     return doc;
   };
 
-  return { syncFromTransaction, syncSafe, reconcile, list, get };
+  return { syncFromTransaction, syncSafe, reconcile, list, get, backfillOrderedBy };
 };
 
-module.exports = { createOrderService, isLabTransaction, orderIdFor, fingerprintOf, buildOrder, deskIdOf, STATUS, ORDER_PREFIX };
+module.exports = { createOrderService, isLabTransaction, orderIdFor, fingerprintOf, buildOrder, deskIdOf, orderedByOf, accountCodeOf, STATUS, ORDER_PREFIX };

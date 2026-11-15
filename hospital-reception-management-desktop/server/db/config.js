@@ -151,6 +151,10 @@ const dbDoctors = openLocal("doctor")
 const dbOpds = openLocal("opds");
 const dbVisitCategories = openLocal("visitcategories");
 const dbLabTests = openLocal("labtests");
+// Laboratory (LM) SHARED CONFIGURATION: categories, tests, result templates (+ their versions), sample types, rejection
+// reasons, report/label settings. Contains NO patient data, so unlike `labtests` it IS replicated with the central HMS
+// CouchDB (`hrms_labconfig`): every installation of the hospital loads the same catalogue instead of re-entering it.
+const dbLabConfig = openLocal("labconfig");
 // Procedure / surgery catalog (name + fee) — reception picks one or types a custom on a procedure visit.
 const dbProcedures = openLocal("procedures");
 // Location hierarchy reference data (Phase 4): District -> Tehsil -> Union Council -> Village.
@@ -248,6 +252,8 @@ syncDatabase(dbVisitCategories, "visitcategories");
 // CouchDB or to other HMS computers. The LM has its own backup (server/lm/backup). Every other database
 // above and below keeps syncing exactly as before.
 // syncDatabase(dbLabTests, "labtests");
+// The laboratory CONFIGURATION (no patient data) is the opposite: it is shared. See dbLabConfig above.
+syncDatabase(dbLabConfig, "labconfig");
 syncDatabase(dbProcedures, "procedures");
 syncDatabase(dbLocations, "locations");
 syncDatabase(dbClosings, "closings");
@@ -281,6 +287,7 @@ module.exports = {
   dbOpds,
   dbVisitCategories,
   dbLabTests,
+  dbLabConfig,
   dbProcedures,
   dbLocations,
   dbClosings,

@@ -7,6 +7,7 @@ import { Checkbox } from "primereact/checkbox";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../api/lmApi";
+import { orderedByText, orderedByTitle } from "../utils/orderedBy";
 import { printLabel } from "../utils/labelHtml";
 import { ACTION_LABEL, commonTypes, isSelectable, linesNeedingReplacement, sampleActions } from "../utils/sampleHelpers";
 import { CONFIG_STATUS, LINE_STATUS, SAMPLE_STATUS } from "../utils/templateHelpers";
@@ -88,6 +89,7 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
             </div>
             <div className="text-sm text-gray-600 text-right">
               <div>Token {order.hmsTokenNumber ?? "-"} · ordered {fmt(order.orderedAt)}</div>
+              <div title={orderedByTitle(order.orderedBy)}>Ordered by <span className="font-medium">{orderedByText(order.orderedBy)}</span></div>
               <Tag value={{ received: "Received", in_progress: "In progress", cancelled: "Cancelled in HMS" }[order.status] || order.status} severity={order.status === "cancelled" ? "danger" : order.status === "in_progress" ? "warning" : "success"} />
               {order.reviewRequired && <div className="mt-1"><Tag value={`Needs review: ${order.reviewRequired.reason}`} severity="warning" /></div>}
             </div>

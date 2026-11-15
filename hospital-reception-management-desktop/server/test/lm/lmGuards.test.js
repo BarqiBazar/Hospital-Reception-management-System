@@ -23,10 +23,11 @@ test("the database handle is reachable only through lm/database/lmStore.js and t
   }
 });
 
-test("lmStore opens only dbLabTests; index.js opens dbTransactions/dbAdmin read-only for the catch-up and never writes them", () => {
+test("lmStore opens only dbLabTests and dbLabConfig; index.js opens dbTransactions/dbAdmin read-only for the catch-up and never writes them", () => {
   const store = fs.readFileSync(path.join(LM, "database/lmStore.js"), "utf8");
   assert.match(store, /\.dbLabTests/);
-  assert.ok(!/\.db(?!LabTests)[A-Z]\w+/.test(store.replace(/dbFactory/g, "")), "lmStore mentions no other database handle");
+  assert.match(store, /\.dbLabConfig/, "the shared laboratory configuration database is reached through the store too");
+  assert.ok(!/\.db(?!LabTests|LabConfig)[A-Z]\w+/.test(store.replace(/dbFactory/g, "")), "lmStore mentions no other database handle (only labtests and the shared labconfig)");
   const wiring = fs.readFileSync(path.join(LM, "index.js"), "utf8");
   assert.ok(!/config\.db(Transactions|Admin)\.(put|bulkDocs|remove|post)/.test(wiring), "HMS databases are only read");
   for (const other of ["dbPatients", "dbStaff", "dbAudit", "dbLedger", "dbClaims"]) assert.ok(!wiring.includes(other), `${other} is not used by the LM module`);
@@ -90,7 +91,7 @@ test("the lm design document view functions run in PouchDB's sandbox", async () 
   const { makeTempDb } = require("./helpers");
   const t = await makeTempDb("design");
   try {
-    await t.db.put({ _id: "lms:order:1", type: "lms_order", hospitalId: "h", hmsOrderNumber: "R1", hmsTokenNumber: "7", deskId: "d1", orderedAt: "2026-01-01", lmsCreatedAt: "2026-01-01", patient: { patientRef: "P-1" } });
+    await t.db.put({ _id: "lms:order:1", type: "lms_order", hospitalId: "h", hmsOrderNumber: "R1", hmsTokenNumber: "7", deskId: "d1", orderedAt: "2026-01-01", lmsCreatedAt: "2026-01-01", patient: { patientRef: "P-1" }, orderedBy: { accountId: "staff-1", name: "R1" } });
     await t.db.put({ _id: "lms:audit:1", type: "lms_audit", hospitalId: "h", at: "2026-01-01", lmsCreatedAt: "2026-01-01" });
     await t.db.put({ _id: "lms:evt:1", type: "lms_event", hospitalId: "h", at: "2026-01-01", lmsCreatedAt: "2026-01-01" });
     await t.db.put({ _id: "plain-doc", type: "lms_order", hospitalId: "h", hmsOrderNumber: "R2", orderedAt: "2026-01-02" });   // no lm: prefix
@@ -105,7 +106,7 @@ test("the lm design document view functions run in PouchDB's sandbox", async () 
     const counts = {};
     for (const view of Object.keys(lmDesignDoc.views)) counts[view] = (await t.db.query(`lms/${view}`, { reduce: false })).rows.length;
     assert.deepEqual(counts, {
-      byTypeAndTime: 10, ordersByToken: 1, ordersByDesk: 1, resultsByOrder: 1, resultsByStatus: 1, reportsByOrder: 1, reportsByTime: 1, ordersByTime: 1, ordersByOrderNumber: 1, ordersByPatientRef: 1, auditByTime: 1, eventsByTime: 1, opsByStatus: 0,
+      byTypeAndTime: 10, ordersByToken: 1, ordersByDesk: 1, resultsByOrder: 1, resultsByStatus: 1, reportsByOrder: 1, reportsByTime: 1, ordersByTime: 1, ordersByOrderNumber: 1, ordersByPatientRef: 1, ordersByCreator: 1, auditByTime: 1, eventsByTime: 1, opsByStatus: 0,
       configByType: 3, samplesByOrder: 2, samplesByStatus: 2, samplesByTime: 2, samplesByPatientRef: 2,
     });
   } finally { await t.cleanup(); }
