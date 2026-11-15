@@ -10,8 +10,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { code128Modules, isSampleId, SAMPLE_ID_RE } from "../src/features/lms/utils/code128.js";
-import { buildLabelHtml } from "../src/features/lms/utils/labelHtml.js";
+import { code128Modules, isSampleId, SAMPLE_ID_RE } from "../src/features/lm/utils/code128.js";
+import { buildLabelHtml } from "../src/features/lm/utils/labelHtml.js";
 
 const require = createRequire(import.meta.url);
 const { BARS } = require("jsbarcode/bin/barcodes/CODE128/constants.js");

@@ -1,0 +1,184 @@
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Button } from "primereact/button";
+import { Dialog } from "primereact/dialog";
+import { Dropdown } from "primereact/dropdown";
+import { InputText } from "primereact/inputtext";
+import { Checkbox } from "primereact/checkbox";
+import { Tag } from "primereact/tag";
+import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { lmApi, errorText } from "../api/lmApi";
+import { printLabel } from "../utils/labelHtml";
+import { ACTION_LABEL, commonTypes, isSelectable, linesNeedingReplacement, sampleActions } from "../utils/sampleHelpers";
+import { CONFIG_STATUS, LINE_STATUS, SAMPLE_STATUS } from "../utils/templateHelpers";
+
+const fmt = (iso) => { if (!iso) return ""; const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(); };
+
+/**
+ * The technician's working view of one order: patient, assigned tests with their laboratory configuration status and
+ * progress, the samples (collection and receipt are separate steps), registering a sample for one or several tests of
+ * THIS order, rejecting and replacing, and printing the Code 128 label.
+ */
+export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
+  const { showGlobalToast } = useContext(GlobalToastContext);
+  const [detail, setDetail] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState([]);              // selected line numbers
+  const [typeCode, setTypeCode] = useState("");
+  const [replace, setReplace] = useState(null);          // { sampleId } when registering a replacement
+  const [reject, setReject] = useState(null);            // { sample, reasonCode, note }
+  const [reasons, setReasons] = useState([]);
+
+  const load = useCallback(async () => {
+    if (!txId) return;
+    try { setDetail(await lmApi.orderDetail(txId)); setError(""); } catch (e) { setError(errorText(e, "Could not load this order.")); }
+  }, [txId]);
+  useEffect(() => { setDetail(null); setPicked([]); setTypeCode(""); setReplace(null); load(); }, [load]);
+  useEffect(() => { if (can.edit) lmApi.config.list("rejection-reasons").then((r) => setReasons((r.rejectionReasons || []).filter((x) => x.active))).catch(() => {}); }, [can.edit]);
+
+  const samples = detail?.samples || [];
+  const lines = detail?.lines || [];
+  const chosen = lines.filter((l) => picked.includes(l.lineNo));
+  const types = useMemo(() => (detail ? commonTypes(chosen, samples) : []), [detail, picked]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (types.length === 1) setTypeCode(types[0]); else if (!types.includes(typeCode)) setTypeCode(""); }, [types]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const typeName = (code) => { for (const l of lines) { const r = l.test?.sampleRequirements.find((q) => q.sampleTypeCode === code); if (r) return r.sampleTypeName; } return code; };
+
+  const afterChange = async () => { await load(); onChanged && onChanged(); };
+  const doPrint = async (sampleId) => {
+    try { await printLabel(await lmApi.sampleLabel(sampleId)); } catch (e) { showGlobalToast({ severity: "error", summary: "Label", detail: errorText(e, "Could not print the label."), life: 6000 }); }
+  };
+
+  const register = async (andPrint) => {
+    setBusy(true);
+    try {
+      const body = { sampleTypeCode: typeCode, lineNos: picked, ...(replace ? { replacesSampleId: replace.sampleId } : {}) };
+      const s = await lmApi.registerSample(txId, body);
+      showGlobalToast({ severity: "success", summary: "Sample registered", detail: `${s.sampleId} (${s.lines.map((l) => l.testCode).join(", ")})`, life: 4000 });
+      setPicked([]); setTypeCode(""); setReplace(null);
+      await afterChange();
+      if (andPrint) await doPrint(s.sampleId);
+    } catch (e) { showGlobalToast({ severity: "error", summary: "Cannot register sample", detail: errorText(e), life: 7000 }); } finally { setBusy(false); }
+  };
+
+  const act = async (sample, action) => {
+    setBusy(true);
+    try { await lmApi.sampleAction(sample.sampleId, action); await afterChange(); }
+    catch (e) { showGlobalToast({ severity: "error", summary: sample.sampleId, detail: errorText(e), life: 6000 }); } finally { setBusy(false); }
+  };
+
+  const doReject = async () => {
+    setBusy(true);
+    try { await lmApi.sampleAction(reject.sample.sampleId, "reject", { reasonCode: reject.reasonCode, note: reject.note }); setReject(null); await afterChange(); }
+    catch (e) { showGlobalToast({ severity: "error", summary: "Cannot reject", detail: errorText(e), life: 6000 }); } finally { setBusy(false); }
+  };
+
+  const startReplacement = (sample) => { setReplace({ sampleId: sample.sampleId }); setPicked(linesNeedingReplacement(sample, lines)); setTypeCode(sample.sampleTypeCode); };
+
+  const order = detail?.order;
+  return (
+    <Dialog header={order ? `Order ${order.hmsOrderNumber}` : "Order"} visible={!!txId} onHide={onHide} style={{ width: "92vw", maxWidth: "1100px" }}>
+      {error && <div className="p-2 rounded bg-red-50 text-red-700 text-sm mb-3">{error}</div>}
+      {!detail && !error && <div className="text-sm text-gray-500">Loading…</div>}
+      {detail && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border rounded p-3">
+            <div>
+              <div className="font-semibold text-lg">{order.patient?.name || "Walk-in"}</div>
+              <div className="text-sm text-gray-600">{order.patient?.patientRef || "no patient ID"}{order.patient?.age != null && order.patient?.age !== "" ? ` · ${order.patient.age} y` : ""}{order.patient?.gender ? ` · ${order.patient.gender}` : ""}</div>
+            </div>
+            <div className="text-sm text-gray-600 text-right">
+              <div>Token {order.hmsTokenNumber ?? "-"} · ordered {fmt(order.orderedAt)}</div>
+              <Tag value={{ received: "Received", in_progress: "In progress", cancelled: "Cancelled in HMS" }[order.status] || order.status} severity={order.status === "cancelled" ? "danger" : order.status === "in_progress" ? "warning" : "success"} />
+              {order.reviewRequired && <div className="mt-1"><Tag value={`Needs review: ${order.reviewRequired.reason}`} severity="warning" /></div>}
+            </div>
+          </div>
+
+          {!detail.canRegister && (
+            <div className="p-3 rounded bg-amber-50 text-amber-800 text-sm">
+              {order.status === "cancelled" ? "This order was cancelled in HMS. No samples can be registered." : "This is a walk-in visit. Register the patient in HMS first, then bill the test again; samples cannot be registered for a walk-in."}
+            </div>
+          )}
+
+          <div>
+            <h4 className="font-semibold mb-2">Assigned tests</h4>
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-xs text-gray-500"><th className="w-8" /><th>Test</th><th>Configuration</th><th>Needs sample</th><th>Progress</th><th>Samples</th></tr></thead>
+              <tbody>
+                {lines.map((l) => {
+                  const selectable = detail.canRegister && can.create && isSelectable(l, samples);
+                  const st = LINE_STATUS[l.lineStatus] || { label: l.lineStatus, severity: "info" };
+                  return (
+                    <tr key={l.lineNo} className="border-t">
+                      <td className="py-1"><Checkbox disabled={!selectable} checked={picked.includes(l.lineNo)} onChange={(e) => setPicked((p) => (e.checked ? [...p, l.lineNo] : p.filter((n) => n !== l.lineNo)))} /></td>
+                      <td>{l.name}{l.test && l.test.name !== l.name ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : l.test ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : null}{l.matchedBy === "name" && <span className="text-xs text-amber-700"> matched by name</span>}</td>
+                      <td><Tag value={CONFIG_STATUS[l.configStatus].label} severity={CONFIG_STATUS[l.configStatus].severity} /></td>
+                      <td className="text-xs">{l.test ? l.test.sampleRequirements.map((r) => r.sampleTypeName).join(" + ") : "-"}</td>
+                      <td><Tag value={st.label} severity={st.severity} />{l.needsRecollection && <Tag className="ml-1" value="Recollect" severity="danger" />}</td>
+                      <td className="font-mono text-xs">{(l.sampleIds || []).join(", ")}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {lines.some((l) => l.configStatus !== "configured") && <p className="text-xs text-amber-700 mt-1">A test that "needs configuration" cannot be sampled until the Administrator configures and activates it.</p>}
+          </div>
+
+          {can.create && detail.canRegister && (
+            <div className="border rounded p-3 space-y-2 bg-gray-50">
+              <h4 className="font-semibold">{replace ? `Register a replacement for ${replace.sampleId}` : "Register a sample"}</h4>
+              <p className="text-xs text-gray-500">Tick the tests this sample serves. One sample can serve several tests of this order.</p>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="min-w-[14rem]">
+                  <label className="block text-xs text-gray-500">Sample type</label>
+                  <Dropdown value={typeCode} options={types.map((t) => ({ label: typeName(t), value: t }))} onChange={(e) => setTypeCode(e.value)} disabled={!picked.length} placeholder={picked.length ? (types.length ? "Choose" : "No common sample type") : "Tick tests first"} className="w-full" />
+                </div>
+                <Button label="Register" icon="pi pi-plus" onClick={() => register(false)} disabled={busy || !picked.length || !typeCode} />
+                <Button label="Register and print label" icon="pi pi-print" onClick={() => register(true)} disabled={busy || !picked.length || !typeCode} />
+                {replace && <Button label="Cancel replacement" text onClick={() => { setReplace(null); setPicked([]); setTypeCode(""); }} />}
+              </div>
+              {picked.length > 1 && !types.length && <p className="text-xs text-amber-700">The ticked tests do not share a sample type. Tick fewer tests, or register them separately.</p>}
+            </div>
+          )}
+
+          <div>
+            <h4 className="font-semibold mb-2">Samples</h4>
+            {samples.length === 0 && <p className="text-sm text-gray-500">No samples registered for this order yet.</p>}
+            <div className="space-y-2">
+              {samples.map((s) => {
+                const st = SAMPLE_STATUS[s.status];
+                const acts = sampleActions(s, can);
+                const needsReplacement = s.status === "rejected" && linesNeedingReplacement(s, lines).length > 0;
+                return (
+                  <div key={s.sampleId} className="border rounded p-3 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2"><span className="font-mono font-semibold">{s.sampleId}</span><Tag value={st.label} severity={st.severity} /><span className="text-sm">{s.sampleTypeName}</span></div>
+                      <div className="text-xs text-gray-600">Tests: {s.lines.map((l) => l.name).join(", ")}</div>
+                      <div className="text-xs text-gray-500">Collected {fmt(s.collectedAt)} by {s.collectedBy?.name || "-"}{s.receivedAt ? ` · received ${fmt(s.receivedAt)} by ${s.receivedBy?.name || "-"}` : ""}{s.replacesSampleId ? ` · replaces ${s.replacesSampleId}` : ""}</div>
+                      {s.rejection && <div className="text-xs text-red-700">Rejected: {s.rejection.reasonName}{s.rejection.note ? ` (${s.rejection.note})` : ""}</div>}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {acts.map((a) => <Button key={a} label={ACTION_LABEL[a]} size="small" severity={a === "reject" ? "danger" : undefined} outlined={a === "reject"} disabled={busy} onClick={() => (a === "reject" ? setReject({ sample: s, reasonCode: "", note: "" }) : act(s, a))} />)}
+                      {needsReplacement && can.create && detail.canRegister && <Button label="Register replacement" size="small" icon="pi pi-refresh" onClick={() => startReplacement(s)} />}
+                      <Button label="Print label" icon="pi pi-print" size="small" text onClick={() => doPrint(s.sampleId)} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <Dialog header={`Reject ${reject?.sample?.sampleId || ""}`} visible={!!reject} onHide={() => setReject(null)} style={{ width: "28rem" }}
+        footer={<div className="flex justify-end gap-2"><Button label="Cancel" text onClick={() => setReject(null)} /><Button label="Reject sample" severity="danger" icon="pi pi-times" onClick={doReject} disabled={!reject?.reasonCode || busy} /></div>}>
+        {reject && (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-600">The tests on this sample go back to "awaiting sample" and a replacement can be registered.</p>
+            <Dropdown value={reject.reasonCode} options={reasons.map((r) => ({ label: r.name, value: r.code }))} onChange={(e) => setReject({ ...reject, reasonCode: e.value })} placeholder={reasons.length ? "Choose a reason" : "No rejection reasons set up (ask the Administrator)"} className="w-full" />
+            <InputText value={reject.note} onChange={(e) => setReject({ ...reject, note: e.target.value })} placeholder="Note (optional)" className="w-full" maxLength={300} />
+          </div>
+        )}
+      </Dialog>
+    </Dialog>
+  );
+};

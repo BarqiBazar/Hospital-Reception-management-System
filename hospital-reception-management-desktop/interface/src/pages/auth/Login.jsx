@@ -18,6 +18,10 @@ import { AUTH_CHANGED_EVENT } from "@/providers/SettingsProvider";
 //   • a username → staff             → /staff/login (the server, over the LAN)
 // Staff are differentiated server-side by staffRole (Medical Supt. / Accountant / Receptionist).
 const ADMIN_BASE = "http://localhost:8100";
+// The stand-alone Laboratory app (build identity from preload appMode). It signs in only the Super Admin and the
+// Laboratory Technician, and both reach the server at the saved/entered address (it is not necessarily this PC).
+const IS_LAB_APP = (typeof window !== "undefined" && window.electronAPI?.appMode || "").toLowerCase() === "laboratory";
+const adminBaseFor = (serverAddress) => (IS_LAB_APP ? (normalizeServer(serverAddress) || ADMIN_BASE) : ADMIN_BASE);
 
 const normalizeServer = (raw) => {
   let s = (raw || "").trim();
@@ -84,7 +88,7 @@ export default function Login() {
   }, [lock]);
 
   const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-  const baseForCurrent = () => (identifier.includes("@") ? ADMIN_BASE : (normalizeServer(server) || ADMIN_BASE));
+  const baseForCurrent = () => ((identifier.includes("@") && !IS_LAB_APP) ? ADMIN_BASE : (normalizeServer(server) || ADMIN_BASE));
 
   const handleUnlock = async () => {
     if (!window.confirm("Unlock login now instead of waiting for the timer?")) return;
@@ -186,7 +190,8 @@ export default function Login() {
   //   • Client  — a reception desk; only Receptionist / Accountant may sign in (kept private, enforced at login).
   const appMode = (window.electronAPI?.appMode || "").toLowerCase();
   const stationIsServer = appMode ? appMode === "server" : (serverStatus === "self" || !server || /localhost|127\.0\.0\.1/i.test(server));
-  const station = stationIsServer
+  const labStation = { title: "Laboratory", sub: `Laboratory app · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-flask", fg: "#6d28d9", bg: "#f5f3ff", border: "#ddd6fe", dot: "#7c3aed" };
+  const station = IS_LAB_APP ? labStation : stationIsServer
     ? { title: "Server Station", sub: "This computer hosts the system & database", icon: "pi-server", fg: "#1e40af", bg: "#eff6ff", border: "#dbe7fb", dot: "#2563eb" }
     : { title: "Reception Desk", sub: `Client · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-desktop", fg: "#15803d", bg: "#f0fdf4", border: "#bbf7d0", dot: "#16a34a" };
 
@@ -198,7 +203,7 @@ export default function Login() {
       return;
     }
     // A reception-desk client is for staff only — the Super Admin (email) signs in on the Server.
-    if (!stationIsServer && id.includes("@")) {
+    if (!stationIsServer && !IS_LAB_APP && id.includes("@")) {
       showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Super Admin sign-in is only available on the Server station." });
       return;
     }
@@ -206,9 +211,9 @@ export default function Login() {
     try {
       // Email → Super Admin (always on the server PC / localhost).
       if (id.includes("@")) {
-        const res = await axios.post(`${ADMIN_BASE}/admin/login`, { email: id, password });
+        const res = await axios.post(`${adminBaseFor(server)}/admin/login`, { email: id, password });
         const d = res?.data || {};
-        await window.electronAPI?.saveServerUrl?.(ADMIN_BASE);
+        await window.electronAPI?.saveServerUrl?.(adminBaseFor(server));
         await window.electronAPI?.saveUserData?.({
           role: d.role || "admin",
           isSuperAdmin: d.isSuperAdmin === true,
@@ -235,7 +240,11 @@ export default function Login() {
       // On a reception desk (client), only Receptionist / Accountant may sign in. The Medical
       // Superintendent (staffRole "admin") is restricted to the Server station.
       const roleOfStaff = d.staffRole || "receptionist";
-      if (!stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
+      if (IS_LAB_APP && roleOfStaff !== "lab_technician") {
+        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Laboratory Technician and the Super Admin sign in to the Laboratory app." });
+        return;
+      }
+      if (!IS_LAB_APP && !stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
         showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only Receptionist and Accountant sign in on a reception desk." });
         return;
       }

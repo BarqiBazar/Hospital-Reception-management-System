@@ -31,7 +31,7 @@ const WIPE = [
 
 const wipe = async (pouch) => {
   const all = await pouch.allDocs();
-  // Laboratory (LMS) documents (`lms:*` in the labtests database) are never wiped by this script.
+  // Laboratory (LM) documents (`lms:*` in the labtests database) are never wiped by this script.
   const dels = all.rows.filter((r) => !r.id.startsWith("_design") && !r.id.startsWith("lms:")).map((r) => ({ _id: r.id, _rev: r.value.rev, _deleted: true }));
   if (dels.length) await pouch.bulkDocs(dels);
   return dels.length;

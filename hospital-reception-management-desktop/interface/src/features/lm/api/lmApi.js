@@ -1,0 +1,131 @@
+import { apiClient } from "../../../utils/api/apiClient";
+
+/**
+ * Laboratory module API (server/lm, mounted under /lms). Every call is authenticated by the same HMS
+ * session; the server decides what the signed-in account may do.
+ */
+const enc = encodeURIComponent;
+
+export const lmApi = {
+    me: async () => (await apiClient.get("lms/me")).data,
+    dashboard: async () => (await apiClient.get("lms/dashboard")).data,
+
+    // ---- orders (received from HMS) ----
+    listOrders: async ({ orderNumber, patientRef, status, limit, skip } = {}) => {
+        const params = {};
+        if (orderNumber) params.orderNumber = orderNumber;
+        if (patientRef) params.patientRef = patientRef;
+        if (status) params.status = status;
+        if (limit) params.limit = limit;
+        if (skip) params.skip = skip;
+        return (await apiClient.get("lms/orders", { params })).data.orders || [];
+    },
+    getOrder: async (transactionId) => (await apiClient.get(`lms/orders/${enc(transactionId)}`)).data.order,
+    /** What the patient was charged and paid (read from the HMS transaction; the laboratory stores none of it). */
+    orderPayment: async (transactionId) => ((await apiClient.get(`lms/orders/${enc(transactionId)}`)).data.order || {}).payment || null,
+    /** Reception: the laboratory catalogue for Patient Registration (group, subgroup, test, code, price; prices come from Hospital Setup). */
+    registrationCatalogue: async () => (await apiClient.get("lms/catalogue/registration")).data,
+    /** Reception: which tests of an order have been submitted to the laboratory (sample workflow; independent of payment). */
+    tokenStatus: async (transactionId) => (await apiClient.get(`lms/orders/${enc(transactionId)}/token-status`)).data,
+    orderDetail: async (transactionId) => (await apiClient.get(`lms/orders/${enc(transactionId)}/detail`)).data,
+
+    // Super Admin: re-examine recent HMS laboratory transactions and create any missing orders.
+    reconcile: async (days = 7) => (await apiClient.post("lms/orders/reconcile", { days })).data,
+
+    // ---- samples ----
+    registerSample: async (transactionId, body) => (await apiClient.post(`lms/orders/${enc(transactionId)}/samples`, body)).data.sample,
+    listSamples: async ({ status, patientRef, orderNumber, limit } = {}) => {
+        const params = {};
+        if (status) params.status = status;
+        if (patientRef) params.patientRef = patientRef;
+        if (orderNumber) params.orderNumber = orderNumber;
+        if (limit) params.limit = limit;
+        return (await apiClient.get("lms/samples", { params })).data.samples || [];
+    },
+    sampleByBarcode: async (value) => (await apiClient.get(`lms/samples/by-barcode/${enc(value)}`)).data.sample,
+    sampleLabel: async (sampleId) => (await apiClient.get(`lms/samples/${enc(sampleId)}/label`)).data.label,
+    sampleAction: async (sampleId, action, body) => (await apiClient.post(`lms/samples/${enc(sampleId)}/${action}`, body || {})).data.sample,
+
+    // ---- results (Phase 4): search, open, draft, submit, corrections. A submitted result is read-only. ----
+    results: {
+        desks: async () => (await apiClient.get("lms/results/desks")).data.desks || [],
+        search: async (q) => {
+            const params = {};
+            for (const k of ["orderNumber", "patientRef", "token", "desk", "month"]) if (q && q[k]) params[k] = q[k];
+            return (await apiClient.get("lms/results/search", { params })).data.orders || [];
+        },
+        get: async (tx, line) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/result`)).data,
+        version: async (tx, line, n) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/result/versions/${n}`)).data.version,
+        check: async (tx, line, values) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/check`, { values })).data,
+        saveDraft: async (tx, line, values, expectedRev) => (await apiClient.put(`lms/orders/${enc(tx)}/lines/${line}/result/draft`, { values, expectedRev })).data,
+        submit: async (tx, line, expectedRev) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/submit`, { expectedRev })).data,
+        startCorrection: async (tx, line, reason, expectedRev) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/correction`, { reason, expectedRev })).data,
+        saveCorrection: async (tx, line, values, expectedRev) => (await apiClient.put(`lms/orders/${enc(tx)}/lines/${line}/result/correction/draft`, { values, expectedRev })).data,
+        submitCorrection: async (tx, line, expectedRev) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/correction/submit`, { expectedRev })).data,
+        discardCorrection: async (tx, line, expectedRev) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/result/correction/discard`, { expectedRev })).data,
+    },
+
+    // ---- reports (Phase 5): manual approval, PDF, delivery to reception ----
+    reports: {
+        worklist: async (q = {}) => { const params = {}; for (const k of ["stage", "orderNumber", "patientRef"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/worklist", { params })).data.rows || []; },
+        get: async (tx, line) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report`)).data,
+        approve: async (tx, line, expectedVersion, note) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/approve`, { expectedVersion, note })).data,
+        revoke: async (tx, line, reason) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/revoke`, { reason })).data,
+        generate: async (tx, line, design) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/generate`, design ? { design } : {})).data,
+        /** Outer report designs the technician may choose from, and the hospital default. */
+        designs: async () => (await apiClient.get("lms/reports/designs")).data,
+        /** The design chosen for an order (before result entry): { design, selected, needsChoice, designs, defaultDesign }. */
+        orderDesign: async (tx) => (await apiClient.get(`lms/orders/${enc(tx)}/design`)).data,
+        setOrderDesign: async (tx, design) => (await apiClient.put(`lms/orders/${enc(tx)}/design`, { design })).data,
+        /** DEMO report in a design (invented data, nothing stored). */
+        designSample: async (id) => (await apiClient.get(`lms/reports/designs/${enc(id)}/sample`, { responseType: "blob" })).data,
+        /** Preview / print copy in the chosen design, rendered from the stored result (nothing is written). */
+        preview: async (tx, line, design) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report/preview`, { params: design ? { design } : {}, responseType: "blob" })).data,
+        publish: async (tx, line) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/publish`, {})).data,
+        /** The PDF as a Blob (the file is fetched with the session token, never by a public URL). */
+        file: async (tx, line, reportNo) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report/file`, { params: reportNo ? { reportNo } : {}, responseType: "blob" })).data,
+        // reception: only published reports
+        desk: async (q = {}) => { const params = {}; for (const k of ["stage", "orderNumber", "patientRef"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk", { params })).data.reports || []; },
+        /** Reception: every test line of the matching orders with its real status (status only until the laboratory releases the report). */
+        deskSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk/search", { params })).data.rows || []; },
+        deskFile: async (tx, line) => (await apiClient.get(`lms/reports/desk/${enc(tx)}/${line}/file`, { responseType: "blob" })).data,
+        confirm: async (tx, line) => (await apiClient.post(`lms/reports/desk/${enc(tx)}/${line}/confirm`, {})).data,
+    },
+
+    // ---- configuration (read: technician + Super Admin; change: Super Admin) ----
+    config: {
+        list: async (path) => (await apiClient.get(`lms/config/${path}`)).data,
+        create: async (path, body) => (await apiClient.post(`lms/config/${path}`, body)).data,
+        update: async (path, code, body) => (await apiClient.put(`lms/config/${path}/${enc(code)}`, body)).data,
+        setActive: async (path, code, active) => (await apiClient.post(`lms/config/${path}/${enc(code)}/active`, { active })).data,
+        templateStarters: async () => (await apiClient.get("lms/config/template-starters")).data.starters,
+        templateFromStarter: async (body) => (await apiClient.post("lms/config/templates/from-starter", body)).data.template,
+        templateVersion: async (code, n) => (await apiClient.get(`lms/config/templates/${enc(code)}/versions/${n}`)).data.version,
+        label: async () => (await apiClient.get("lms/config/label")).data.label,
+        saveLabel: async (body) => (await apiClient.put("lms/config/label", body)).data.label,
+        reportSettings: async () => (await apiClient.get("lms/config/report")).data.report,
+        saveReportSettings: async (body) => (await apiClient.put("lms/config/report", body)).data.report,
+        reportDesigns: async () => (await apiClient.get("lms/config/report/designs")).data,
+        saveReportDesigns: async (body) => (await apiClient.put("lms/config/report/designs", body)).data,
+        reportDesignSample: async (id) => (await apiClient.get(`lms/config/report/designs/${enc(id)}/sample`, { responseType: "blob" })).data,
+        catalogue: async () => (await apiClient.get("lms/config/catalogue")).data,
+        setPrice: async (id, price, confirmZero = false) => (await apiClient.put(`lms/config/catalogue/${enc(id)}/price`, { price, confirmZero })).data,
+        /** Add a NEW billable test (name + price) to Hospital Setup. */
+        addCatalogueItem: async (name, price, confirmZero = false) => (await apiClient.post("lms/config/catalogue", { name, price, confirmZero })).data.item,
+    },
+
+    // ---- Super Admin: backup monitoring and control ----
+    backupStatus: async () => (await apiClient.get("lms/backup/status")).data,
+    runBackup: async () => (await apiClient.post("lms/backup/run", {})).data,
+    restoreTest: async () => (await apiClient.post("lms/backup/restore-test", {})).data,
+    restoreMissing: async () => (await apiClient.post("lms/backup/restore", { confirm: "RESTORE" })).data,
+
+    audit: async (limit = 100) => (await apiClient.get("lms/audit", { params: { limit } })).data.entries || [],
+};
+
+export const errorText = (error, fallback = "Something went wrong") => error?.response?.data?.message || error?.message || fallback;
+/** The field the server complained about (validation errors), for pointing at an input. */
+export const errorField = (error) => error?.response?.data?.details?.field || null;
+/** The structured details of a server error (e.g. the list of validation errors of a refused submission). */
+export const errorDetails = (error) => error?.response?.data?.details || null;
+export const errorCode = (error) => error?.response?.data?.code || null;

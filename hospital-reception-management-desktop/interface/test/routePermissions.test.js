@@ -114,7 +114,7 @@ test("everyone lands somewhere they can actually open", () => {
   }
 });
 
-// ---- Laboratory module (LMS) -------------------------------------------------------------------------
+// ---- Laboratory module (LM) -------------------------------------------------------------------------
 // The technician holds only the laboratory flags; every other role is refused. The server enforces the same
 // rules (these tests pin the screen guard, the navbar and the post-login redirect, which all use this map).
 const TECHNICIAN = { laborders: { view: true }, labreports: { view: true } };

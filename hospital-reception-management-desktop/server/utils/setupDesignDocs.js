@@ -54,7 +54,7 @@ const { doctorDesignDoc } = require("../designDocs/doctor.design")
 const { opdDesignDoc } = require("../designDocs/opd.design");
 const { visitCategoryDesignDoc } = require("../designDocs/visitcategory.design");
 const { labTestDesignDoc } = require("../designDocs/labtest.design");
-const { lmsDesignDoc } = require("../designDocs/lms.design");
+const { lmDesignDoc } = require("../designDocs/lm.design");
 const { procedureDesignDoc } = require("../designDocs/procedure.design");
 const { locationDesignDoc } = require("../designDocs/location.design");
 const { ledgerDesignDoc } = require("../designDocs/ledger.design");
@@ -89,7 +89,7 @@ async function setupDesignDocs() {
     { db: dbOpds, doc: opdDesignDoc },
     { db: dbVisitCategories, doc: visitCategoryDesignDoc },
     { db: dbLabTests, doc: labTestDesignDoc },
-    { db: dbLabTests, doc: lmsDesignDoc },    // Laboratory module views (additive; documents `lms:*` only)
+    { db: dbLabTests, doc: lmDesignDoc },    // Laboratory module views (additive; documents `lms:*` only)
     { db: dbProcedures, doc: procedureDesignDoc },
     { db: dbLocations, doc: locationDesignDoc },
     { db: dbLedger, doc: ledgerDesignDoc },

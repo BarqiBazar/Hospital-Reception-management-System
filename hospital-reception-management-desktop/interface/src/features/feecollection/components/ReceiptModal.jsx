@@ -1,4 +1,4 @@
-import { useRef, useContext, useState, useEffect } from "react";
+import { useRef, useContext, useState, useEffect, useMemo } from "react";
 import { Dialog } from "primereact/dialog";
 import { Button } from "primereact/button";
 import { Tag } from "primereact/tag";
@@ -11,6 +11,7 @@ import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
 import { PageSlip } from "./PageSlip";
 import { DeskPrinterPicker } from "./DeskPrinterPicker";
+import { lmApi } from "@/features/lm/api/lmApi";
 
 /**
  * Print module — CONFIGURATION-DRIVEN preview & print.
@@ -33,6 +34,17 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
   const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
   const docLabel = slipDocLabel(transaction);
 
+  // Laboratory token: the live sample-submission state (real sample workflow; independent of payment). Absent = "Not submitted".
+  const [submission, setSubmission] = useState(null);
+  useEffect(() => {
+    setSubmission(null);
+    if (!visible || !isLaboratory || !transaction?._id) return undefined;
+    let alive = true;
+    lmApi.tokenStatus(transaction._id).then((s) => { if (alive && s && Array.isArray(s.lines) && s.lines.length) setSubmission(s); }).catch(() => {});
+    return () => { alive = false; };
+  }, [visible, isLaboratory, transaction?._id]);
+  const slipTx = useMemo(() => (transaction && submission ? { ...transaction, _submission: submission } : transaction), [transaction, submission]);
+
   // The CONFIGURED format for this visit's desk (policy + allowed local override), and the
   // TEMPORARY preview format — reset to configured whenever the visit or the policy changes.
   const [configured, setConfigured] = useState("thermal");
@@ -51,7 +63,7 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
   const isTemp = previewFormat !== configured;
   const prefs = pagePrefsOf(settings);
 
-  const printSlip = () => printTransactionSlip(transaction, settings, {
+  const printSlip = () => printTransactionSlip(slipTx, settings, {
     htmlEl: viewRef.current,
     // Explicit format: the previewed format is exactly what prints. A temporary pick applies to
     // this print only; the configured default is untouched.
@@ -146,8 +158,8 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
                   exact document the page pipeline composes and prints for that selection. */}
               <div ref={viewRef} style={{ height: "100%", width: "100%" }}>
                 {isPage
-                  ? <PageSlip transaction={transaction} settings={settings} format={previewFormat} fill />
-                  : <Slip transaction={transaction} />}
+                  ? <PageSlip transaction={slipTx} settings={settings} format={previewFormat} fill />
+                  : <Slip transaction={slipTx} />}
               </div>
             </div>
           </div>

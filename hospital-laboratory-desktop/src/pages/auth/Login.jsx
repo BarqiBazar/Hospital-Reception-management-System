@@ -1,0 +1,447 @@
+import { DOONKHAV_NAME, DOONKHAV_PHONE, DOONKHAV_URL } from "@/components/common/SlipBrandFooter";
+import { useState, useEffect, useContext, useMemo } from "react";
+import { InputText } from "primereact/inputtext";
+import { Dropdown } from "primereact/dropdown";
+import { Password } from "primereact/password";
+import { Button } from "primereact/button";
+import { useNavigate } from "react-router-dom";
+import axios from "axios";
+
+import { AuthShell } from "@/components/auth/AuthShell";
+import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { resolveLandingRoute, hasAnyPermission } from "@/conf/routePermissions";
+import { clearAuthCache } from "@/utils/auth/authStore";
+import { AUTH_CHANGED_EVENT } from "@/providers/SettingsProvider";
+
+// One login form — the role comes from the credentials, not a selector:
+//   • an email  → Super Admin        → /admin/login (localhost)
+//   • a username → staff             → /staff/login (the server, over the LAN)
+// Staff are differentiated server-side by staffRole (Medical Supt. / Accountant / Receptionist).
+const ADMIN_BASE = "http://localhost:8100";
+// The stand-alone Laboratory app (build identity from preload appMode). It signs in only the Super Admin and the
+// Laboratory Technician, and both reach the server at the saved/entered address (it is not necessarily this PC).
+const IS_LAB_APP = (typeof window !== "undefined" && window.electronAPI?.appMode || "").toLowerCase() === "laboratory";
+const adminBaseFor = (serverAddress) => (IS_LAB_APP ? (normalizeServer(serverAddress) || ADMIN_BASE) : ADMIN_BASE);
+
+const normalizeServer = (raw) => {
+  let s = (raw || "").trim();
+  if (!s) return "";
+  if (!/^https?:\/\//i.test(s)) s = "http://" + s;
+  return s.replace(/\/+$/g, "");
+};
+
+export default function Login() {
+  const { showGlobalToast } = useContext(GlobalToastContext);
+  const navigate = useNavigate();
+
+  const [identifier, setIdentifier] = useState(""); // username OR email
+  const [password, setPassword] = useState("");
+  const [server, setServer] = useState("");
+  const [detecting, setDetecting] = useState(false);
+  const [serverStatus, setServerStatus] = useState("idle");
+  const [customServer, setCustomServer] = useState(false); // reveal the server-address editor
+  const [showServer, setShowServer] = useState(false);     // whole server section hidden by default
+  const [savingServer, setSavingServer] = useState(false);
+  const [discovered, setDiscovered] = useState([]); // servers found on the LAN (for the dropdown)
+  const [recents, setRecents] = useState(() => { try { return JSON.parse(localStorage.getItem("hms_recent_servers") || "[]"); } catch { return []; } });
+  const [loading, setLoading] = useState(false);
+
+  const pushRecent = (url) => {
+    const list = [url, ...recents.filter((u) => u !== url)].slice(0, 6);
+    setRecents(list);
+    try { localStorage.setItem("hms_recent_servers", JSON.stringify(list)); } catch { /* ignore */ }
+  };
+
+  // Options for the server dropdown: found on the LAN → the current one → recents → this PC.
+  const serverOptions = useMemo(() => {
+    const seen = new Set();
+    const opts = [];
+    const add = (url, tag) => {
+      const v = normalizeServer(url);
+      if (!v || seen.has(v)) return;
+      seen.add(v);
+      opts.push({ label: tag ? `${v}   ·   ${tag}` : v, value: v });
+    };
+    discovered.forEach((u) => add(u, "found"));
+    if (server) add(server, "current");
+    recents.forEach((u) => add(u, "recent"));
+    add("http://localhost:8100", "this PC");
+    return opts;
+  }, [discovered, server, recents]);
+
+  // Lockout after too many failed attempts: { until } epoch-ms. The server host is never locked; a
+  // locked desk can unlock instantly by confirming, or wait out the countdown.
+  const [lock, setLock] = useState(null);
+  const [remaining, setRemaining] = useState(0);
+  const [unlocking, setUnlocking] = useState(false);
+
+  useEffect(() => {
+    if (!lock) { setRemaining(0); return; }
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((lock.until - Date.now()) / 1000));
+      setRemaining(rem);
+      if (rem <= 0) setLock(null); // timer elapsed → allow retrying
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [lock]);
+
+  const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  const baseForCurrent = () => ((identifier.includes("@") && !IS_LAB_APP) ? ADMIN_BASE : (normalizeServer(server) || ADMIN_BASE));
+
+  const handleUnlock = async () => {
+    if (!window.confirm("Unlock login now instead of waiting for the timer?")) return;
+    setUnlocking(true);
+    try {
+      await axios.post(`${baseForCurrent()}/login/unlock`, {});
+      setLock(null);
+      showGlobalToast({ severity: "success", summary: "Unlocked", detail: "You can sign in now." });
+    } catch (err) {
+      showGlobalToast({ severity: "error", summary: "Unlock failed", detail: err?.response?.data?.message || "Could not unlock." });
+    } finally { setUnlocking(false); }
+  };
+
+  // Persist the server IP right away so the desk keeps connecting to it without re-entry. The field is
+  // hidden by default and only revealed via the toggle; saving collapses it back to the read-only view.
+  const saveServer = async () => {
+    const url = normalizeServer(server);
+    if (!url) {
+      showGlobalToast({ severity: "warn", summary: "Enter an address", detail: "Type the server IP address first." });
+      return;
+    }
+    setSavingServer(true);
+    try {
+      await window.electronAPI?.saveServerUrl?.(url);
+      setServer(url);
+      pushRecent(url);
+      setServerStatus("saved");
+      setCustomServer(false);
+      showGlobalToast({ severity: "success", summary: "Server saved", detail: `This desk will connect to ${url}` });
+    } catch {
+      showGlobalToast({ severity: "error", summary: "Could not save", detail: "Failed to save the server address." });
+    } finally {
+      setSavingServer(false);
+    }
+  };
+
+  const detect = async () => {
+    setDetecting(true);
+    setServerStatus("detecting");
+    try {
+      // Prefer the multi-server scan (fills the dropdown); fall back to the single-result discovery.
+      // When a server is found, remember it so the desk auto-connects on the next launch (zero-config).
+      const remember = async (url) => { try { await window.electronAPI?.saveServerUrl?.(url); } catch { /* ignore */ } pushRecent(url); };
+      if (window.electronAPI?.discoverServers) {
+        const r = await window.electronAPI.discoverServers();
+        const list = r?.servers || [];
+        setDiscovered(list);
+        if (list.length) { setServer(list[0]); setServerStatus("saved"); await remember(list[0]); }
+        else { setServerStatus(r?.self ? "self" : "notfound"); setCustomServer(true); setShowServer(true); }
+      } else {
+        const res = await window.electronAPI?.discoverServer?.();
+        if (res?.url) {
+          setDiscovered([res.url]);
+          setServer(res.url);
+          setServerStatus("saved");
+          await remember(res.url);
+        } else {
+          setServerStatus("notfound");
+          setCustomServer(true); setShowServer(true);
+        }
+      }
+    } catch {
+      setServerStatus("notfound");
+      setCustomServer(true); setShowServer(true);
+    } finally {
+      setDetecting(false);
+    }
+  };
+
+  // Prefer the saved server, else auto-detect on the LAN. (A Super Admin on the server PC just detects
+  // "this machine" and can ignore the field — their email login always targets localhost.)
+  useEffect(() => {
+    (async () => {
+      try {
+        const saved = await window.electronAPI?.getServerUrl?.();
+        if (saved) {
+          setServer(saved);
+          setServerStatus("saved");
+          return;
+        }
+      } catch { /* ignore */ }
+      detect();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const serverStatusUI = {
+    detecting: { text: "Scanning the network for the server…", icon: "pi pi-spin pi-spinner", color: "#6b7280" },
+    found: { text: "Server found on the network.", icon: "pi pi-check-circle", color: "#16a34a" },
+    self: { text: "This machine is the server.", icon: "pi pi-check-circle", color: "#16a34a" },
+    saved: { text: "Using the saved server.", icon: "pi pi-history", color: "#2563eb" },
+    notfound: { text: "No server found — enter the address manually.", icon: "pi pi-exclamation-triangle", color: "#d97706" },
+    idle: null,
+  }[serverStatus];
+
+  // Which station is this? Determined by the BUILD (preload appMode), not the URL — so the Server and a
+  // Reception Desk are told apart even when both run on the same machine during testing.
+  //   • Server  — hosts the backend + database; ALL roles may sign in here (Super Admin, MS, Accountant, Receptionist).
+  //   • Client  — a reception desk; only Receptionist / Accountant may sign in (kept private, enforced at login).
+  const appMode = (window.electronAPI?.appMode || "").toLowerCase();
+  const stationIsServer = appMode ? appMode === "server" : (serverStatus === "self" || !server || /localhost|127\.0\.0\.1/i.test(server));
+  const labStation = { title: "Laboratory", sub: `Laboratory app · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-flask", fg: "#6d28d9", bg: "#f5f3ff", border: "#ddd6fe", dot: "#7c3aed" };
+  const station = IS_LAB_APP ? labStation : stationIsServer
+    ? { title: "Server Station", sub: "This computer hosts the system & database", icon: "pi-server", fg: "#1e40af", bg: "#eff6ff", border: "#dbe7fb", dot: "#2563eb" }
+    : { title: "Reception Desk", sub: `Client · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-desktop", fg: "#15803d", bg: "#f0fdf4", border: "#bbf7d0", dot: "#16a34a" };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const id = identifier.trim();
+    if (!id || !password) {
+      showGlobalToast({ severity: "warn", summary: "Missing details", detail: "Enter your username/email and password." });
+      return;
+    }
+    // A reception-desk client is for staff only — the Super Admin (email) signs in on the Server.
+    if (!stationIsServer && !IS_LAB_APP && id.includes("@")) {
+      showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Super Admin sign-in is only available on the Server station." });
+      return;
+    }
+    setLoading(true);
+    try {
+      // Email → Super Admin (always on the server PC / localhost).
+      if (id.includes("@")) {
+        const res = await axios.post(`${adminBaseFor(server)}/admin/login`, { email: id, password });
+        const d = res?.data || {};
+        await window.electronAPI?.saveServerUrl?.(adminBaseFor(server));
+        await window.electronAPI?.saveUserData?.({
+          role: d.role || "admin",
+          isSuperAdmin: d.isSuperAdmin === true,
+          id: d._id || d.id || "",
+          name: d.name || "",
+          email: d.email || id || "",
+          token: d.token || "",
+        });
+        clearAuthCache();
+        // Settings (fees, patient categories) were fetched before this session existed and 401'd.
+        // Tell the provider to load them now, or the registration desk opens with no patient types
+        // until the app is reloaded.
+        window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+        showGlobalToast({ severity: "success", summary: "Welcome", detail: d.message || "Login successful" });
+        navigate("/");
+        return;
+      }
+
+      // Username → staff (Medical Superintendent / Accountant / Receptionist), over the LAN server.
+      const url = normalizeServer(server) || ADMIN_BASE;
+      await window.electronAPI?.saveServerUrl?.(url);
+      const res = await axios.post(`${url}/staff/login`, { username: id, password });
+      const d = res?.data || {};
+      // On a reception desk (client), only Receptionist / Accountant may sign in. The Medical
+      // Superintendent (staffRole "admin") is restricted to the Server station.
+      const roleOfStaff = d.staffRole || "receptionist";
+      if (IS_LAB_APP && roleOfStaff !== "lab_technician") {
+        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Laboratory Technician and the Super Admin sign in to the Laboratory app." });
+        return;
+      }
+      if (!IS_LAB_APP && !stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
+        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only Receptionist and Accountant sign in on a reception desk." });
+        return;
+      }
+      const userData = {
+        id: d.id || d._id || "",
+        token: d.token || "",
+        name: d.name || "",
+        username: d.username || id || "",
+        permissions: d.permissions || {},
+        staffRole: d.staffRole || "receptionist",
+        // OPD desk type for receptionists: general | emergency | specialist.
+        opdType: d.opdType || "",
+        department: d.department || null,
+        allowedOpds: Array.isArray(d.allowedOpds) ? d.allowedOpds : [],
+        defaultCategory: d.defaultCategory || null,
+      };
+      await window.electronAPI?.saveUserData?.(userData);
+      // The API client caches the signed-in identity for 5 minutes. Without this the NEXT request
+      // still carries the PREVIOUS session's token, the server answers 401, and the 401 handler wipes
+      // the session and bounces straight back to this screen — a successful login that "doesn't stick".
+      clearAuthCache();
+      // As above: this session's settings have not been loaded yet.
+      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+      showGlobalToast({ severity: "success", summary: "Welcome", detail: d.message || "Login successful" });
+
+      // An account with no permissions at all still lands on its role's home (a receptionist gets the
+      // registration desk), but say so plainly — actions will be refused by the server until an
+      // administrator grants access, and silently showing an inert screen is worse than a warning.
+      if (!hasAnyPermission(userData.permissions)) {
+        showGlobalToast({
+          severity: "warn",
+          summary: "No permissions granted",
+          detail: "This account has no module access yet. Ask the Super Admin to grant permissions.",
+          life: 6000,
+        });
+      }
+      navigate(resolveLandingRoute(userData.permissions, userData.staffRole));
+    } catch (error) {
+      const status = error?.response?.status;
+      // Locked out after too many failed attempts — offer confirm-to-unlock + a countdown.
+      if (status === 429) {
+        const data = error?.response?.data || {};
+        const sec = Number(data.retryAfterSec) || 900;
+        setLock({ until: Date.now() + sec * 1000 });
+        showGlobalToast({ severity: "warn", summary: "Too many attempts", detail: data.message || "Locked. Confirm to unlock now, or wait for the timer." });
+        return;
+      }
+      const detail =
+        error?.response?.data?.message ||
+        (error?.code === "ERR_NETWORK"
+          ? "Could not reach the server. Check the address and network."
+          : status === 401 ? "Invalid username/email or password." : error?.message || "Login failed.");
+      showGlobalToast({ severity: "error", summary: "Login failed", detail });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <AuthShell>
+      {/* Station badge — the one identifier we keep: Server vs Reception Desk. */}
+      <div className="mb-4 rounded-lg px-3 py-2 flex items-center gap-2.5" style={{ background: station.bg, border: `1px solid ${station.border}` }}>
+        <span className="flex items-center justify-center h-8 w-8 rounded-lg shrink-0" style={{ background: station.dot, color: "#fff" }}>
+          <i className={`pi ${station.icon}`} />
+        </span>
+        <div className="leading-tight min-w-0">
+          <div className="text-sm font-bold" style={{ color: station.fg }}>{station.title}</div>
+          <div className="text-[11px] text-gray-500 truncate">{station.sub}</div>
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        {/* Server address — only a reception desk needs it (the server itself is local). The whole
+            section is HIDDEN by default (the desk auto-connects to its saved server); a small toggle
+            reveals the current server + the editor to change it. */}
+        {!stationIsServer && (
+          <div>
+            {!showServer ? (
+              <button type="button" onClick={() => setShowServer(true)}
+                className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-blue-600 transition-colors">
+                <i className="pi pi-cog" /> Server settings <i className="pi pi-angle-down" />
+              </button>
+            ) : !customServer ? (
+              <div className="flex items-center gap-2 rounded-lg px-3 py-2" style={{ background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <i className={serverStatusUI?.icon || "pi pi-server"} style={{ color: serverStatusUI?.color || "#64748b" }} />
+                <div className="leading-tight min-w-0">
+                  <div className="text-[11px] text-gray-500">Server</div>
+                  <div className="text-sm font-semibold truncate" style={{ color: "#0f172a" }}>{normalizeServer(server) || "Not set"}</div>
+                </div>
+                <Button type="button" label="Change" icon="pi pi-pencil" size="small" text
+                  className="ml-auto whitespace-nowrap" onClick={() => setCustomServer(true)} />
+                <Button type="button" icon="pi pi-angle-up" size="small" text severity="secondary"
+                  tooltip="Hide" tooltipOptions={{ position: "top" }} onClick={() => setShowServer(false)} />
+              </div>
+            ) : (
+              <div className="rounded-lg px-3 py-3" style={{ background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                <div className="text-[11px] font-semibold text-gray-500 mb-1.5">Choose the server</div>
+                <div className="flex gap-2">
+                  <Dropdown
+                    id="server"
+                    value={server || null}
+                    options={serverOptions}
+                    onChange={(e) => setServer(e.value)}
+                    editable
+                    filter
+                    placeholder="Select a server or type its address"
+                    emptyMessage="No servers found yet — tap the Wi-Fi button to scan"
+                    className="w-full"
+                  />
+                  <Button
+                    type="button"
+                    icon={detecting ? "pi pi-spin pi-spinner" : "pi pi-wifi"}
+                    tooltip="Scan the network for servers"
+                    tooltipOptions={{ position: "bottom" }}
+                    onClick={detect}
+                    disabled={detecting}
+                    outlined
+                  />
+                </div>
+                {serverStatusUI && (
+                  <div className="flex items-center gap-2 mt-1.5 text-[11px]" style={{ color: serverStatusUI.color }}>
+                    <i className={serverStatusUI.icon} /> {serverStatusUI.text}
+                  </div>
+                )}
+                <div className="flex gap-2 mt-2">
+                  <Button type="button" label="Save" icon="pi pi-check" size="small" loading={savingServer} onClick={saveServer} />
+                  <Button type="button" label="Cancel" icon="pi pi-times" size="small" text severity="secondary" onClick={() => setCustomServer(false)} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="p-fluid flex flex-col gap-4">
+          <InputText
+            id="identifier"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+            placeholder="Username"
+            autoFocus
+            required
+          />
+          <Password
+            inputId="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            feedback={false}
+            toggleMask
+            placeholder="Password"
+            required
+          />
+        </div>
+
+        {/* Lockout panel — after too many failed attempts. Confirm to unlock now, or wait out the timer. */}
+        {lock && (
+          <div className="rounded-lg p-3" style={{ background: "#fffbeb", border: "1px solid #fcd34d" }}>
+            <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: "#92400e" }}>
+              <i className="pi pi-lock" /> Too many attempts — locked
+              <span className="ml-auto font-mono text-base" style={{ color: "#b45309" }}>{mmss(remaining)}</span>
+            </div>
+            <div className="text-[11px] mt-1" style={{ color: "#b45309" }}>Confirm to unlock now, or wait for the timer.</div>
+            <div className="flex gap-2 mt-2">
+              <Button type="button" label="Unlock" icon="pi pi-lock-open" onClick={handleUnlock} loading={unlocking} className="ml-auto" />
+            </div>
+          </div>
+        )}
+
+        <Button
+          type="submit"
+          label={lock ? `Locked · ${mmss(remaining)}` : "Sign In"}
+          icon={lock ? "pi pi-lock" : "pi pi-sign-in"}
+          className="w-full mt-1"
+          style={{ padding: "0.8rem", fontWeight: 700, fontSize: "0.95rem" }}
+          loading={loading}
+          disabled={!!lock}
+        />
+      </form>
+
+      {/* The vendor, not the individual who wrote it: this is the screen a hospital sees every
+          morning, and the name on it should be the company they hold a contract with. */}
+      <div className="mt-6 text-center leading-tight">
+        <div className="text-xs" style={{ color: "#64748b" }}>Powered by</div>
+        <button
+          type="button"
+          onClick={() => window.electronAPI?.openExternal?.(DOONKHAV_URL)}
+          className="inline-flex items-center gap-1 transition-colors"
+          style={{ fontSize: "0.8rem", fontWeight: 700, color: "#475569" }}
+          onMouseEnter={(e) => (e.currentTarget.style.color = "#2563eb")}
+          onMouseLeave={(e) => (e.currentTarget.style.color = "#475569")}
+          title="Open doonkhav.com"
+          aria-label="DoonKhav Technologies website"
+        >
+          {DOONKHAV_NAME}
+          <i className="pi pi-external-link" style={{ fontSize: "0.65rem" }} />
+        </button>
+        <div className="text-[11px]" style={{ color: "#94a3b8" }}>{DOONKHAV_PHONE} · doonkhav.com</div>
+      </div>
+    </AuthShell>
+  );
+}

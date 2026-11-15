@@ -1,4 +1,6 @@
 import { Escpos, COLS, CHAR_W, LINE_H, ascii, wrap } from "@/utils/escpos";
+import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
+import { submissionSummary } from "@/utils/submissionSummary";
 import { DOONKHAV_NAME, DOONKHAV_PHONE } from "@/components/common/SlipBrandFooter";
 import { detailBandRaster, bandTextCols, headerBandRaster } from "@/utils/escposRaster";
 
@@ -311,7 +313,9 @@ export const erSheetEscpos = (t, settings, options) => {
   return footer(p, settings).build();
 };
 
-/** LABORATORY RECEIPT — ordered test names only, no results and no prices on the patient copy. */
+const money = (n) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+/** LABORATORY RECEIPT — ordered tests with the price charged for each, the payment summary and the laboratory status at issue. No results. */
 export const labReceiptEscpos = (t, settings, options) => {
   const opts = { ...LAYOUT, ...(options || {}) };
   const p = new Escpos();
@@ -331,12 +335,38 @@ export const labReceiptEscpos = (t, settings, options) => {
   } else {
     tests.forEach((x, i) => {
       const num = `${i + 1}.`.padEnd(4, " ");
-      const parts = wrap(`${x?.name ?? ""}`, COLS - 4);
-      p.text(num + (parts[0] || ""));
+      const price = money(x?.price);
+      const parts = wrap(`${x?.name ?? ""}`, COLS - 4 - price.length - 1);
+      p.text(num + (parts[0] || "").padEnd(COLS - 4 - price.length) + price);
       parts.slice(1).forEach((l) => p.text("    " + l));
     });
+    const pay = paymentSummary(t);
+    if (pay) {
+      p.ruleOnce("-");
+      const kv = (k, v) => p.text(`${k}`.padEnd(Math.max(1, COLS - v.length)) + v);
+      kv("Total charges (PKR)", money(pay.totalCharges)); kv("Discount", money(pay.discount));
+      p.bold(true); kv("Net payable", money(pay.netPayable)); p.bold(false);
+      if (pay.coveredByProgramme > 0) kv("Covered by Health Card", money(pay.coveredByProgramme));
+      kv("Amount paid", money(pay.amountPaid));
+      p.bold(true); kv("Remaining balance", money(pay.outstanding)); p.bold(false);
+      kv("Payment status", ascii(PAYMENT_LABELS[pay.status] || pay.status).toUpperCase());
+      if (pay.receivedBy) p.text(`Received by: ${ascii(pay.receivedBy)}`);
+    }
   }
 
+  if (tests.length) {
+    const sub = submissionSummary(tests, t._submission);
+    const kv2 = (k, v) => p.text(`${k}`.padEnd(Math.max(1, COLS - v.length)) + v);
+    for (const [title, list, value] of [["SUBMITTED TESTS", sub.submitted, sub.submittedValue], ["NON-SUBMITTED TESTS", sub.notSubmitted, sub.notSubmittedValue]]) {
+      p.ruleOnce("-").bold(true).text(`${title} (${list.length})`).bold(false);
+      if (!list.length) p.text("  none");
+      list.forEach((x) => { const price = money(x.price); const parts = wrap(`${x.name}`, COLS - price.length - 1); p.text((parts[0] || "").padEnd(COLS - price.length) + price); parts.slice(1).forEach((l) => p.text("  " + l)); });
+      kv2("Total value", money(value));
+    }
+    p.ruleOnce("-");
+    kv2("Total tests", String(sub.totalTests)); kv2("Submitted / Not submitted", `${sub.submittedCount} / ${sub.notSubmittedCount}`);
+    if (!sub.live) p.text("(status at issue)");
+  }
   p.center().font(1).text("results collected at the laboratory").font(0).left();
 
   return footer(p, settings).build();

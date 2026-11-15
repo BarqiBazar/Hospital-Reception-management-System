@@ -1,0 +1,270 @@
+/**
+ * @module LM/Config/Tests
+ *
+ * Laboratory test definitions `lms:test:<CODE>`: the laboratory side of a test that HMS bills. A definition links to
+ * exactly ONE HMS Hospital Setup catalogue item (`hmsTestId`, one-to-one, immutable) and carries: category, the
+ * sample type(s) it needs, the template it uses (pinned to a template VERSION) and, per template field, the
+ * test-specific settings (label, unit, precision, options, validation limits, age/gender reference ranges).
+ *
+ * Prices are NOT stored here (or anywhere in LM): they are read from HMS Hospital Setup. Nothing medical is
+ * preloaded: every value is entered by the Super Admin.
+ *
+ * Versioning: every content change writes an immutable `lms:testver:<CODE>:<n>`, so submitted results (Phase 4)
+ * can cite the exact configuration used. Activation requires a complete, valid configuration; a draft (inactive)
+ * test may be incomplete.
+ */
+const { LmError } = require("../common/errors");
+const { normalizeCode, str, bool, int, num, isObj, head, touch, bad, sameJson } = require("./common");
+const { validateReferenceRanges } = require("./referenceRanges");
+const { fieldsOf } = require("./templates");
+
+const TYPE = "lms_test";
+const VERSION_TYPE = "lms_test_version";
+const NUMERIC_TYPES = ["numeric", "decimal", "percentage"];
+const MAX_SAMPLE_REQUIREMENTS = 5;
+
+const norm = (s) => String(s || "").trim().toLowerCase();
+
+/** Validate the settings of ONE template field for this test. `complete` = required for activation. */
+const validateFieldConfig = (tplField, raw, { complete }) => {
+  const at = `fieldConfig.${tplField.code}`;
+  const cfg = raw === undefined || raw === null ? {} : raw;
+  if (!isObj(cfg)) throw bad(at, "Field settings must be an object.");
+  const out = {};
+  const label = str(cfg.label, `${at}.label`, { required: false, max: 120 });
+  if (label) out.label = label;
+  const refText = str(cfg.referenceText, `${at}.referenceText`, { required: false, max: 200 });
+  if (refText) out.referenceText = refText;
+  const numeric = NUMERIC_TYPES.includes(tplField.type);
+
+  if (numeric) {
+    const unit = str(cfg.unit, `${at}.unit`, { required: false, max: 20 });
+    if (unit) out.unit = unit;
+    if (tplField.type === "numeric") {
+      if (cfg.precision !== undefined && cfg.precision !== 0) throw bad(`${at}.precision`, "A whole-number field has no decimals (precision 0). Use a decimal field for decimals.");
+      out.precision = 0;
+    } else if (cfg.precision !== undefined) {
+      out.precision = int(cfg.precision, `${at}.precision`, { min: tplField.type === "decimal" ? 1 : 0, max: 10 });
+    } else if (complete) {
+      throw bad(`${at}.precision`, `Field ${tplField.code} needs its number of decimal places.`);
+    }
+    if (cfg.validation !== undefined && cfg.validation !== null) {
+      if (!isObj(cfg.validation)) throw bad(`${at}.validation`, "Validation limits must be an object.");
+      const v = {};
+      for (const k of ["min", "max"]) if (cfg.validation[k] !== undefined && cfg.validation[k] !== null && cfg.validation[k] !== "") v[k] = num(cfg.validation[k], `${at}.validation.${k}`);
+      if (v.min !== undefined && v.max !== undefined && v.min > v.max) throw bad(`${at}.validation.max`, "The maximum must not be below the minimum.");
+      if (tplField.type === "percentage" && ((v.min !== undefined && v.min < 0) || (v.max !== undefined && v.max > 100))) throw bad(`${at}.validation`, "A percentage must stay between 0 and 100.");
+      if (Object.keys(v).length) out.validation = v;
+    }
+  } else if (cfg.unit || cfg.precision !== undefined || cfg.validation) {
+    throw bad(at, `Unit, precision and validation limits apply to numeric fields only (${tplField.code} is ${tplField.type}).`);
+  }
+
+  if (tplField.type === "text") {
+    if (cfg.maxLength !== undefined && cfg.maxLength !== null) out.maxLength = int(cfg.maxLength, `${at}.maxLength`, { min: 1, max: 2000 });
+  } else if (cfg.maxLength !== undefined) {
+    throw bad(`${at}.maxLength`, "Maximum length applies to text fields only.");
+  }
+
+  if (tplField.type === "dropdown" || tplField.type === "multiselect") {
+    const opts = cfg.options === undefined ? [] : cfg.options;
+    if (!Array.isArray(opts)) throw bad(`${at}.options`, "Options must be a list.");
+    const clean = opts.map((o, i) => str(o, `${at}.options[${i + 1}]`, { max: 100 }));
+    if (new Set(clean.map(norm)).size !== clean.length) throw bad(`${at}.options`, "Options must be different from each other.");
+    if (clean.length > 50) throw bad(`${at}.options`, "At most 50 options.");
+    if (complete && clean.length < 1) throw bad(`${at}.options`, `Field ${tplField.code} needs at least one option.`);
+    if (clean.length) out.options = clean;
+  } else if (cfg.options !== undefined && !(Array.isArray(cfg.options) && cfg.options.length === 0)) {
+    throw bad(`${at}.options`, "Options apply to dropdown and multi-select fields only.");
+  }
+
+  const ranges = validateReferenceRanges(cfg.referenceRanges, `${at}.referenceRanges`, { numeric });
+  if (ranges.length) out.referenceRanges = ranges;
+  return out;
+};
+
+const createTestService = ({ store, audit, categories, sampleTypes, templates, fetchCatalogue, now = () => new Date() }) => {
+  const idFor = (code) => `lms:test:${code}`;
+  const verIdFor = (code, n) => `lms:testver:${code}:${n}`;
+
+  const list = async (hospitalId, { includeInactive = true } = {}) => {
+    const rows = await store.query("configByType", { startkey: [hospitalId, TYPE], endkey: [hospitalId, TYPE, {}], include_docs: true });
+    const docs = rows.map((r) => r.doc).filter(Boolean);
+    return includeInactive ? docs : docs.filter((d) => d.active);
+  };
+
+  const get = async (hospitalId, rawCode) => {
+    const doc = await store.get(idFor(normalizeCode(rawCode)));
+    return doc && doc.type === TYPE && doc.hospitalId === hospitalId ? doc : null;
+  };
+
+  const getVersion = async (hospitalId, rawCode, n) => {
+    const v = await store.get(verIdFor(normalizeCode(rawCode), n));
+    return v && v.hospitalId === hospitalId ? v : null;
+  };
+
+  /** The definition for an HMS order line: by the stable catalogue id, or (old lines without an id) by exact name. */
+  const resolveForLine = async (hospitalId, line) => {
+    const all = await list(hospitalId);
+    if (line && line.hmsTestId) {
+      const t = all.find((x) => x.hmsTestId === line.hmsTestId);
+      return t ? { test: t, matchedBy: "id" } : null;
+    }
+    const name = norm(line && line.name);
+    const t = name ? all.find((x) => norm(x.hmsTestName) === name) : null;
+    return t ? { test: t, matchedBy: "name" } : null;
+  };
+
+  const countActive = async (hospitalId, pred) => (await list(hospitalId, { includeInactive: false })).filter(pred).length;
+  const countActiveInCategory = (h, code) => countActive(h, (t) => t.categoryCode === code);
+  const countActiveUsingTemplate = (h, code) => countActive(h, (t) => t.templateCode === code);
+  const countActiveUsingSampleType = (h, code) => countActive(h, (t) => (t.sampleRequirements || []).some((r) => r.sampleTypeCode === code));
+
+  /** Build the clean content of a test from `input` (merged over `base`), validating it. */
+  const buildContent = async (hospitalId, base, input, { wantActive }) => {
+    const pick = (k) => (input[k] !== undefined ? input[k] : base[k]);
+    const content = {};
+    content.name = str(pick("name"), "name", { max: 120 });
+    content.description = str(pick("description"), "description", { required: false, max: 300 });
+    // Optional laboratory details. A key is stored only when it has a value, so re-saving an older test changes nothing.
+    for (const [k, max] of [["container", 200], ["collectionInstructions", 600], ["processingMethod", 300]]) {
+      const v = str(pick(k), k, { required: false, max });
+      if (v) content[k] = v;
+    }
+    const tat = pick("turnaroundHours");
+    if (tat !== undefined && tat !== null && tat !== "") content.turnaroundHours = int(tat, "turnaroundHours", { min: 1, max: 2160 });
+
+    const categoryCode = pick("categoryCode") ? normalizeCode(pick("categoryCode"), "categoryCode") : null;
+    if (!categoryCode) throw bad("categoryCode", "Choose a category.");
+    const cat = await categories.get(hospitalId, categoryCode);
+    if (!cat) throw bad("categoryCode", `Category ${categoryCode} does not exist.`);
+    if (!cat.active && categoryCode !== base.categoryCode) throw bad("categoryCode", `Category ${categoryCode} is inactive.`);
+    content.categoryCode = categoryCode;
+
+    const reqsIn = pick("sampleRequirements") === undefined ? [] : pick("sampleRequirements");
+    if (!Array.isArray(reqsIn) || reqsIn.length > MAX_SAMPLE_REQUIREMENTS) throw bad("sampleRequirements", `Sample requirements must be a list of at most ${MAX_SAMPLE_REQUIREMENTS}.`);
+    const seen = new Set();
+    content.sampleRequirements = [];
+    for (const [i, r] of reqsIn.entries()) {
+      const code = normalizeCode(isObj(r) ? r.sampleTypeCode : r, `sampleRequirements[${i + 1}]`);
+      if (seen.has(code)) throw bad("sampleRequirements", `Sample type ${code} is listed twice.`);
+      seen.add(code);
+      const st = await sampleTypes.get(hospitalId, code);
+      if (!st) throw bad("sampleRequirements", `Sample type ${code} does not exist.`);
+      if (!st.active && !(base.sampleRequirements || []).some((x) => x.sampleTypeCode === code)) throw bad("sampleRequirements", `Sample type ${code} is inactive.`);
+      content.sampleRequirements.push({ sampleTypeCode: code });
+    }
+
+    const templateCode = pick("templateCode") ? normalizeCode(pick("templateCode"), "templateCode") : null;
+    content.templateCode = templateCode;
+    content.templateVersion = null;
+    let tplFields = [];
+    if (templateCode) {
+      const tpl = await templates.get(hospitalId, templateCode);
+      if (!tpl) throw bad("templateCode", `Template ${templateCode} does not exist.`);
+      const sameAsBase = templateCode === base.templateCode;
+      if (!tpl.active && !sameAsBase) throw bad("templateCode", `Template ${templateCode} is inactive.`);
+      // The pinned version only moves when the caller asks for another one (or picks a different template).
+      let version;
+      if (input.templateVersion !== undefined && input.templateVersion !== null) version = input.templateVersion;
+      else if (sameAsBase && base.templateVersion) version = base.templateVersion;
+      else version = tpl.version;
+      version = int(version, "templateVersion", { min: 1, max: tpl.version });
+      const tv = await templates.getVersion(hospitalId, templateCode, version);
+      if (!tv) throw bad("templateVersion", `Template ${templateCode} has no version ${version}.`);
+      content.templateVersion = version;
+      tplFields = fieldsOf(tv.definition);
+    }
+
+    const cfgIn = pick("fieldConfig") === undefined || pick("fieldConfig") === null ? {} : pick("fieldConfig");
+    if (!isObj(cfgIn)) throw bad("fieldConfig", "Field settings must be an object keyed by field code.");
+    const known = new Set(tplFields.map((f) => f.code));
+    for (const k of Object.keys(cfgIn)) if (!known.has(k)) throw bad(`fieldConfig.${k}`, tplFields.length ? `The template has no field ${k}.` : "Choose a template before entering field settings.");
+    content.fieldConfig = {};
+    for (const f of tplFields) {
+      const clean = validateFieldConfig(f, cfgIn[f.code], { complete: wantActive });
+      if (Object.keys(clean).length) content.fieldConfig[f.code] = clean;
+    }
+
+    if (wantActive) {
+      if (!content.sampleRequirements.length) throw bad("sampleRequirements", "An active test needs at least one sample type.");
+      if (!templateCode) throw bad("templateCode", "An active test needs a result template.");
+    }
+    return content;
+  };
+
+  const CONTENT_KEYS = ["name", "description", "container", "collectionInstructions", "processingMethod", "turnaroundHours", "categoryCode", "sampleRequirements", "templateCode", "templateVersion", "fieldConfig"];
+  const OPTIONAL_KEYS = ["container", "collectionInstructions", "processingMethod", "turnaroundHours"];
+  const contentOf = (d) => Object.fromEntries(CONTENT_KEYS.map((k) => [k, d[k]]));
+
+  const writeVersion = async ({ hospitalId, user, doc }) => {
+    const v = {
+      ...head({ id: verIdFor(doc.code, doc.version), type: VERSION_TYPE, hospitalId, nowIso: now().toISOString(), user }),
+      code: doc.code, version: doc.version, hmsTestId: doc.hmsTestId, hmsTestName: doc.hmsTestName, ...contentOf(doc),
+    };
+    try { await store.create(v); } catch (e) { if (!(e instanceof LmError && e.code === "LMS_DUPLICATE")) throw e; }
+  };
+
+  const catalogueItem = async (hospitalId, hmsTestId) => {
+    const items = await fetchCatalogue(hospitalId);
+    return items.find((i) => i.id === hmsTestId) || null;
+  };
+
+  const create = async ({ hospitalId, user, body }) => {
+    const code = normalizeCode(body && body.code);
+    const hmsTestId = str(body.hmsTestId, "hmsTestId", { max: 200 });
+    const item = await catalogueItem(hospitalId, hmsTestId);
+    if (!item) throw bad("hmsTestId", "That test is not in Hospital Setup. Add it there first (with its price), then configure it here.");
+    const existing = (await list(hospitalId)).find((t) => t.hmsTestId === hmsTestId);
+    if (existing) throw new LmError("LMS_ALREADY_MAPPED", `That Hospital Setup test is already configured as ${existing.code}.`, 409, { field: "hmsTestId" });
+    const wantActive = bool(body.active, "active", false);
+    const content = await buildContent(hospitalId, {}, body, { wantActive });
+    const doc = {
+      ...head({ id: idFor(code), type: TYPE, hospitalId, nowIso: now().toISOString(), user }),
+      code, hmsTestId, hmsTestName: item.name, ...content, active: wantActive, version: 1,
+    };
+    if (body.source === "starter") doc.source = "starter";      // starter/demo data marker (never changed afterwards)
+    try { await store.create(doc); } catch (e) {
+      if (e instanceof LmError && e.code === "LMS_DUPLICATE") throw new LmError("LMS_CODE_EXISTS", `Test code ${code} already exists.`, 409, { field: "code" });
+      throw e;
+    }
+    await writeVersion({ hospitalId, user, doc });
+    await audit.record({ hospitalId, user, action: "test.create", target: { type: TYPE, id: code, ref: doc.name }, detail: { version: 1, active: doc.active } });
+    return doc;
+  };
+
+  const update = async ({ hospitalId, user, code: rawCode, body }) => {
+    const code = normalizeCode(rawCode);
+    const current = await get(hospitalId, code);
+    if (!current) throw new LmError("LMS_NOT_FOUND", "Test not found.", 404);
+    if (body.hmsTestId !== undefined && body.hmsTestId !== current.hmsTestId) throw bad("hmsTestId", "The Hospital Setup link cannot be changed. Deactivate this test and create a new one.");
+    if (body.expectedVersion !== undefined && body.expectedVersion !== current.version) throw new LmError("LMS_VERSION_CONFLICT", "The test was changed by someone else. Reload it and try again.", 409);
+    const wantActive = body.active !== undefined ? bool(body.active, "active", current.active) : current.active;
+    const content = await buildContent(hospitalId, current, body, { wantActive });
+    const item = await catalogueItem(hospitalId, current.hmsTestId);
+    const changed = !sameJson(content, contentOf(current));
+    let bumped = false;
+    const { doc } = await store.update(idFor(code), (d) => {
+      if (body.expectedVersion !== undefined && d.version !== body.expectedVersion) throw new LmError("LMS_VERSION_CONFLICT", "The test was changed by someone else. Reload it and try again.", 409);
+      for (const k of OPTIONAL_KEYS) delete d[k];             // an optional detail that was cleared must disappear
+      Object.assign(d, content);
+      d.active = wantActive;
+      if (item) d.hmsTestName = item.name;
+      if (changed) { d.version += 1; bumped = true; }
+      return touch(d, { nowIso: now().toISOString(), user });
+    });
+    if (bumped) await writeVersion({ hospitalId, user, doc });
+    await audit.record({ hospitalId, user, action: "test.update", target: { type: TYPE, id: code, ref: doc.name }, detail: { version: doc.version, contentChanged: bumped, active: doc.active } });
+    return doc;
+  };
+
+  const setActive = async ({ hospitalId, user, code: rawCode, active }) => {
+    const flag = bool(active, "active", undefined);
+    if (flag === undefined) throw bad("active", "active is required.");
+    return update({ hospitalId, user, code: rawCode, body: { active: flag } });
+  };
+
+  return { list, get, getVersion, create, update, setActive, resolveForLine, countActiveInCategory, countActiveUsingTemplate, countActiveUsingSampleType, validateFieldConfig, NUMERIC_TYPES };
+};
+
+module.exports = { createTestService, validateFieldConfig };

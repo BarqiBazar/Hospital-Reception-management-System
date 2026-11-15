@@ -3,7 +3,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RESULT_STATUS, changedFields, currentMonthUtc, groupMessages, isDirty, lineAction, normalizeValues, submitReview, validateTokenInputs, valuesEqual } from "../src/features/lms/utils/resultHelpers.js";
+import { RESULT_STATUS, changedFields, currentMonthUtc, groupMessages, isDirty, lineAction, normalizeValues, submitReview, validateTokenInputs, valuesEqual } from "../src/features/lm/utils/resultHelpers.js";
 
 // ---- token search: all three parts, UTC month -------------------------------------------------------------------------
 test("the current month is UTC year-month (the basis HMS numbers tokens on)", () => {
@@ -90,4 +90,15 @@ test("the submit review speaks neutrally about reference-range deviations and ne
   assert.match(submitReview({ warnings: [{}, {}] }).summary, /^2 values are outside the reference range/);
   assert.equal(submitReview({ warnings: [{}], notices: [{}, {}] }).noticeCount, 2);
   for (const n of [0, 1, 5]) assert.ok(!/(abnormal|disease|critical|high risk)/i.test(submitReview({ warnings: Array.from({ length: n }, () => ({})) }).summary));
+});
+
+import { flagOf as flagOfEval, groupMessages as groupMsgs } from "../src/features/lm/utils/resultHelpers.js";
+test("result flags: H / L / Normal / CRITICAL per field, from the server's evaluation", () => {
+  const m = groupMsgs({ evaluations: [
+    { fieldCode: "A", outcome: "above", flag: "H" }, { fieldCode: "B", outcome: "below" }, { fieldCode: "C", outcome: "within", flag: "N" },
+    { fieldCode: "D", outcome: "critical_above", flag: "H", critical: true }, { fieldCode: "E", outcome: "no_range" } ] });
+  assert.equal(m.A.flag.text, "H"); assert.equal(m.B.flag.text, "L"); assert.equal(m.C.flag.text, "Normal");
+  assert.equal(m.D.flag.text, "CRITICAL H"); assert.equal(m.D.flag.critical, true);
+  assert.equal(m.E, undefined, "no configured range: no flag is shown");
+  assert.equal(flagOfEval(null), null);
 });

@@ -15,9 +15,9 @@ const backup = require("../utils/backup");
 const syncTracker = require("../utils/syncTracker");
 const envConfig = require("../utils/envConfig");
 const bootstrap = require("../utils/bootstrap");
-// Laboratory (LMS) documents live in the `labtests` database but are handled by the LMS module's own backup,
+// Laboratory (LM) documents live in the `labtests` database but are handled by the LM module's own backup,
 // restore and protection. These HMS tools must never export, overwrite, push or wipe them.
-const { withoutLmsDocs, isLmsDocId, cloudPushOptions } = require("../lms/database/exclusions");
+const { withoutLmDocs, isLmDocId, cloudPushOptions } = require("../lm/database/exclusions");
 
 // System administration (Super Admin surface, Phase 11). Backup/restore covers the HRMS core
 // data databases (the legacy pharmacy plumbing DBs are intentionally excluded — Phase 10b removes them).
@@ -139,17 +139,17 @@ const getReadiness = async (req, res) => {
         "Hospital Setup → identity & branding");
     } catch (e) { add("identity", "Hospital identity set", "warn", "Could not verify."); }
 
-    // 7) Laboratory (LMS) backup: records + PDF files, integrity check and restore test
+    // 7) Laboratory (LM) backup: records + PDF files, integrity check and restore test
     try {
-      const lms = require("../lms").getServices();
-      if (lms) {
-        const o = lms.backup.getOverview();
+      const lm = require("../lm").getServices();
+      if (lm) {
+        const o = lm.backup.getOverview();
         const failed = (o.status.lastVerify && !o.status.lastVerify.ok) || (o.status.lastRestoreTest && !o.status.lastRestoreTest.ok);
-        add("lmsbackup", "Laboratory (LMS) backup", o.healthy ? "ok" : failed ? "fail" : "warn",
+        add("lmsbackup", "Laboratory (LM) backup", o.healthy ? "ok" : failed ? "fail" : "warn",
           o.healthy ? `Last backup ${o.status.lastBackupAt}; restore test passed.` : o.warnings.join(" "),
           "Laboratory -> Backup status (or System -> backup folder)");
       }
-    } catch (e) { add("lmsbackup", "Laboratory (LMS) backup", "warn", "Could not verify."); }
+    } catch (e) { add("lmsbackup", "Laboratory (LM) backup", "warn", "Could not verify."); }
 
     const fails = checks.filter((c) => c.status === "fail").length;
     const warns = checks.filter((c) => c.status === "warn").length;
@@ -169,7 +169,7 @@ const getBackup = async (req, res) => {
     for (const [name, db] of Object.entries(CORE_DBS)) {
       const result = await db.allDocs({ include_docs: true });
       // Exclude CouchDB design documents; keep everything else.
-      data[name] = withoutLmsDocs(result.rows
+      data[name] = withoutLmDocs(result.rows
         .map((r) => r.doc)
         .filter((d) => d && !String(d._id).startsWith("_design/")));
     }
@@ -203,8 +203,8 @@ const restoreBackup = async (req, res) => {
       for (const doc of docs) {
         if (!doc || !doc._id || String(doc._id).startsWith("_design/")) continue;
         // This restore overwrites without a revision check, so it must never touch laboratory data: an old
-        // HMS backup could silently replace newer results. LMS data is restored only by the LMS restore.
-        if (isLmsDocId(doc._id)) continue;
+        // HMS backup could silently replace newer results. LM data is restored only by the LM restore.
+        if (isLmDocId(doc._id)) continue;
         try {
           // Upsert: preserve the current _rev if the doc already exists, else insert fresh.
           const clean = { ...doc };
@@ -371,7 +371,7 @@ const resetLocalDatabase = async (req, res) => {
     for (const [name, db] of Object.entries(CORE_DBS)) {
       const all = await db.allDocs();
       const dels = all.rows
-        .filter((r) => !String(r.id).startsWith("_design/") && !isLmsDocId(r.id))   // never wipe laboratory data
+        .filter((r) => !String(r.id).startsWith("_design/") && !isLmDocId(r.id))   // never wipe laboratory data
         .map((r) => ({ _id: r.id, _rev: r.value.rev, _deleted: true }));
       if (dels.length) await db.bulkDocs(dels);
       wiped[name] = dels.length;
@@ -420,7 +420,7 @@ const syncCloud = async (req, res) => {
     for (const [name, localDB] of Object.entries(CORE_DBS)) {
       const target = `${base}/hrms_${name}`;
       try {
-        // `labtests` also holds laboratory (LMS) documents, which must not leave the Server PC.
+        // `labtests` also holds laboratory (LM) documents, which must not leave the Server PC.
         const r = await localDB.replicate.to(target, name === "labtests" ? cloudPushOptions({ create_target: true }) : { create_target: true });
         summary[name] = r?.ok ? (r?.docs_written ?? "ok") : "failed";
       } catch (e) {

@@ -27,6 +27,9 @@ import { DeskPrinterPicker } from "./DeskPrinterPicker";
 import { OutDoorTicket } from "./OutDoorTicket";
 import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
+import { LabTestPicker } from "@/features/lm/components/LabTestPicker";
+import { lmApi } from "@/features/lm/api/lmApi";
+import { rowsOrFallback } from "@/features/lm/utils/registrationCatalogue";
 import { PatientRecordPanel } from "./PatientRecordPanel";
 import { patientApi } from "@/features/patients/api/patientApi";
 import { newRequestId } from "@/utils/idempotency";
@@ -163,7 +166,16 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   // this session on the preview toolbar without changing the saved policy.
   const [configuredFormat, setConfiguredFormat] = useState("thermal");
   const [deskFormat, setDeskFormat] = useState("thermal");
-  const [testSearch, setTestSearch] = useState("");        // search within the lab-tests box
+  const [catalogueRows, setCatalogueRows] = useState(null);   // laboratory catalogue (group / subgroup / code), null until loaded
+  const [testSearch, setTestSearch] = useState("");
+  // The laboratory catalogue (groups, subgroups, codes, active state) is read live from Laboratory Configuration; reloaded whenever the
+  // Hospital Setup test list changes. If it cannot be loaded the picker falls back to the flat Hospital Setup list.
+  useEffect(() => {
+    if (!isLaboratory) return undefined;
+    let alive = true;
+    lmApi.registrationCatalogue().then((c) => { if (alive) setCatalogueRows(c.tests || []); }).catch(() => { if (alive) setCatalogueRows(null); });
+    return () => { alive = false; };
+  }, [isLaboratory, settings?.labTests]);        // search within the lab-tests box
   const [specSearch, setSpecSearch] = useState("");        // search within the specialty box
   const nameRef = useRef(null);
   const formRef = useRef(null);
@@ -303,6 +315,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   // Declared AFTER selectedTests on purpose: reading it above its own declaration is a temporal-dead-zone
   // crash, and it only fires on the Laboratory desk, which is the one place the value is not constant.
   const hasServiceChoice = isSpecialist ? !!form.specialtyName : isLaboratory ? selectedTests.length > 0 : true;
+  const pickerRows = rowsOrFallback(catalogueRows, labTests);
   const labFiltered = labTests.filter((t) => !testSearch.trim() || (t.name || "").toLowerCase().includes(testSearch.trim().toLowerCase()));
   const toggleTest = (name) => set({ tests: (form.tests || []).includes(name) ? form.tests.filter((x) => x !== name) : [...(form.tests || []), name] });
   const specFiltered = specialtyTypes.filter((x) => !specSearch.trim() || (x.name || "").toLowerCase().includes(specSearch.trim().toLowerCase()));
@@ -1563,55 +1576,41 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               {isLaboratory && (
                 <div className={`flex flex-col gap-1.5 ${fFull}`}>
                   <label className={label}>Tests * <span className="text-gray-400 font-normal">— prices set by the Super Admin</span></label>
-                  {/* Fixed scrollable box: top search bar + a checkable, scrollable list of tests. */}
-                  <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
-                    <div className="p-2 flex items-center gap-2" style={{ borderBottom: "1px solid #eef2f6", background: "#f8fafc" }}>
-                      <IconField iconPosition="left" className="flex-1">
-                        <InputIcon className="pi pi-search" />
-                        <InputText value={testSearch} onChange={(e) => setTestSearch(e.target.value)} placeholder="Search tests…" className="w-full" />
-                      </IconField>
-                      <span className="text-xs font-semibold text-gray-500 shrink-0 whitespace-nowrap">{selectedTests.length} selected</span>
-                    </div>
-                    <div className="overflow-y-auto" style={{ maxHeight: "15rem" }}>
-                      {labTests.length === 0 ? (
-                        <div className="p-3 text-sm text-gray-400">No tests configured — the Super Admin adds them in Hospital Setup.</div>
-                      ) : labFiltered.length === 0 ? (
-                        <div className="p-3 text-sm text-gray-400">No tests match “{testSearch}”.</div>
-                      ) : (
-                        labFiltered.map((tst) => {
-                          const on = (form.tests || []).includes(tst.name);
-                          // What THIS patient pays for THIS test — the category rule, or an exception
-                          // the Super Admin set on the test itself.
-                          const price = Number(tst.price) || 0;
-                          const ln = priceLine(price, ruleForItem(selectedType, "laboratory", tst));
-                          return (
-                            <button key={tst.name} type="button" onClick={() => toggleTest(tst.name)}
-                              className="w-full text-left px-3 py-2 flex items-center gap-2.5 hover:bg-blue-50"
-                              style={{ borderBottom: "1px solid #f1f5f9", background: on ? "#eff6ff" : "#fff" }}>
-                              <span className="flex items-center justify-center h-5 w-5 rounded shrink-0"
-                                style={{ border: `1.5px solid ${on ? "#2563eb" : "#cbd5e1"}`, background: on ? "#2563eb" : "#fff" }}>
-                                {on && <i className="pi pi-check text-white" style={{ fontSize: "0.7rem" }} />}
-                              </span>
-                              <span className="flex-1 min-w-0 truncate">{tst.name}</span>
-                              {ln.collected !== price && <span className="text-xs text-gray-400 line-through shrink-0">{pkr(price)}</span>}
-                              <span className="font-semibold shrink-0" style={{ color: ln.programme > 0 ? "#0369a1" : ln.collected === 0 ? "#15803d" : ln.collected !== price ? "#b45309" : undefined }}>
-                                {ln.programme > 0 ? "Card pays" : ln.collected === 0 ? "Free" : pkr(ln.collected)}
-                              </span>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                    {selectedTests.length > 0 && (
+                  <LabTestPicker rows={pickerRows} selected={form.tests || []} onToggle={toggleTest} maxHeight="16rem"
+                    priceCell={(row) => {
+                      const tst = labTests.find((x) => x.name === row.name) || row;
+                      const price = Number(tst.price) || 0;
+                      const ln = priceLine(price, ruleForItem(selectedType, "laboratory", tst));
+                      return (<span className="flex items-center gap-2">
+                        {ln.collected !== price && <span className="text-xs text-gray-400 line-through">{pkr(price)}</span>}
+                        <span className="font-semibold" style={{ color: ln.programme > 0 ? "#0369a1" : ln.collected === 0 ? "#15803d" : ln.collected !== price ? "#b45309" : undefined }}>
+                          {ln.programme > 0 ? "Card pays" : ln.collected === 0 ? "Free" : pkr(ln.collected)}
+                        </span></span>);
+                    }} />
+                  {selectedTests.length > 0 && (
+                    <div className="rounded-lg border overflow-hidden mt-2" style={{ borderColor: "#cbd5e1" }}>
+                      <table className="w-full text-sm">
+                        <thead><tr className="text-left text-xs text-gray-500" style={{ background: "#f8fafc" }}><th className="px-3 py-1">Selected test</th><th>Group</th><th>Subgroup</th><th className="text-right">Price</th><th /></tr></thead>
+                        <tbody>
+                          {selectedTests.map((x) => {
+                            const meta = pickerRows.find((r) => r.name === x.name) || {};
+                            return (<tr key={x.name} style={{ borderTop: "1px solid #f1f5f9" }}>
+                              <td className="px-3 py-1">{x.name}</td><td>{meta.group || ""}</td><td>{meta.subgroup || ""}</td>
+                              <td className="text-right">{pkr(x.price)}</td>
+                              <td className="text-right pr-2"><button type="button" title="Remove" aria-label={`Remove ${x.name}`} onClick={() => toggleTest(x.name)}><i className="pi pi-times text-red-600" /></button></td>
+                            </tr>);
+                          })}
+                        </tbody>
+                      </table>
                       <div className="flex items-center justify-between px-3 py-2 text-sm font-bold" style={{ borderTop: "1px solid #eef2f6", background: "#f9fafb" }}>
-                        <span>Total ({selectedTests.length})</span>
+                        <span>Total Test Charges ({selectedTests.length})</span>
                         <span className="flex items-center gap-2">
                           {collected !== testsTotal && <span className="text-xs font-normal text-gray-400 line-through">{pkr(testsTotal)}</span>}
                           <span>{pkr(collected)}</span>
                         </span>
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               )}
         </div>

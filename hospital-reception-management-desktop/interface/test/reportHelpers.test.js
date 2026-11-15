@@ -3,7 +3,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DESK_FILTERS, STAGES, WORK_FILTERS, approvalText, deskAction, nextStep, pdfName } from "../src/features/lms/utils/reportHelpers.js";
+import { DESK_FILTERS, STAGES, WORK_FILTERS, approvalText, deskAction, nextStep, pdfName } from "../src/features/lm/utils/reportHelpers.js";
 
 const FULL = { approveReports: true, confirmReports: true };
 

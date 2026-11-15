@@ -1,0 +1,122 @@
+/**
+ * Laboratory app (Electron shell).
+ *
+ * A separate Windows application for the Super Admin and the Laboratory Technician. It has NO server and NO database of
+ * its own: it shows the Laboratory screens (built from this project's own src/ with `npm run build-interface`) and
+ * talks over HTTP to the SAME HMS server and the SAME login that every other HMS station uses. All laboratory data
+ * therefore stays on the HMS Server PC, permissions are enforced by that server, and the Laboratory module's backup
+ * covers it.
+ *
+ * This shell deliberately has no runtime dependency: sign-in data and the server address are small JSON files in the
+ * app's own user-data folder.
+ */
+const { app, BrowserWindow, screen, ipcMain, shell } = require("electron");
+const path = require("path");
+const fs = require("fs");
+const http = require("http");
+
+const DEV_SERVER_URL = process.env.LAB_DEV_SERVER_URL || "";   // optional: the Vite dev server of the lab entry
+const SERVER_PORT = 8100;
+
+let mainWindow = null;
+
+// ---- storage: small JSON files in this app's own folder -------------------------------------------------------
+const dataDir = () => app.getPath("userData");
+const fileOf = (name) => path.join(dataDir(), name);
+const readJson = (name, fallback) => { try { return JSON.parse(fs.readFileSync(fileOf(name), "utf8")); } catch (e) { return fallback; } };
+const writeJson = (name, value) => {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  const tmp = `${fileOf(name)}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmp, fileOf(name));
+};
+
+// ---- log (plain text file, one per day) -------------------------------------------------------------------------
+const log = (level, message) => {
+  try {
+    const dir = path.join(dataDir(), "logs");
+    fs.mkdirSync(dir, { recursive: true });
+    const day = new Date().toISOString().slice(0, 10);
+    fs.appendFileSync(path.join(dir, `lab-${day}.log`), `${new Date().toISOString()} [${level}] ${String(message).slice(0, 2000)}\n`);
+  } catch (e) { /* logging must never crash the app */ }
+};
+
+// ---- IPC ----------------------------------------------------------------------------------------------------------
+ipcMain.handle("save-user-data", (_e, userData) => { try { writeJson("user.json", userData || null); return { success: true }; } catch (e) { log("error", `save-user-data: ${e.message}`); return { success: false, error: e.message }; } });
+ipcMain.handle("get-user-data", () => readJson("user.json", null));
+ipcMain.handle("delete-user-data", () => { try { fs.rmSync(fileOf("user.json"), { force: true }); return { success: true }; } catch (e) { return { success: false, error: e.message }; } });
+
+const normalizeUrl = (raw) => {
+  let s = typeof raw === "string" ? raw.trim() : "";
+  if (!s) return "";
+  if (!/^https?:\/\//i.test(s)) s = `http://${s}`;
+  return s.replace(/\/+$/g, "");
+};
+ipcMain.handle("save-server-url", (_e, serverIp) => {
+  const url = normalizeUrl(serverIp);
+  if (!url) return { success: false, error: "empty address" };
+  try { writeJson("server.json", { url }); return { success: true, saved: url }; } catch (e) { return { success: false, error: e.message }; }
+});
+ipcMain.handle("get-server-url", () => (readJson("server.json", {}) || {}).url || "");
+
+const probe = (url) => new Promise((resolve) => {
+  try {
+    const u = new URL(url);
+    const req = http.request({ host: u.hostname, port: u.port || SERVER_PORT, path: "/", method: "GET", timeout: 700 }, (res) => { res.resume(); resolve(true); });
+    req.on("timeout", () => { req.destroy(); resolve(false); });
+    req.on("error", () => resolve(false));
+    req.end();
+  } catch (e) { resolve(false); }
+});
+// The Laboratory app only checks the address it already knows and this PC; the user can type any other address.
+ipcMain.handle("discover-servers", async () => {
+  const saved = (readJson("server.json", {}) || {}).url || "";
+  const candidates = [...new Set([saved, `http://localhost:${SERVER_PORT}`].filter(Boolean))];
+  const servers = [];
+  for (const c of candidates) if (await probe(c)) servers.push(c);
+  return { servers, self: false };
+});
+
+ipcMain.handle("app-log", (_e, payload) => { log((payload && payload.level) || "info", (payload && payload.message) || ""); return true; });
+ipcMain.handle("get-log-path", () => path.join(dataDir(), "logs"));
+ipcMain.handle("open-external", async (_e, url) => {
+  try { const u = new URL(String(url)); if (u.protocol === "https:" || u.protocol === "http:") { await shell.openExternal(u.toString()); return true; } } catch (e) { /* ignore */ }
+  return false;
+});
+
+// ---- window -------------------------------------------------------------------------------------------------------
+const pagePath = () => path.join(__dirname, "interface-dist", "index.html");
+
+function createWindow() {
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  mainWindow = new BrowserWindow({
+    width, height, title: "Laboratory", autoHideMenuBar: true,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: path.join(__dirname, "preload.js"), webSecurity: !DEV_SERVER_URL },
+  });
+  // Only a generated report PDF (a blob: URL made by this page) may open in its own window; everything else is refused.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => (url.startsWith("blob:")
+    ? { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } } }
+    : { action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (e, target) => {
+    const ok = target.startsWith("file://") || (DEV_SERVER_URL && target.startsWith(DEV_SERVER_URL));
+    if (!ok) e.preventDefault();
+  });
+  mainWindow.on("closed", () => { mainWindow = null; });
+  if (DEV_SERVER_URL) return mainWindow.loadURL(`${DEV_SERVER_URL.replace(/\/+$/, "")}/index.html`);
+  if (!fs.existsSync(pagePath())) {
+    log("error", `Interface not built: ${pagePath()}`);
+    return mainWindow.loadURL(`data:text/html,${encodeURIComponent("<h3 style='font-family:sans-serif'>The Laboratory interface is not built yet. Run: npm run build-interface</h3>")}`);
+  }
+  return mainWindow.loadFile(pagePath());
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
+  app.whenReady().then(() => {
+    createWindow();
+    app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  });
+  app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+}

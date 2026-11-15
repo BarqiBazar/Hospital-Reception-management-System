@@ -4,7 +4,7 @@ const jwt = require("jsonwebtoken");
 const { dbStaff } = require("../db/config");
 const { logError, logInfo } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
-const { checkGrant: checkLabGrant } = require("../lms/authorization/staffGuard");
+const { checkGrant: checkLabGrant } = require("../lm/authorization/staffGuard");
 
 // User management is the Super Admin's job only (paper-slip model, 2026-07). The Medical Superintendent
 // no longer creates/edits/deletes accounts. Scope every staff record to the owning hospital admin.

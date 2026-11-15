@@ -54,14 +54,14 @@ import QueueIndex from "./pages/queue/index.jsx";
 import LedgerPage from "./pages/ledger/index.jsx";
 import HealthCardPage from "./pages/health-card/index.jsx";
 import PatientFlowPage from "./pages/patient-flow/index.jsx";
-import LabOrdersPage from "./pages/lms/orders/index.jsx";
-import LabBackupPage from "./pages/lms/backup/index.jsx";
-import LabSamplesPage from "./pages/lms/samples/index.jsx";
-import LabConfigPage from "./pages/lms/config/index.jsx";
-import LabResultsPage from "./pages/lms/results/index.jsx";
-import LabReportsPage from "./pages/lms/reports/index.jsx";
-import LabDashboardPage from "./pages/lms/dashboard/index.jsx";
-import ReceptionLabReportsPage from "./pages/lms/lab-reports/index.jsx";
+import LabOrdersPage from "./pages/lm/orders/index.jsx";
+import LabBackupPage from "./pages/lm/backup/index.jsx";
+import LabSamplesPage from "./pages/lm/samples/index.jsx";
+import LabConfigPage from "./pages/lm/config/index.jsx";
+import LabResultsPage from "./pages/lm/results/index.jsx";
+import LabReportsPage from "./pages/lm/reports/index.jsx";
+import LabDashboardPage from "./pages/lm/dashboard/index.jsx";
+import ReceptionLabReportsPage from "./pages/lm/lab-reports/index.jsx";
 import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
@@ -160,7 +160,7 @@ const router = createHashRouter([
             ),
           },
           {
-            // Laboratory module (LMS): the worklist of orders received from HMS billing
+            // Laboratory module (LM): the worklist of orders received from HMS billing
             path: "/lms/orders",
             element: (
               <AuthLayout path="/lms/orders">

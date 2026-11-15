@@ -1,5 +1,7 @@
 import { QRCodeSVG } from "qrcode.react";
 import { AJK_HEALTH_LOGO, AJK_STATE_LOGO } from "@/assets/ajkLogos";
+import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
+import { submissionSummary } from "@/utils/submissionSummary";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 
 /**
@@ -160,7 +162,7 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
         </div>
       ) : null}
 
-      {/* ---- Laboratory: ordered test NAMES only — no results, no prices on the patient copy ---- */}
+      {/* ---- Laboratory: ordered tests with the price charged for each, and the payment summary. No results. ---- */}
       {isLab ? (
         <div style={{ marginTop: s.gap }}>
           <table style={table}>
@@ -168,6 +170,7 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
               <tr>
                 <th style={{ ...lbl, width: 26, textAlign: "center" }}>#</th>
                 <th style={{ ...lbl, width: "auto", textAlign: "left" }}>Tests ordered</th>
+                <th style={{ ...lbl, width: 80, textAlign: "right" }}>Price (PKR)</th>
               </tr>
             </thead>
             <tbody>
@@ -175,15 +178,42 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
                 <tr key={i}>
                   <td style={{ ...val, textAlign: "center", fontWeight: 400 }}>{i + 1}</td>
                   <td style={val}>{x?.name}</td>
+                  <td style={{ ...val, textAlign: "right" }}>{Number(x?.price || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })}</td>
                 </tr>
               )) : (
-                <tr><td style={{ ...val, textAlign: "center", color: "#666", fontStyle: "italic", fontWeight: 400 }} colSpan={2}>No tests selected</td></tr>
+                <tr><td style={{ ...val, textAlign: "center", color: "#666", fontStyle: "italic", fontWeight: 400 }} colSpan={3}>No tests selected</td></tr>
               )}
             </tbody>
           </table>
           <div style={{ fontSize: s.sm, textAlign: "center", marginTop: 2, color: "#333" }}>
             {tests.length} test{tests.length === 1 ? "" : "s"} ordered · results collected at the laboratory
           </div>
+          {(() => {
+            const sub = submissionSummary(tests, t._submission);
+            const m = (n) => `PKR ${Number(n || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
+            return (
+              <table style={{ ...table, marginTop: 3 }}>
+                <thead><tr><th style={{ ...lbl, textAlign: "left" }}>Laboratory submission</th><th style={{ ...lbl, textAlign: "left" }}>Group</th><th style={{ ...lbl, textAlign: "right", width: 80 }}>Price</th><th style={{ ...lbl, width: 100 }}>Status</th></tr></thead>
+                <tbody>
+                  {sub.rows.map((r, i) => (<tr key={i}><td style={val}>{r.name}</td><td style={val}>{r.group}</td><td style={{ ...val, textAlign: "right" }}>{Number(r.price).toLocaleString("en-PK")}</td><td style={val}>{r.submitted ? "Submitted" : "Not submitted"}</td></tr>))}
+                  {row2("Submitted tests", `${sub.submittedCount} · ${m(sub.submittedValue)}`, "Non-submitted tests", `${sub.notSubmittedCount} · ${m(sub.notSubmittedValue)}`)}
+                </tbody>
+              </table>
+            );
+          })()}
+          {(() => {
+            const pay = paymentSummary(t);
+            if (!pay) return null;
+            const m = (n) => `PKR ${Number(n || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
+            return (
+              <table style={{ ...table, marginTop: 3 }}><tbody>
+                {row2("Total charges", m(pay.totalCharges), "Discount", m(pay.discount))}
+                {row2("Net payable", m(pay.netPayable), "Amount paid", m(pay.amountPaid))}
+                {row2("Remaining", m(pay.outstanding), "Payment status", PAYMENT_LABELS[pay.status] || pay.status)}
+                {row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referring doctor", t.doctor?.name || "")}
+              </tbody></table>
+            );
+          })()}
         </div>
       ) : null}
 

@@ -1,0 +1,289 @@
+/**
+ * @module LM
+ * Wires the LM module into the running HMS server: real database handle (`dbLabTests`), private file folder,
+ * backup settings, schedulers. Everything is built lazily, so requiring this file (e.g. from a controller under
+ * test) never opens a database.
+ */
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const crypto = require("crypto");
+const { logInfo, logError } = require("../utils/logger");
+const { createLmStore } = require("./database/lmStore");
+const { createAuditService } = require("./audit/auditService");
+const { createOrderService } = require("./orders/orderService");
+const { createFileStore } = require("./files/fileStore");
+const { createBackupService, startBackupScheduler } = require("./backup/backupService");
+const { createNamedListService } = require("./config/namedList");
+const { createCategoryService } = require("./config/categories");
+const { createTemplateService } = require("./config/templates");
+const { createTestService } = require("./config/tests");
+const { createCatalogueService } = require("./config/catalogue");
+const { createLabelConfigService } = require("./config/labelConfig");
+const { createSampleService } = require("./samples/sampleService");
+const { createRegistrationCatalogue, buildTokenStatus, pathOf, findInactive } = require("./catalogue/registrationCatalogue");
+const { createResultService } = require("./results/resultService");
+const { createReportConfigService } = require("./config/reportConfig");
+const { createReportService } = require("./reports/reportService");
+const { createDashboardService } = require("./dashboard/dashboardService");
+const { createRecoveryService } = require("./recovery/recoveryService");
+const { registerRecoveryHandlers } = require("./recovery/handlers");
+
+const DEFAULTS = { enabled: true, intervalHours: 24, keep: 14, restoreTestEveryDays: 7 };
+const HOSPITALS_CACHE_MS = 60 * 1000;
+const RECONCILE_EVERY_MS = 10 * 60 * 1000;
+const RECOVERY_EVERY_MS = 10 * 1000;       // due retries are 5 s .. 2 min apart; the sweep only reads two small view ranges
+
+let services;          // undefined = not built yet, null = LM database unavailable (e.g. under test)
+let timers = [];
+
+const build = () => {
+  const config = require("../db/config");
+  if (!config || !config.dbLabTests) return null;
+  const { appDataBase } = require("../utils/paths");
+  const hmsBackup = require("../utils/backup");
+
+  const store = createLmStore({ db: config.dbLabTests });
+  const audit = createAuditService({ store });
+  // Automatic rollback / compensation / retry for failed or interrupted workflows. Invisible: no routes, no screens.
+  const eventBus = require("../utils/eventBus");
+  const recoveryHandlers = {}; const recoveryAuditBuilders = {};
+  const recovery = createRecoveryService({ store, audit, handlers: recoveryHandlers, auditBuilders: recoveryAuditBuilders, broadcast: (t, p) => eventBus.broadcast(t, p), logError, logInfo });
+  const orders = createOrderService({ store, recovery });
+  const fileStore = createFileStore({ dir: path.join(appDataBase, "lms-files") });
+
+  // ---- laboratory configuration and samples (Phase 3) ----
+  /** The HMS lab catalogue from Hospital Setup (settings.labTests): READ ONLY. Prices stay in HMS and are never stored by LM. */
+  const fetchCatalogue = async (hospitalId) => {
+    const { withItemIds } = require("../utils/patientBilling");
+    const res = await config.dbSettings.query("settings/byUserId", { key: hospitalId, include_docs: true });
+    const doc = res.rows.length ? res.rows[0].doc : null;
+    // `labTestsDemo.prices` (written only by the starter-catalogue seed) remembers the demo price it set per item: the price is
+    // still flagged DEMO until the Super Admin changes it in Hospital Setup.
+    const demo = (doc && doc.labTestsDemo && doc.labTestsDemo.prices) || {};
+    return withItemIds(doc && doc.labTests).map((t) => ({ id: t.id, name: t.name, price: Number(t.price) || 0, demoPrice: demo[t.id] !== undefined && Number(demo[t.id]) === (Number(t.price) || 0) }));
+  };
+  /**
+   * The ONLY write LM makes to Hospital Setup: the Super Admin changes the price of one catalogue item from the
+   * laboratory screen. The price stays in settings.labTests (the same number billing uses); LM stores none.
+   */
+  const saveCatalogue = async (hospitalId, mutate) => {
+    const { LmError } = require("./common/errors");
+    for (let attempt = 0; ; attempt += 1) {
+      const { withItemIds } = require("../utils/patientBilling");
+      const res = await config.dbSettings.query("settings/byUserId", { key: hospitalId, include_docs: true });
+      const doc = res.rows.length ? res.rows[0].doc : null;
+      if (!doc) throw new LmError("LMS_NOT_FOUND", "Hospital Setup has not been saved yet.", 404);
+      const list = withItemIds(doc.labTests);
+      const result = mutate(list, LmError);            // edits ONE item of the list (price) or appends ONE new item; throws a LmError to refuse
+      doc.labTests = list;
+      doc.updatedAt = new Date().toISOString();
+      try {
+        await config.dbSettings.put(doc);
+        return result;
+      } catch (e) {
+        if (e && (e.status === 409 || e.name === "conflict") && attempt < 2) continue;      // Hospital Setup was saved at the same moment: retry on the fresh copy
+        throw e;
+      }
+    }
+  };
+  const setCataloguePrice = (hospitalId, itemId, value) => saveCatalogue(hospitalId, (list, LmError) => {
+    const idx = list.findIndex((t) => t.id === itemId);
+    if (idx < 0) throw new LmError("LMS_NOT_FOUND", "That test is not in Hospital Setup.", 404);
+    const before = Number(list[idx].price) || 0;
+    list[idx] = { ...list[idx], price: value };
+    return { name: list[idx].name, before, after: value };
+  });
+  /** Super Admin adds a NEW billable test (name + price) to Hospital Setup from the Tests screen. Existing items are never changed. */
+  const addCatalogueItem = (hospitalId, name, value) => saveCatalogue(hospitalId, (list, LmError) => {
+    const { slugId } = require("../utils/patientBilling");
+    if (list.some((t) => String(t.name).trim().toLowerCase() === name.toLowerCase())) throw new LmError("LMS_DUPLICATE", "A test with this name already exists in Hospital Setup.", 409);
+    const id = slugId(name);
+    if (!id || list.some((t) => t.id === id)) throw new LmError("LMS_DUPLICATE", "A test with a similar name already exists in Hospital Setup.", 409);
+    list.push({ id, name, price: value });
+    return { id, name, price: value };
+  });
+  /** What the patient was charged and paid for one HMS transaction (read-only; never stored by LM). */
+  const fetchPayment = async (txId) => {
+    const { paymentSummary } = require("../utils/paymentSummary");
+    try { return paymentSummary(await config.dbTransactions.get(txId)); } catch (e) { if (e && (e.status === 404 || e.name === "not_found")) return null; throw e; }
+  };
+  let testSvc;   // created below; the other services only call it lazily
+  const sampleTypes = createNamedListService({
+    store, audit, prefix: "stype", type: "lms_sample_type", label: "Sample type",
+    extraText: [{ key: "container", max: 200 }, { key: "collectionInstructions", max: 600 }],
+    blockedReason: async (h, code) => { const n = await testSvc.countActiveUsingSampleType(h, code); return n ? `${n} active test(s) use this sample type. Deactivate or change them first.` : null; },
+  });
+  const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Rejection reason" });
+  const categories = createCategoryService({ store, audit, testsUsingCategory: (h, c) => testSvc.countActiveInCategory(h, c) });
+  const templates = createTemplateService({ store, audit, activeTestsUsing: (h, c) => testSvc.countActiveUsingTemplate(h, c) });
+  testSvc = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue });
+  const catalogue = createCatalogueService({ fetchCatalogue, tests: testSvc, updatePrice: setCataloguePrice, addItem: addCatalogueItem, audit });
+  const label = createLabelConfigService({ store, audit });
+  const samples = createSampleService({ store, audit, orders, tests: testSvc, sampleTypes, reasons, labelConfig: label, recovery });
+  // Reception read-only views: the registration catalogue (group / subgroup / test / price) and the live sample-submission state for the token.
+  const { registrationCatalogue } = createRegistrationCatalogue({ fetchCatalogue, tests: testSvc, categories });
+  const tokenStatus = async ({ hospitalId, txId }) => {
+    const d = await samples.orderDetail({ hospitalId, txId });
+    if (!d) return null;
+    const byCode = new Map((await categories.list(hospitalId)).map((c) => [c.code, c]));
+    const paths = new Map();
+    for (const line of d.order.tests) {
+      const r = await testSvc.resolveForLine(hospitalId, line);
+      paths.set(line.lineNo, r ? pathOf(r.test.categoryCode, byCode) : { group: "", subgroup: "" });
+    }
+    return { orderNumber: d.order.hmsOrderNumber, cancelled: d.order.status === "cancelled", lines: buildTokenStatus({ lines: d.lines, samples: d.samples, groupOf: (l) => paths.get(l.lineNo) }) };
+  };
+  /** Names among the billed tests that the laboratory has configured as INACTIVE (or whose category is inactive). Read-only. */
+  const inactiveBilledTests = async ({ hospitalId, tests }) => {
+    const [defs, cats] = await Promise.all([testSvc.list(hospitalId), categories.list(hospitalId)]);
+    return findInactive({ tests, defs, cats });
+  };
+  const results = createResultService({ store, audit, orders, tests: testSvc, templates, samples, recovery });
+  const reportSettings = createReportConfigService({ store, audit });
+  let backupRef;   // set below: a backup is requested (debounced) after each report is generated
+  let backupTimer;
+  const reports = createReportService({
+    store, audit, orders, results, tests: testSvc, categories, templates, files: fileStore, settings: reportSettings, recovery,
+    onGenerated: () => {
+      if (backupTimer) return;
+      backupTimer = setTimeout(() => { backupTimer = null; Promise.resolve(backupRef && backupRef.runBackup()).catch((e) => logError("[LM] backup after report failed: ", e && e.message)); }, 15000);
+      if (backupTimer.unref) backupTimer.unref();
+    },
+  });
+  const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, label, reportSettings, catalogue };
+
+  const configFile = path.join(appDataBase, "lms-backup-config.json");
+  const getSettings = () => {
+    let fromFile = {};
+    try { fromFile = JSON.parse(fs.readFileSync(configFile, "utf8")); } catch (e) { /* defaults */ }
+    // Backups go next to the HMS backups (same USB drive / network share the Administrator already configured).
+    return { ...DEFAULTS, ...fromFile, rootDir: fromFile.dir || path.join(hmsBackup.getConfig().dir, "lms") };
+  };
+
+  const createTempDb = async () => {
+    const PouchDB = require("pouchdb");
+    const dir = path.join(os.tmpdir(), `lm-restore-test-${crypto.randomUUID()}`);
+    const db = new PouchDB(dir);
+    return {
+      db,
+      destroy: async () => { try { await db.destroy(); } finally { fs.rmSync(dir, { recursive: true, force: true }); } },
+    };
+  };
+
+  let appVersion = "";
+  try { appVersion = require("../package.json").version || ""; } catch (e) { /* ignore */ }
+
+  const backup = createBackupService({
+    store, fileStore, getSettings, statusFile: path.join(appDataBase, "lm-backup-status.json"),
+    liveDataDir: appDataBase, createTempDb, appVersion, logInfo, logError,
+  });
+
+  backupRef = backup;
+  const dashboard = createDashboardService({ store, reports, backup, recovery });
+
+  /** HMS laboratory transactions of one hospital since `sinceIso` (existing view, existing index). */
+  const fetchTransactions = async (hospitalId, sinceIso) => {
+    const res = await config.dbTransactions.query("transactions/byCategoryDate", {
+      startkey: [hospitalId, "laboratory", sinceIso], endkey: [hospitalId, "laboratory", {}],
+    });
+    return res.rows.map((r) => r.value).filter(Boolean);
+  };
+
+  const fetchTransaction = async (txId) => {
+    try { return await config.dbTransactions.get(txId); } catch (e) { if (e && (e.status === 404 || e.name === "not_found")) return null; throw e; }
+  };
+  registerRecoveryHandlers({ handlers: recoveryHandlers, auditBuilders: recoveryAuditBuilders, samples, results, reports, orders, fetchTransaction });
+
+  const listHospitalIds = async () => {
+    const res = await config.dbAdmin.allDocs({ include_docs: true });
+    return res.rows.map((r) => r.doc).filter((d) => d && !String(d._id).startsWith("_design/") && d.role === "admin").map((d) => d._id);
+  };
+  // The background jobs ask often; the list of hospitals hardly ever changes, so it is cached for about a minute.
+  let hospitalCache = { at: 0, ids: [] };
+  const hospitalIds = async () => {
+    if (Date.now() - hospitalCache.at < HOSPITALS_CACHE_MS) return hospitalCache.ids;
+    const ids = await listHospitalIds();
+    hospitalCache = { at: Date.now(), ids };
+    return ids;
+  };
+
+  return { fetchPayment, inactiveBilledTests, registrationCatalogue, tokenStatus, store, audit, recovery, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, dashboard };
+};
+
+const getServices = () => {
+  if (services === undefined) {
+    try { services = build(); } catch (e) { logError("LM: services could not be built: ", e && e.message); services = null; }
+  }
+  return services;
+};
+
+/** For HMS controllers: create/update the LM order for a laboratory transaction. Never throws, never blocks billing. */
+const syncOrderSafe = async (tx) => {
+  try {
+    const s = getServices();
+    if (!s) return { result: "skipped", reason: "lm-unavailable" };
+    return await s.orders.syncSafe(tx);
+  } catch (e) {
+    logError("LM: order sync hook failed (billing unaffected): ", e && e.message);
+    return { result: "error" };
+  }
+};
+
+/**
+ * For HMS billing: which of the billed tests are inactive in the laboratory configuration. Fails OPEN (returns []) if the laboratory
+ * module is unavailable or errors, so an LM problem can never block billing; the interface already refuses inactive tests.
+ */
+const inactiveTestsSafe = async (hospitalId, tests) => {
+  try {
+    const s = getServices();
+    if (!s) return [];
+    return await s.inactiveBilledTests({ hospitalId, tests });
+  } catch (e) {
+    logError("LM: inactive-test check failed (billing unaffected): ", e && e.message);
+    return [];
+  }
+};
+
+/** Start the catch-up job and the backup scheduler. Called once from server/index.js after the design docs exist. */
+const startLm = () => {
+  const s = getServices();
+  if (!s) { logInfo("[LM] database handle not available; LM jobs not started."); return; }
+  const catchUp = async () => {
+    try {
+      for (const hospitalId of await s.hospitalIds()) {
+        const r = await s.orders.reconcile({ hospitalId, days: 7, fetchTransactions: s.fetchTransactions });
+        if (r.created || r.updated || r.cancelled || r.flagged || r.error) logInfo(`[LM] catch-up: ${JSON.stringify(r)}`);
+      }
+    } catch (e) { logError("[LM] catch-up failed: ", e && e.message); }
+  };
+  const first = setTimeout(catchUp, 30000);
+  const every = setInterval(catchUp, RECONCILE_EVERY_MS);
+  if (first.unref) first.unref();
+  if (every.unref) every.unref();
+  timers = [first, every];
+  // Background recovery: finish / retry / compensate interrupted operations (first pass shortly after start, to pick up what a crash left).
+  const recover = async () => {
+    try {
+      for (const hospitalId of await s.hospitalIds()) {
+        const r = await s.recovery.sweep({ hospitalId });
+        if (r.examined) logInfo(`[LM] recovery: ${JSON.stringify(r)}`);
+      }
+    } catch (e) { logError("[LM] recovery sweep failed: ", e && e.message); }
+  };
+  const prune = async () => { try { for (const hospitalId of await s.hospitalIds()) await s.recovery.prune({ hospitalId }); } catch (e) { logError("[LM] recovery housekeeping failed: ", e && e.message); } };
+  const recFirst = setTimeout(recover, 45000);
+  const recEvery = setInterval(recover, RECOVERY_EVERY_MS);
+  const pruneEvery = setInterval(prune, 6 * 3600 * 1000);
+  for (const t of [recFirst, recEvery, pruneEvery]) { if (t.unref) t.unref(); timers.push(t); }
+  const scheduler = startBackupScheduler({ service: s.backup, getSettings: s.getSettings, logInfo, logError });
+  timers.push({ unref() {}, stop: scheduler.stop });
+  logInfo("[LM] module started (order catch-up every 10 minutes; LM backups scheduled).");
+};
+
+const stopLm = () => {
+  for (const t of timers) { try { if (t.stop) t.stop(); else { clearTimeout(t); clearInterval(t); } } catch (e) { /* ignore */ } }
+  timers = [];
+};
+
+module.exports = { getServices, syncOrderSafe, inactiveTestsSafe, startLm, stopLm };

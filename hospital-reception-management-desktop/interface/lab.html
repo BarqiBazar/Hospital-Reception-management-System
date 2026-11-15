@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="
+    default-src 'self';
+    script-src 'self' 'unsafe-inline' http://localhost:*;
+    style-src 'self' 'unsafe-inline';
+    img-src 'self' data:;
+    connect-src 'self' http://localhost:* http://127.0.0.1:* http://*:8100;
+  "
+    />
+    <title>Laboratory</title>
+    <style>
+      /* Branded boot splash — shown instantly (before React/JS bundles load), removed on mount.
+         Kept dependency-free (inline SVG + CSS) so first paint is immediate and smooth. */
+      #app-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        background: linear-gradient(135deg, #eef4ff 0%, #e5ecfb 45%, #dbe7fb 100%);
+        transition: opacity 0.45s ease, visibility 0.45s ease;
+        font-family: "Overpass", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      }
+      #app-splash.hide { opacity: 0; visibility: hidden; }
+      .splash-badge {
+        position: relative;
+        width: 96px;
+        height: 96px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .splash-ring {
+        position: absolute;
+        inset: -10px;
+        border-radius: 50%;
+        background: conic-gradient(from 0deg, rgba(37,99,235,0) 0deg, #3b82f6 140deg, #1e40af 300deg, rgba(37,99,235,0) 360deg);
+        -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 6px));
+        mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 6px));
+        animation: splash-spin 1s linear infinite;
+      }
+      .splash-logo {
+        width: 96px;
+        height: 96px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 12px 30px rgba(30,58,138,0.22), 0 0 0 6px rgba(255,255,255,0.5);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        animation: splash-pulse 1.8s ease-in-out infinite;
+      }
+      .splash-title {
+        font-size: 18px;
+        font-weight: 800;
+        letter-spacing: -0.01em;
+        color: #1e3a8a;
+      }
+      .splash-sub {
+        margin-top: 4px;
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: #2563eb;
+        opacity: 0.75;
+      }
+      .splash-dots { display: flex; gap: 6px; margin-top: 2px; }
+      .splash-dots i {
+        width: 7px; height: 7px; border-radius: 50%; background: #2563eb; opacity: 0.35;
+        animation: splash-dot 1.2s ease-in-out infinite;
+      }
+      .splash-dots i:nth-child(2) { animation-delay: 0.2s; }
+      .splash-dots i:nth-child(3) { animation-delay: 0.4s; }
+      @keyframes splash-spin { to { transform: rotate(360deg); } }
+      @keyframes splash-pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+      @keyframes splash-dot { 0%,100% { opacity: 0.25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+    </style>
+  </head>
+
+  <body>
+    <div id="app-splash">
+      <div class="splash-badge">
+        <div class="splash-ring"></div>
+        <div class="splash-logo">
+          <svg width="52" height="52" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3z" fill="#2563eb"/>
+            <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3z" stroke="#1e40af" stroke-width="0.5"/>
+          </svg>
+        </div>
+      </div>
+      <div style="text-align:center;">
+        <div class="splash-title">Hospital Management System</div>
+        <div class="splash-sub">OPD &amp; Revenue Management</div>
+      </div>
+      <div class="splash-dots"><i></i><i></i><i></i></div>
+    </div>
+    <div id="root" class="font-overpass"></div>
+    <script type="module" src="./src/lab/main.jsx"></script>
+  </body>
+</html>

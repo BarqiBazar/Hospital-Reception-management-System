@@ -180,8 +180,8 @@ const routes = [
   './routes/system.routes',
   // Public (no-auth) hospital identity for the login screen
   './routes/public.routes',
-  // Laboratory Management System module (everything under /lms); permission-guarded in server/lms
-  './routes/lms.routes',
+  // Laboratory Module (LM) (everything under /lms); permission-guarded in server/lm
+  './routes/lm.routes',
 ];
 
 routes.forEach(route => app.use('/', requireFromBase(route)));
@@ -305,7 +305,7 @@ async function startServer() {
         // The Laboratory module is the exception to the note above: its data is NOT synced to CouchDB, so it
         // runs its own automatic backups (records + PDF files, integrity check, restore test) and an order
         // catch-up job.
-        try { requireFromBase('./lms').startLms(); } catch (e) { console.error('[LMS] failed to start (non-fatal):', e.message); }
+        try { requireFromBase('./lm').startLm(); } catch (e) { console.error('[LM] failed to start (non-fatal):', e.message); }
         resolve();
       });
       server.on('error', (error) => {
@@ -324,7 +324,7 @@ function stopServer(killProcess = false) {
   return new Promise((resolve, reject) => {
     if (server) {
       console.log('Shutting down server...');
-      try { requireFromBase('./lms').stopLms(); } catch (e) { /* non-fatal */ }
+      try { requireFromBase('./lm').stopLm(); } catch (e) { /* non-fatal */ }
       server.close((err) => {
         if (err) {
           console.error(`Error closing server: ${err.message}`);
