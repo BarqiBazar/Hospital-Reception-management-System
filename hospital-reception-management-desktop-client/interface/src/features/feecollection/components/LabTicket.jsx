@@ -2,6 +2,7 @@ import { useSettings } from "@/hooks/useSettings";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { submissionSummary } from "@/utils/submissionSummary";
+import { testLabel } from "@/utils/testLabel";
 import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, PatientBlock, scale } from "@/components/common/thermalSlip";
 
 const th = { fontWeight: 800, textTransform: "uppercase", padding: "2px 4px", border: "1px solid #000" };
@@ -66,7 +67,7 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
           {tests.length ? tests.map((x, i) => (
             <tr key={i}>
               <td style={{ ...td, textAlign: "center" }}>{i + 1}</td>
-              <td style={{ ...td, textAlign: "left" }}>{x.name}</td>
+              <td style={{ ...td, textAlign: "left" }}>{testLabel(x)}</td>
               <td style={{ ...td, textAlign: "right" }}>{money(x.price)}</td>
             </tr>
           )) : (

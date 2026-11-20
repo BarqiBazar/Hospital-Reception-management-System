@@ -1,5 +1,6 @@
 import { useSettings } from "@/hooks/useSettings";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
+import { testLabel } from "@/utils/testLabel";
 
 const pkr = (n) =>
   new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
@@ -32,7 +33,7 @@ export const FeeReceipt = ({ transaction, settings: settingsOverride }) => {
 
   const items = [];
   if (Number(fee.base) > 0) items.push({ name: t.category?.name || "OPD Fee", amount: Number(fee.base) });
-  (fee.tests || []).forEach((x) => items.push({ name: x.name, amount: Number(x.price) || 0 }));
+  (fee.tests || []).forEach((x) => items.push({ name: testLabel(x), amount: Number(x.price) || 0 }));
   if (!items.length && Number(t.grandTotal) > 0) items.push({ name: t.category?.name || "OPD Fee", amount: Number(t.grandTotal) });
   const subtotal = items.reduce((s, i) => s + i.amount, 0);
   const discount = Number(fee.discount) || 0;

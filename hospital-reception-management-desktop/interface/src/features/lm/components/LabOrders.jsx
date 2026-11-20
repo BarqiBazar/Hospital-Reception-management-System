@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { Button } from "primereact/button";
-import { InputText } from "primereact/inputtext";
+import { SearchInput } from "./SearchInput";
 import { Dropdown } from "primereact/dropdown";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
@@ -70,7 +70,7 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
   };
 
   const testsBody = (o) => (
-    <div className="flex flex-wrap gap-1">{(o.tests || []).map((t) => <Tag key={`${o._id}-${t.lineNo}`} value={t.name} severity="info" />)}</div>
+    <div className="flex flex-wrap gap-1">{(o.tests || []).map((t) => <Tag key={`${o._id}-${t.lineNo}`} value={t.attributes && t.attributes.length ? `${t.name} · ${t.attributes.length} attribute${t.attributes.length === 1 ? "" : "s"}` : t.name} severity="info" title={t.attributes && t.attributes.length ? t.attributes.map((a) => a.name).join(", ") : undefined} />)}</div>
   );
   // The HMS account (receptionist) that created the order: name, short account id; full id / username / role on hover.
   const orderedByBody = (o) => (
@@ -100,11 +100,8 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
           <p className="text-sm text-gray-500">Orders billed in HMS and received by the laboratory. Patients are registered in HMS only.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="p-input-icon-left">
-            <i className="pi pi-search" />
-            <InputText value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Order number or patient id (P-…)" className="w-72" />
-          </span>
-          <Dropdown value={status} options={STATUS_OPTIONS} onChange={(e) => setStatus(e.value)} className="w-48" />
+          <SearchInput value={search} onChange={setSearch} placeholder="Order number or patient id (P-…)" width="19rem" />
+          <Dropdown value={status} options={STATUS_OPTIONS} onChange={(e) => setStatus(e.value)} placeholder="All orders" aria-label="Filter by status" className="w-48" />
           <Button icon="pi pi-refresh" label="Refresh" outlined onClick={load} loading={loading} />
           {canSync && <Button icon="pi pi-sync" label="Sync from HMS" severity="secondary" onClick={sync} loading={loading} tooltip="Re-check the last 7 days of laboratory fees" />}
         </div>

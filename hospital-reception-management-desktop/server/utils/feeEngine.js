@@ -13,6 +13,8 @@ const {
   opdRuleFor, isOpdFeeUniversal, normalizeCardStatus, isCardHonoured,
 } = require("./patientBilling");
 
+const { chargeFor, snapshotOf } = require("./labCharge");
+
 const num = (n) => Math.max(0, Number(n) || 0);
 const byName = (list, name) =>
   (Array.isArray(list) ? list : []).find((x) => `${x?.name || ""}`.trim().toLowerCase() === `${name || ""}`.trim().toLowerCase());
@@ -31,6 +33,7 @@ const computeBill = (settings, patient, input = {}) => {
   const s = settings || {};
   const deskCode = `${input.deskCode || "general"}`;
   const warnings = [];
+  const errors = [];     // the request cannot be priced (e.g. an attribute-priced test without a valid attribute selection): the caller refuses it
 
   const types = normalizePatientTypes(s.patientTypes);
   const typeName = resolvePatientTypeName(types, patient?.patientType);
@@ -61,11 +64,31 @@ const computeBill = (settings, patient, input = {}) => {
       const hit = byName(s.labTests, name);
       if (!hit) { warnings.push(`Unknown lab test ignored: ${name}`); continue; }
       if (tests.some((x) => x.name === hit.name)) { warnings.push(`Duplicate lab test ignored: ${hit.name}`); continue; }   // a test is billed once per order
+      // Attribute-priced test: billed from the SELECTED attributes (server-side prices), never from the whole-test price.
+      // input.attributePricing = Map<hmsTestId, { minPercent, attributes[{id,code,name,price}] }> (null = unavailable);
+      // input.attributeSelections = { <test name, lower case>: [attribute id] } as sent by the desk (advisory: validated here).
+      const wanted = input.attributeSelections && Array.isArray(input.attributeSelections[`${hit.name}`.toLowerCase()]) ? [...new Set(input.attributeSelections[`${hit.name}`.toLowerCase()].map(String))] : [];
+      const ap = input.attributePricing && hit.id ? input.attributePricing.get(hit.id) : null;
+      let charge = null;
+      if (wanted.length && !input.attributePricing) { errors.push(`Attribute pricing is unavailable, so "${hit.name}" cannot be ordered by attribute right now.`); continue; }
+      if (ap) {
+        if (!wanted.length) { errors.push(`Choose at least one attribute for "${hit.name}".`); continue; }
+        // THIS test's own charge: max(selected attributes, the Administrator's minimum percentage of the test's full price).
+        // Never a fixed whole-test price, and never worked out against the other tests of the order.
+        charge = chargeFor({ attributes: ap.attributes, selectedIds: wanted, minPercent: ap.minPercent });
+        for (const id of charge.missing) errors.push(`Attribute ${id} is not available for "${hit.name}" (inactive or removed).`);
+        if (charge.missing.length) continue;
+      } else if (wanted.length) { errors.push(`"${hit.name}" is not priced by attribute; it is billed as a whole test.`); continue; }
+      const listPrice = charge ? charge.finalPrice : num(hit.price);
       const rule = ruleForItem(type, "laboratory", hit);   // the catalogue entry carries the stable id
       // `id` = the stable catalogue id, so the Laboratory module can map a billed test to its definition even
       // after the test is renamed. Only added when the catalogue entry has one (old shape otherwise).
-      tests.push(hit.id ? { id: hit.id, name: hit.name, price: num(hit.price) } : { name: hit.name, price: num(hit.price) });
-      lines.push({ name: hit.name, item: hit, ...priceLine(hit.price, rule, cardStatus) });
+      const entry = hit.id ? { id: hit.id, name: hit.name, price: listPrice } : { name: hit.name, price: listPrice };
+      // A test billed by attribute: `price` is the FINAL charge. Each attribute keeps its own price and `pricing` snapshots the
+      // minimum percentage, full price, minimum price and selected total used, so later price/percentage changes never alter this bill.
+      if (charge) { entry.attributes = charge.chosen.map((a) => ({ id: a.id, code: a.code, name: a.name, price: num(a.price) })); entry.pricing = snapshotOf(charge); }
+      tests.push(entry);
+      lines.push({ name: hit.name, item: hit, ...priceLine(listPrice, rule, cardStatus) });
     }
   } else if (service === "specialist") {
     const hit = byName(s.specialtyTypes, input.specialtyName);
@@ -113,6 +136,7 @@ const computeBill = (settings, patient, input = {}) => {
       })),
     },
     warnings,
+    errors,
   };
 };
 

@@ -18,6 +18,7 @@ const { createNamedListService } = require("./config/namedList");
 const { createCategoryService } = require("./config/categories");
 const { createTemplateService } = require("./config/templates");
 const { createTestService } = require("./config/tests");
+const { createAttributeService } = require("./config/attributes");
 const { createCatalogueService } = require("./config/catalogue");
 const { createLabelConfigService } = require("./config/labelConfig");
 const { createSampleService } = require("./samples/sampleService");
@@ -29,6 +30,7 @@ const { createDashboardService } = require("./dashboard/dashboardService");
 const { createRecoveryService } = require("./recovery/recoveryService");
 const { registerRecoveryHandlers } = require("./recovery/handlers");
 const { migrateConfigToShared, inspectSharedConfig } = require("./migration/configMigration");
+const { createDefaultsService } = require("./defaults/defaultsService");
 
 const DEFAULTS = { enabled: true, intervalHours: 24, keep: 14, restoreTestEveryDays: 7 };
 const HOSPITALS_CACHE_MS = 60 * 1000;
@@ -80,7 +82,8 @@ const build = (injected) => {
       const doc = res.rows.length ? res.rows[0].doc : null;
       if (!doc) throw new LmError("LMS_NOT_FOUND", "Hospital Setup has not been saved yet.", 404);
       const list = withItemIds(doc.labTests);
-      const result = mutate(list, LmError);            // edits ONE item of the list (price) or appends ONE new item; throws a LmError to refuse
+      const result = mutate(list, LmError, doc);       // edits ONE item of the list (price), appends ONE new item, or (default package install) merges the package catalogue; throws a LmError to refuse
+      if (result && result.noWrite) return result;     // nothing to change: Hospital Setup is not saved again
       doc.labTests = list;
       doc.updatedAt = new Date().toISOString();
       try {
@@ -123,11 +126,12 @@ const build = (injected) => {
   const categories = createCategoryService({ store, audit, testsUsingCategory: (h, c) => testSvc.countActiveInCategory(h, c) });
   const templates = createTemplateService({ store, audit, activeTestsUsing: (h, c) => testSvc.countActiveUsingTemplate(h, c) });
   testSvc = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue });
+  const attributes = createAttributeService({ store, audit, tests: testSvc, templates });
   const catalogue = createCatalogueService({ fetchCatalogue, tests: testSvc, updatePrice: setCataloguePrice, addItem: addCatalogueItem, audit });
   const label = createLabelConfigService({ store, audit });
   const samples = createSampleService({ store, audit, orders, tests: testSvc, sampleTypes, reasons, labelConfig: label, recovery });
   // Reception read-only views: the registration catalogue (group / subgroup / test / price) and the live sample-submission state for the token.
-  const { registrationCatalogue } = createRegistrationCatalogue({ fetchCatalogue, tests: testSvc, categories });
+  const { registrationCatalogue } = createRegistrationCatalogue({ fetchCatalogue, tests: testSvc, categories, attributes });
   const tokenStatus = async ({ hospitalId, txId }) => {
     const d = await samples.orderDetail({ hospitalId, txId });
     if (!d) return null;
@@ -144,7 +148,7 @@ const build = (injected) => {
     const [defs, cats] = await Promise.all([testSvc.list(hospitalId), categories.list(hospitalId)]);
     return findInactive({ tests, defs, cats });
   };
-  const results = createResultService({ store, audit, orders, tests: testSvc, templates, samples, recovery });
+  const results = createResultService({ store, audit, orders, tests: testSvc, templates, samples, attributes, recovery });
   const reportSettings = createReportConfigService({ store, audit });
   let backupRef;   // set below: a backup is requested (debounced) after each report is generated
   let backupTimer;
@@ -156,7 +160,25 @@ const build = (injected) => {
       if (backupTimer.unref) backupTimer.unref();
     },
   });
-  const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, label, reportSettings, catalogue };
+  const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, attributes, label, reportSettings, catalogue };
+
+  // DEFAULT LABORATORY PACKAGE: a new hospital starts with our master configuration (see defaults/defaultsService.js).
+  const defaults = createDefaultsService({
+    configDb: config.dbLabConfig || config.dbLabTests,
+    // Hospital Setup is read here and written ONLY through saveCatalogue (the single, conflict-retrying path every catalogue write uses).
+    settings: {
+      read: async (hospitalId) => { const r = await config.dbSettings.query("settings/byUserId", { key: hospitalId, include_docs: true }); return r.rows.length ? r.rows[0].doc : null; },
+      update: (hospitalId, mutate) => saveCatalogue(hospitalId, mutate),
+    },
+    // A hospital that has not started operating has no HMS transactions yet.
+    isFresh: async () => {
+      if (!config.dbTransactions) return true;
+      const r = await config.dbTransactions.allDocs({ limit: 25 });
+      return !r.rows.some((x) => !String(x.id).startsWith("_design/"));
+    },
+    audit, logInfo,
+  });
+  configServices.defaults = defaults;
 
   const configFile = path.join(appDataBase, "lms-backup-config.json");
   const getSettings = () => {
@@ -229,7 +251,7 @@ const build = (injected) => {
     return r;
   };
   configServices.shared = { status: sharedConfigStatus, migrate: migrateConfig };
-  return { sharedConfigStatus, migrateConfig, rawDatabases: { patient: config.dbLabTests, config: config.dbLabConfig }, notify, fetchTransaction, fetchPayment, inactiveBilledTests, registrationCatalogue, tokenStatus, store, audit, recovery, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, dashboard };
+  return { sharedConfigStatus, migrateConfig, defaults, rawDatabases: { patient: config.dbLabTests, config: config.dbLabConfig }, notify, fetchTransaction, fetchPayment, inactiveBilledTests, attributePricing: (hospitalId) => attributes.pricingByHmsTest(hospitalId), registrationCatalogue, tokenStatus, store, audit, recovery, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, dashboard };
 };
 
 const getServices = () => {
@@ -263,6 +285,22 @@ const inactiveTestsSafe = async (hospitalId, tests) => {
   } catch (e) {
     logError("LM: inactive-test check failed (billing unaffected): ", e && e.message);
     return [];
+  }
+};
+
+/**
+ * For HMS billing: Map<hmsTestId, { testCode, attributes[] }> of the attribute-priced tests. Unlike the inactive-test check this does
+ * NOT fail open: if the laboratory module cannot answer, the caller must refuse an order that names attributes (never bill the
+ * whole-test price by mistake). Returns null when the module is unavailable.
+ */
+const attributePricingSafe = async (hospitalId) => {
+  try {
+    const s = getServices();
+    if (!s) return null;
+    return await s.attributePricing(hospitalId);
+  } catch (e) {
+    logError("LM: attribute pricing lookup failed: ", e && e.message);
+    return null;
   }
 };
 
@@ -312,7 +350,35 @@ const startLm = () => {
       if (r.differs.length) logError("[LM] these configuration documents differ between this computer and the shared database (the shared one is used): ", r.differs.join(", "));
     } catch (e) { logError("[LM] shared configuration migration failed (retried later): ", e && e.message); }
   };
-  const migrateFirst = setTimeout(migrateSharedConfig, 3000);
+  // DEFAULT LABORATORY PACKAGE for a NEW hospital: once the labtests -> labconfig copy above has finished (so existing configuration is
+  // seen first) and, when synchronisation is on, once labconfig has caught up with the central database (so a new computer of an
+  // existing hospital sees the hospital's own configuration and marker before deciding). Idempotent: a marker document records the decision.
+  let defaultsDone = false;
+  const ensureDefaults = async () => {
+    if (defaultsDone || !configMigrated) return;
+    try {
+      const { SYNC_ENABLED } = require("../db/config");
+      if (SYNC_ENABLED) {
+        const tracker = require("../utils/syncTracker");
+        let caughtUp = false;
+        for (let i = 0; i < 30 && !caughtUp; i += 1) {
+          const st = tracker.snapshot().dbs.find((d) => d.name === "labconfig");
+          if (st && st.status === "paused") caughtUp = true; else await new Promise((r) => setTimeout(r, 2000));
+        }
+        if (!caughtUp) return;                       // cannot tell yet whether the hospital already has a configuration: try again later
+      }
+      const ids = await s.hospitalIds();
+      if (!ids.length) return;
+      let waiting = false;
+      for (const hospitalId of ids) {
+        const r = await s.defaults.ensure({ hospitalId });
+        if (r.status === "waiting") waiting = true;
+      }
+      defaultsDone = !waiting;
+    } catch (e) { logError("[LM] default laboratory package could not be installed (retried later): ", e && e.message); }
+  };
+  const startupJobs = async () => { await migrateSharedConfig(); await ensureDefaults(); };
+  const migrateFirst = setTimeout(startupJobs, 3000);
   if (migrateFirst.unref) migrateFirst.unref();
   timers.push(migrateFirst);
   // LIVE: tell every open laboratory screen when the shared configuration changes (here or on another computer).
@@ -326,8 +392,8 @@ const startLm = () => {
       timers.push({ unref() {}, stop: () => { try { feed.cancel(); } catch (e) { /* ignore */ } } });
     }
   } catch (e) { logError("[LM] configuration change feed could not start: ", e && e.message); }
-  const first = setTimeout(async () => { await catchUp(); await backfillCreators(); await migrateSharedConfig(); }, 30000);
-  const every = setInterval(async () => { await catchUp(); await backfillCreators(); await migrateSharedConfig(); }, RECONCILE_EVERY_MS);
+  const first = setTimeout(async () => { await catchUp(); await backfillCreators(); await startupJobs(); }, 30000);
+  const every = setInterval(async () => { await catchUp(); await backfillCreators(); await startupJobs(); }, RECONCILE_EVERY_MS);
   if (first.unref) first.unref();
   if (every.unref) every.unref();
   timers = [first, every];
@@ -355,4 +421,4 @@ const stopLm = () => {
   timers = [];
 };
 
-module.exports = { getServices, syncOrderSafe, inactiveTestsSafe, startLm, stopLm, build };
+module.exports = { getServices, syncOrderSafe, inactiveTestsSafe, attributePricingSafe, startLm, stopLm, build };

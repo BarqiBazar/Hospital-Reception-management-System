@@ -15,7 +15,7 @@ const { createStockHistoryEntry } = require("./stockHistory.controller");
 const eventBus = require("../utils/eventBus");
 const rollup = require("../utils/rollup");
 const { appendAudit } = require("../utils/audit");
-const { syncOrderSafe, inactiveTestsSafe } = require("../lm");
+const { syncOrderSafe, inactiveTestsSafe, attributePricingSafe } = require("../lm");
 
 /**
  * RAISE THE CLAIM for a visit a card scheme owes for (or that the patient fronted against an inactive
@@ -226,7 +226,13 @@ const createTransaction = async (req, res) => {
       isNewPatient = prior.rows.length === 0;
     }
 
+    // Laboratory tests priced by attribute: the desk sends which attributes the doctor advised; the server prices them.
+    const feeTests = Array.isArray(fee?.tests) ? fee.tests : [];
+    const attributeSelections = {};
+    for (const t of feeTests) if (t && t.name && Array.isArray(t.attributeIds)) attributeSelections[`${t.name}`.trim().toLowerCase()] = t.attributeIds.map(String).slice(0, 200);
+    const attributePricing = category?.code === "laboratory" ? await attributePricingSafe(adminId) : null;
     const priced = computeBill(hospitalSettings, patientDoc, {
+      attributePricing, attributeSelections,
       deskCode: category?.code,
       specialtyName: category?.code === "specialist" ? category?.name : "",
       testNames: (Array.isArray(fee?.tests) ? fee.tests : []).map((t) => t?.name).filter(Boolean),
@@ -237,6 +243,7 @@ const createTransaction = async (req, res) => {
       // The desk holds the card in its hand; the record only remembers the last answer.
       cardStatus: healthCard?.status || patientDoc?.cardStatus,
     });
+    if (priced.errors && priced.errors.length) return res.status(400).json({ message: priced.errors[0], errors: priced.errors, code: "LAB_ATTRIBUTE_SELECTION" });
     if (priced.warnings.length) {
       logError("TRANSACTION CONTROLLER - PRICING: ", new Error(priced.warnings.join(" | ")));
     }

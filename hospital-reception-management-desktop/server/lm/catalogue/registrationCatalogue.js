@@ -10,6 +10,8 @@
  *    A test is SUBMITTED when its sample(s) have been registered (collected) and not rejected. Payment is never consulted.
  */
 
+const { testPrices } = require("../../utils/labCharge");
+
 const UNGROUPED = "Not yet grouped";
 
 /** Group (top-level category) and subgroup (the rest of the path) names for a category code. */
@@ -20,17 +22,24 @@ const pathOf = (code, byCode) => {
   return { group: chain[0] ? chain[0].name : "", groupCode: chain[0] ? chain[0].code : "", subgroup: chain.length > 1 ? chain.slice(1).map((c) => c.name).join(" > ") : "", subgroupCode: chain.length > 1 ? chain[chain.length - 1].code : "" };
 };
 
-const createRegistrationCatalogue = ({ fetchCatalogue, tests, categories }) => {
+const createRegistrationCatalogue = ({ fetchCatalogue, tests, categories, attributes }) => {
   const registrationCatalogue = async (hospitalId) => {
-    const [items, defs, cats] = await Promise.all([fetchCatalogue(hospitalId), tests.list(hospitalId), categories.list(hospitalId)]);
+    const [items, defs, cats, pricing] = await Promise.all([fetchCatalogue(hospitalId), tests.list(hospitalId), categories.list(hospitalId), attributes ? attributes.pricingByHmsTest(hospitalId) : new Map()]);
     const byHms = new Map(defs.map((d) => [d.hmsTestId, d]));
     const byCode = new Map(cats.map((c) => [c.code, c]));
     const rows = items.map((i) => {
       const d = byHms.get(i.id);
       const p = d ? pathOf(d.categoryCode, byCode) : { group: "", groupCode: "", subgroup: "", subgroupCode: "" };
       const catInactive = !!(d && d.categoryCode && byCode.get(d.categoryCode) && !byCode.get(d.categoryCode).active);
+      const ap = pricing.get(i.id);
+      const attrs = ap ? ap.attributes : [];
+      // Full price = every active attribute; minimum = the Administrator's percentage of it. The desk shows both, the server bills with them.
+      const tp = ap ? testPrices(attrs, ap.minPercent) : null;
       return {
-        id: i.id, name: i.name, code: d ? d.code : "", price: i.price,
+        id: i.id, name: i.name, code: d ? d.code : "", price: ap ? tp.fullPrice : i.price,
+        pricing: ap ? "attributes" : "test", wholePrice: i.price,
+        ...(tp ? { fullPrice: tp.fullPrice, minPercent: tp.minPercent, minPrice: tp.minPrice } : {}),
+        attributes: attrs.map((a) => ({ id: a.id, code: a.code, name: a.name, price: a.price })),
         group: p.group || UNGROUPED, groupCode: p.groupCode, subgroup: p.subgroup, subgroupCode: p.subgroupCode,
         configured: !!d, active: d ? !!d.active && !catInactive : true,
         selectable: d ? !!d.active && !catInactive : true,

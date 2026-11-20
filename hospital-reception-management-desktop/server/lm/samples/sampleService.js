@@ -348,7 +348,7 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
       const r = await tests.resolveForLine(hospitalId, line);
       const c = computeLine(line, samples, r && r.test.active ? r : null);
       lines.push({
-        lineNo: line.lineNo, name: line.name, hmsTestId: line.hmsTestId, ...c,
+        lineNo: line.lineNo, name: line.name, hmsTestId: line.hmsTestId, ...(line.attributes ? { attributes: line.attributes } : {}), ...c,
         configStatus: !r ? "not_configured" : r.test.active ? "configured" : "inactive",
         matchedBy: r ? r.matchedBy : null,
         test: r ? { code: r.test.code, name: r.test.name, sampleRequirements: r.test.sampleRequirements.map((q) => ({ sampleTypeCode: q.sampleTypeCode, sampleTypeName: (types.get(q.sampleTypeCode) || {}).name || q.sampleTypeCode })) } : null,

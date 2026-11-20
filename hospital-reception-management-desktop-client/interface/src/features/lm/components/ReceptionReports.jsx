@@ -1,5 +1,4 @@
 import { useCallback, useContext, useEffect, useState } from "react";
-import printJS from "print-js";
 import { Button } from "primereact/button";
 import { InputText } from "primereact/inputtext";
 import { Dropdown } from "primereact/dropdown";
@@ -9,7 +8,8 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { orderedByName, orderedByTitle } from "../utils/orderedBy";
 import { lmApi, errorText } from "../api/lmApi";
-import { deskAction, downloadBlob, openBlob, pdfName } from "../utils/reportHelpers";
+import { deskAction, downloadBlob, pdfName } from "../utils/reportHelpers";
+import { PdfViewerDialog } from "./PdfViewerDialog";
 import { fmtTime } from "../utils/resultHelpers";
 
 export const DESK_STATUS_OPTIONS = [
@@ -32,6 +32,7 @@ export const ReceptionReports = ({ can }) => {
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState("");
   const [info, setInfo] = useState(null);
+  const [viewer, setViewer] = useState(null);          // { blob, row, autoPrint }: the report shown in the app
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target ? e.target.value : e.value }));
 
   const load = useCallback(async (q) => {
@@ -50,14 +51,9 @@ export const ReceptionReports = ({ can }) => {
     catch (e) { showGlobalToast({ severity: "error", summary: "Could not open the report", detail: errorText(e), life: 7000 }); await load(f); return null; }
     finally { setBusy(""); }
   };
-  const view = async (row) => { const b = await fetchBlob(row); if (b) openBlob(b, pdfName(row)); };
+  const view = async (row) => { const b = await fetchBlob(row); if (b) setViewer({ blob: b, row, autoPrint: false }); };
   const download = async (row) => { const b = await fetchBlob(row); if (b) downloadBlob(b, pdfName(row)); };
-  const print = async (row) => {
-    const b = await fetchBlob(row);
-    if (!b) return;
-    const url = URL.createObjectURL(new Blob([b], { type: "application/pdf" }));
-    printJS({ printable: url, type: "pdf", onLoadingEnd: () => setTimeout(() => URL.revokeObjectURL(url), 30000), onError: () => URL.revokeObjectURL(url) });
-  };
+  const print = async (row) => { const b = await fetchBlob(row); if (b) setViewer({ blob: b, row, autoPrint: true }); };
   const confirm = async (row) => {
     setBusy(`${row.transactionId}:${row.lineNo}`);
     try { await lmApi.reports.confirm(row.transactionId, row.lineNo); showGlobalToast({ severity: "success", summary: "Receipt confirmed", life: 3000 }); await load(f); }
@@ -67,7 +63,7 @@ export const ReceptionReports = ({ can }) => {
   return (
     <div className="p-4 space-y-4">
       <div>
-        <h2 className="text-xl font-semibold flex items-center gap-2"><i className="pi pi-file-pdf" style={{ color: "#2563eb" }} />Laboratory Reports</h2>
+        <h2 className="text-xl font-semibold flex items-center gap-2" data-testid="reception-lab-reports"><i className="pi pi-file-pdf" style={{ color: "#2563eb" }} />Laboratory Reports</h2>
         <p className="text-sm text-gray-500">A report is visible here as soon as the technician submits the result. <b>Pending Approval</b> copies are preliminary and stamped NOT APPROVED; only <b>Approved</b> reports are final. Reception can view, download and print them, but cannot change results or approve.</p>
       </div>
       <div className="border rounded p-3 space-y-2">
@@ -98,7 +94,11 @@ export const ReceptionReports = ({ can }) => {
                   <td className="p-2">{r.patient?.name || "Walk-in"}<div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></td>
                   <td className="font-mono">{r.orderNumber}<div className="text-xs text-gray-500">token {r.token ?? "-"}</div></td>
                   <td title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</td>
-                  <td>{r.testName}</td>
+                  <td>{r.testName}
+                    {r.attributes && r.attributes.length
+                      ? <div className="flex flex-wrap gap-1 mt-1" data-testid="row-attributes">{r.attributes.map((a) => <span key={a.code} className="text-xs px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-100">{a.name}</span>)}</div>
+                      : null}
+                  </td>
                   <td>{r.group || "-"}<div className="text-xs text-gray-500">{r.subgroup}</div></td>
                   <td>{day(r.collectedAt)}</td>
                   <td>{day(r.reportDate)}{r.designName ? <div className="text-xs text-gray-500">{r.designName}</div> : null}</td>
@@ -119,6 +119,7 @@ export const ReceptionReports = ({ can }) => {
           </tbody>
         </table></div>
       )}
+      {viewer && <PdfViewerDialog blob={viewer.blob} filename={pdfName(viewer.row)} title={`${viewer.row.testName} - order ${viewer.row.orderNumber}${viewer.row.final ? "" : " (preliminary, not approved)"}`} autoPrint={viewer.autoPrint} onDownload={() => downloadBlob(viewer.blob, pdfName(viewer.row))} onHide={() => setViewer(null)} />}
       <Dialog header="Report status" visible={!!info} onHide={() => setInfo(null)} style={{ width: "28rem" }}>
         {info && (<div className="space-y-2 text-sm">
           <div><b>{info.patient?.name}</b> · {info.testName}</div>

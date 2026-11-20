@@ -225,11 +225,14 @@ export default function Navbar() {
     if (userRole === "admin" || staffRole === "admin" || hasPermission("patientflow", "view")) {
       items.push(nav("Patient Flow", "pi pi-sitemap", "/patient-flow"));
     }
+    // Laboratory Reports: its OWN top-level item beside Patients and Patient Flow (not inside the Laboratory or Reports dropdowns).
+    // The Super Admin opens the administrator page; a receptionist holding labreports.view opens the reception page.
+    if (userRole === "admin") items.push(nav("Laboratory Reports", "pi pi-file-pdf", "/lms/admin-reports"));
+    else if (isReception) items.push(nav("Laboratory Reports", "pi pi-file-pdf", "/lms/lab-reports"));
     // A receptionist sees only THEIR OWN collections + a personal analytics tab + their cash ledger.
     if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
     if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
     if (isReception) items.push(nav("Day List", "pi pi-list", "/patient-list"));
-    if (isReception) items.push(nav("Lab Reports", "pi pi-file-pdf", "/lms/lab-reports"));
     if (isReception) items.push(nav("My Ledger", "pi pi-wallet", "/my-ledger"));
 
     const reports = [

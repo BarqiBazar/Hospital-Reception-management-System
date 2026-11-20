@@ -18,6 +18,7 @@ import {
 } from "@/features/settings/utils/patientBilling";
 import { Box, Num, BoxFooter, RowSave } from "@/features/settings/components/setup/Box";
 import { CategoryPricing, categoryModeOf } from "@/features/settings/components/setup/CategoryPricing";
+import { LabCatalogueTree } from "@/features/lm/components/LabCatalogueTree";
 
 const pkr = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
 
@@ -146,7 +147,7 @@ export const HospitalSetup = () => {
   // that no longer exists — TabView would render an empty panel with no way back.
   useEffect(() => {
     // Tabs are: categories (0…N-1) · "+" (N) · Base Prices (N+1).
-    if (tab > patientTypes.length + 1) setTab(Math.max(0, patientTypes.length + 1));
+    if (tab > patientTypes.length + 2) setTab(Math.max(0, patientTypes.length + 2));
   }, [patientTypes.length, tab]);
 
   // Leaving with unsaved work is the one way this screen can lose an edit, so the browser asks.
@@ -554,6 +555,11 @@ export const HospitalSetup = () => {
               </Box>
             </div>
           </div>
+        </TabPanel>
+
+        {/* ===== LABORATORY CATALOGUE — read-only hierarchy: group > subgroup > test > attributes ===== */}
+        <TabPanel header="Lab catalogue" leftIcon="pi pi-sitemap mr-2" headerClassName="hms-tab-right">
+          <div className="h-full overflow-auto p-1"><LabCatalogueTree /></div>
         </TabPanel>
       </TabView>
 

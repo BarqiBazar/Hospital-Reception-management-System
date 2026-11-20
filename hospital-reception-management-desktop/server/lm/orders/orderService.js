@@ -36,6 +36,13 @@ const isLabTransaction = (tx) => {
 
 const hospitalIdOfTx = (tx) => (tx && (tx.adminId || tx.admin)) || null;
 
+/** The attributes billed on one test line (no prices: what was paid lives in the HMS transaction). `null` = a whole-test line. */
+const cleanAttributes = (t) => {
+  if (!Array.isArray(t.attributes) || !t.attributes.length) return null;
+  const out = t.attributes.filter((a) => a && typeof a.code === "string" && a.code).map((a) => ({ attributeId: String(a.id || "").slice(0, 80), code: String(a.code).slice(0, 40), name: String(a.name || "").slice(0, 120) }));
+  return out.length ? out : null;
+};
+
 const cleanTests = (tx) => {
   const list = tx.fee && Array.isArray(tx.fee.tests) ? tx.fee.tests : [];
   return list
@@ -46,6 +53,7 @@ const cleanTests = (tx) => {
       // older records carry the name only and are matched by name in Phase 3).
       hmsTestId: typeof t.id === "string" && t.id ? t.id : null,
       name: String(t.name).trim().slice(0, 200),
+      ...(cleanAttributes(t) ? { attributes: cleanAttributes(t) } : {}),
     }));
 };
 

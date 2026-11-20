@@ -33,7 +33,10 @@ const TOKEN_RE = /^[A-Za-z0-9-]{1,20}$/;
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const createResultService = ({ store, audit, orders, tests, templates, samples, recovery = NOOP, now = () => new Date() }) => {
+/** A template definition reduced to the given field codes (sections left without fields are dropped). */
+const onlyFields = (definition, codes) => ({ ...definition, sections: definition.sections.map((s) => ({ ...s, fields: s.fields.filter((f) => codes.includes(f.code)) })).filter((s) => s.fields.length) });
+
+const createResultService = ({ store, audit, orders, tests, templates, samples, attributes = null, recovery = NOOP, now = () => new Date() }) => {
   const headId = (txId, lineNo) => `lms:result:${txId}:${lineNo}`;
   const verId = (txId, lineNo, n) => `lms:resultver:${txId}:${lineNo}:${n}`;
   const actorOf = (user) => ({ id: (user && user._id) || "", name: String((user && (user.name || user.username)) || "").slice(0, 100) });
@@ -92,7 +95,20 @@ const createResultService = ({ store, audit, orders, tests, templates, samples, 
     if (!tv || !tv.templateCode || !tv.templateVersion) throw new LmError("LMS_TEST_NOT_CONFIGURED", `"${line.name}" has no complete configuration (version ${testVersion}).`, 409, { lineNo: line.lineNo });
     const tpl = await templates.getVersion(hospitalId, tv.templateCode, tv.templateVersion);
     if (!tpl) throw new LmError("LMS_TEST_NOT_CONFIGURED", `The result template of "${line.name}" is missing.`, 409);
-    return { testCode, testVersion, name: tv.name, templateCode: tv.templateCode, templateVersion: tv.templateVersion, definition: tpl.definition, fieldConfig: tv.fieldConfig || {}, fields: fieldsOf(tpl.definition) };
+    let definition = tpl.definition; let fields = fieldsOf(definition); let fieldConfig = tv.fieldConfig || {};
+    // Attribute-priced line: ONLY the fields of the ordered attributes. The choice is pinned on the result head at the first
+    // save, so a later change to an attribute never changes an open result. A legacy line (no attributes) keeps the whole template.
+    let fieldCodes = null;
+    if (headDoc) fieldCodes = Array.isArray(headDoc.fieldCodes) ? headDoc.fieldCodes : null;
+    else if (line.attributes && line.attributes.length) {
+      fieldCodes = attributes ? await attributes.fieldCodesFor(hospitalId, testCode, line.attributes.map((a) => a.code), fields.map((f) => f.code)) : null;
+      if (!fieldCodes || !fieldCodes.length) throw new LmError("LMS_TEST_NOT_CONFIGURED", `The attributes ordered for "${line.name}" have no result fields mapped yet. Ask the Administrator to map them.`, 409, { lineNo: line.lineNo });
+    }
+    if (fieldCodes) {
+      definition = onlyFields(definition, fieldCodes); fields = fieldsOf(definition);
+      fieldConfig = Object.fromEntries(Object.entries(fieldConfig).filter(([k]) => fieldCodes.includes(k)));
+    }
+    return { testCode, testVersion, name: tv.name, templateCode: tv.templateCode, templateVersion: tv.templateVersion, definition, fieldConfig, fields, fieldCodes };
   };
 
   const headView = (h) => (h ? {
@@ -125,7 +141,7 @@ const createResultService = ({ store, audit, orders, tests, templates, samples, 
     const cancelled = order.status === STATUS.CANCELLED;
     return {
       order: { transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskId: order.deskId || order.opdId || "default", deskName: order.deskName || null, status: order.status, orderedAt: order.orderedAt, reviewRequired: order.reviewRequired || null, patient: order.patient },
-      line: { lineNo: line.lineNo, name: line.name, lineStatus: line.lineStatus || "awaiting_sample" },
+      line: { lineNo: line.lineNo, name: line.name, lineStatus: line.lineStatus || "awaiting_sample", attributes: line.attributes || null },
       patientBasis: patientBasis(order), readiness: ready, cancelled, configProblem,
       test: form ? { code: form.testCode, name: form.name, version: form.testVersion, templateCode: form.templateCode, templateVersion: form.templateVersion } : null,
       definition: form ? form.definition : null, fieldConfig: form ? form.fieldConfig : null,
@@ -188,6 +204,7 @@ const createResultService = ({ store, audit, orders, tests, templates, samples, 
           ...head({ id: headId(txId, lineNo), type: "lms_result", hospitalId, nowIso, user }),
           orderId: order._id, hmsTransactionId: order.hmsTransactionId, hmsOrderNumber: order.hmsOrderNumber, lineNo, lineName: line.name,
           testCode: form.testCode, testVersion: form.testVersion, templateCode: form.templateCode, templateVersion: form.templateVersion,
+          ...(form.fieldCodes ? { fieldCodes: form.fieldCodes, attributeCodes: (line.attributes || []).map((a) => a.code) } : {}),
           status: "draft", currentVersion: 0, draft: { values: ev.values, savedAt: nowIso, savedBy: by, basedOnVersion: null }, correction: null,
         };
         try { saved = await store.create(doc); } catch (e) { if (e instanceof LmError && e.code === "LMS_DUPLICATE") throw new LmError("LMS_STALE_DRAFT", "This result was just started by someone else. Reload it.", 409); throw e; }
@@ -242,6 +259,7 @@ const createResultService = ({ store, audit, orders, tests, templates, samples, 
         ...head({ id: verId(txId, lineNo, n), type: "lms_result_version", hospitalId, nowIso, user }),
         orderId: order._id, hmsTransactionId: order.hmsTransactionId, hmsOrderNumber: order.hmsOrderNumber, lineNo, lineName: line.name,
         testCode: h.testCode, testVersion: h.testVersion, templateCode: h.templateCode, templateVersion: h.templateVersion,
+        ...(Array.isArray(h.fieldCodes) ? { fieldCodes: h.fieldCodes, attributeCodes: h.attributeCodes || [] } : {}),
         version: n, values: ev.values, warnings: ev.warnings, notices: ev.notices, evaluations: ev.evaluations,
         patientBasis: patientBasis(order), sampleIds: (await readiness(hospitalId, order, line)).sampleIds,
         submittedAt: nowIso, submittedBy: by, reason: correction ? h.correction.reason : null, previousVersion: correction ? h.currentVersion : null, changes,

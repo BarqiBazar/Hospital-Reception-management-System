@@ -9,6 +9,7 @@ const { createNamedListService } = require("../../lm/config/namedList");
 const { createCategoryService } = require("../../lm/config/categories");
 const { createTemplateService } = require("../../lm/config/templates");
 const { createTestService } = require("../../lm/config/tests");
+const { createAttributeService } = require("../../lm/config/attributes");
 const { createCatalogueService } = require("../../lm/config/catalogue");
 const { createLabelConfigService } = require("../../lm/config/labelConfig");
 const { createSampleService } = require("../../lm/samples/sampleService");
@@ -58,10 +59,11 @@ const setup = async ({ now = () => FIXED, withRecovery = false, recoveryNow } = 
   const templates = createTemplateService({ store, audit });
   const fetchCatalogue = async () => catalogue;
   tests = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue });
+  const attributes = createAttributeService({ store, audit, tests, templates, now });
   const label = createLabelConfigService({ store, audit });
   const catalogueSvc = createCatalogueService({ fetchCatalogue, tests });
   const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, labelConfig: label, recovery, now });
-  const results = createResultService({ store, audit, orders, tests, templates, samples, recovery, now });
+  const results = createResultService({ store, audit, orders, tests, templates, samples, attributes, recovery, now });
 
   await categories.create({ ...ctx, body: { code: "cat", name: "Category" } });
   await sampleTypes.create({ ...ctx, body: { code: "sa", name: "Sample A" } });
@@ -83,7 +85,7 @@ const setup = async ({ now = () => FIXED, withRecovery = false, recoveryNow } = 
   const ref = (txId = "tx-1", lineNo = 1) => ({ hospitalId: H, user: tech, txId, lineNo });
   /** Save a draft and return its revision; with `submit` also submit it. */
   const draft = async (values = GOOD, txId = "tx-1", lineNo = 1) => (await results.saveDraft({ ...ref(txId, lineNo), values })).result;
-  return { ...t, recovery, handlers, auditBuilders, store, audit, orders, tests, templates, sampleTypes, reasons, categories, samples, results, catalogue: catalogueSvc, mk, sample, ref, draft, ctx };
+  return { ...t, recovery, handlers, auditBuilders, store, audit, orders, tests, templates, attributes, sampleTypes, reasons, categories, samples, results, catalogue: catalogueSvc, mk, sample, ref, draft, ctx };
 };
 
 module.exports = { setup, tx, H, admin, tech, ctx, DEFINITION, FIELD_CONFIG, GOOD, FIXED };

@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Button } from "primereact/button";
-import { InputText } from "primereact/inputtext";
+import { SearchInput } from "./SearchInput";
 import { Dropdown } from "primereact/dropdown";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
@@ -56,12 +56,9 @@ export const LabSamples = ({ can }) => {
           <p className="text-sm text-gray-500">Scan a barcode, or type a Sample ID or order number and press Enter. A barcode is optional.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="p-input-icon-left">
-            <i className="pi pi-search" />
-            <InputText ref={inputRef} value={scan} onChange={(e) => setScan(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") lookup(); }} placeholder="Scan barcode, or type Sample ID / order number" className="w-80 font-mono" autoComplete="off" />
-          </span>
+          <SearchInput ref={inputRef} value={scan} onChange={setScan} onKeyDown={(e) => { if (e.key === "Enter") lookup(); }} placeholder="Scan barcode, or type Sample ID / order number" width="24rem" className="font-mono" autoComplete="off" />
           <Button label="Open" icon="pi pi-arrow-right" onClick={lookup} disabled={!scan.trim()} />
-          <Dropdown value={status} options={STATUS_OPTIONS} onChange={(e) => setStatus(e.value)} className="w-48" />
+          <Dropdown value={status} options={STATUS_OPTIONS} onChange={(e) => setStatus(e.value)} placeholder="All samples" aria-label="Filter by status" className="w-48" />
           <Button icon="pi pi-refresh" outlined onClick={load} loading={loading} tooltip="Refresh" />
         </div>
       </div>

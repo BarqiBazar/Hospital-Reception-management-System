@@ -60,6 +60,18 @@ const addReportRoutes = (router, { reports }) => {
   router.post(`${R}/generate`, approve, asyncHandler(async (req, res) => res.status(200).json(await reports.generate({ ...base(req), design: str(bodyOf(req).design, 40) }))));
   router.post(`${R}/publish`, approve, asyncHandler(async (req, res) => res.status(200).json(await reports.publish(base(req)))));
 
+  // ---- administrator: the Laboratory Reports page (Super Admin only; same filters as reception, all orders, plus the entered results) ----
+  const adminView = requirePermission("lms.reports.admin");
+  router.get("/reports/admin/search", adminView, asyncHandler(async (req, res) => {
+    const q = req.query;
+    res.status(200).json({ rows: await reports.deskSearch({
+      hospitalId: req.lm.hospitalId, user: req.user, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), patientName: str(q.patientName, 100),
+      token: str(q.token, 30), test: str(q.test, 100), from: str(q.from, 10), to: str(q.to, 10), status: str(q.status, 30), limit: Number(q.limit) || undefined,
+    }) });
+  }));
+  router.get("/reports/admin/:id/:lineNo", adminView, asyncHandler(async (req, res) => res.status(200).json(await reports.adminDetail(base(req)))));
+  router.get("/reports/admin/:id/:lineNo/file", adminView, asyncHandler(async (req, res) => sendPdf(res, await reports.downloadForAdmin(base(req)), disposition(req))));
+
   // ---- reception: published reports only ----
   router.get("/reports/desk", deskView, asyncHandler(async (req, res) => {
     const q = req.query;

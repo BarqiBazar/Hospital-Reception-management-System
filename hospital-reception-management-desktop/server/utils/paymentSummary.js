@@ -16,7 +16,11 @@ const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 const paymentSummary = (tx) => {
   if (!tx || typeof tx !== "object") return null;
-  const tests = (Array.isArray(tx.fee && tx.fee.tests) ? tx.fee.tests : []).map((t) => ({ id: t.id || null, name: String(t.name || ""), price: r2(t.price) }));
+  // A test billed by attribute carries the attributes (and their own prices) the desk charged; a whole-test line has none.
+  const attributesOf = (t) => (Array.isArray(t.attributes) && t.attributes.length ? t.attributes.map((a) => ({ name: String((a && a.name) || ""), price: r2(a && a.price) })) : null);
+  // ...and the snapshot of how its price was made (selected total, full price, minimum percentage and price): what a later receipt shows.
+  const pricingOf = (p) => (p && typeof p === "object" ? { selectedTotal: r2(p.selectedTotal), fullPrice: r2(p.fullPrice), minPercent: Number(p.minPercent) || 0, minPrice: r2(p.minPrice), minimumApplied: !!p.minimumApplied, finalPrice: r2(p.finalPrice) } : null);
+  const tests = (Array.isArray(tx.fee && tx.fee.tests) ? tx.fee.tests : []).map((t) => { const attrs = attributesOf(t); const pr = attrs ? pricingOf(t.pricing) : null; return { id: t.id || null, name: String(t.name || ""), price: r2(t.price), ...(attrs ? { attributes: attrs } : {}), ...(pr ? { pricing: pr } : {}) }; });
   const totalCharges = r2(tests.reduce((s, t) => s + t.price, 0));
   const net = r2(tx.grandTotal !== undefined ? tx.grandTotal : totalCharges);
   const discount = r2(tx.discount !== undefined ? tx.discount : Math.max(0, totalCharges - net));

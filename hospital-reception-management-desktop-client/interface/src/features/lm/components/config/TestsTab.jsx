@@ -17,6 +17,7 @@ import { FormRenderer } from "../FormRenderer";
 import { fieldsOf, isNumericType, typeLabel } from "../../utils/templateHelpers";
 import { buildTestBody, fromUiFieldConfigs, toUiFieldConfig, toUiFieldConfigs } from "../../utils/testConfigHelpers";
 import { flattenTree } from "../../utils/categoryTree";
+import { SearchInput } from "../SearchInput";
 import { PriceEditDialog } from "./PriceEditDialog";
 import { STATUS_FILTERS, filterTests, hasPrice, joinTests, parsePrice, pathOf, pkr } from "../../utils/priceListHelpers";
 
@@ -166,7 +167,7 @@ export const TestsTab = () => {
         <Button label="New test" icon="pi pi-plus" onClick={openNew} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="p-input-icon-left"><i className="pi pi-search" /><InputText value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name or code" className="w-64" /></span>
+        <SearchInput value={query} onChange={setQuery} placeholder="Search name or code" width="16rem" />
         <Dropdown value={catFilter} options={filterCatOptions} onChange={(e) => setCatFilter(e.value)} className="w-64" />
         <Dropdown value={statusFilter} options={STATUS_FILTERS} onChange={(e) => setStatusFilter(e.value)} className="w-44" />
         {noPriceCount > 0 && <Button label={`${noPriceCount} active without price`} icon="pi pi-exclamation-triangle" severity="warning" text size="small" onClick={() => { setStatusFilter("noprice"); setCatFilter(""); setQuery(""); }} />}

@@ -195,3 +195,13 @@ test("laboratory dashboard: technician with laborders.view only; reception, MS a
   assert.equal(canAccessRoute("/lms/dashboard", MS), false);
   assert.equal(canAccessRoute("/lms/dashboard", ACCOUNTANT), false);
 });
+
+// The Administrator's Laboratory Reports page: Super Admin only (the Super Admin bypasses the map, so ABSENCE from it is the lock).
+test("Laboratory Reports (administrator page) is reachable by no staff permission set; the reception page needs labreports.view", () => {
+  assert.equal(routePermissions["/lms/admin-reports"], undefined);
+  const everything = { laborders: { view: true, create: true, edit: true }, labreports: { view: true, edit: true }, staff: { view: true }, system: { view: true }, financialreports: { view: true }, feecollection: { view: true, create: true } };
+  assert.equal(canAccessRoute("/lms/admin-reports", everything), false, "not even a fully-permissioned staff account opens it");
+  assert.equal(canAccessRoute("/lms/lab-reports", { labreports: { view: true } }), true);
+  assert.equal(canAccessRoute("/lms/lab-reports", { laborders: { view: true } }), false, "the technician flags do not open the reception report page");
+  assert.equal(canAccessRoute("/lms/lab-reports", {}), false);
+});

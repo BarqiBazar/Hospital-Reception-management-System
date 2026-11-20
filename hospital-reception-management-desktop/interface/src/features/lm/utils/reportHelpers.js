@@ -46,3 +46,18 @@ export const openBlob = (blob, filename) => {
 };
 export const saveBlobUrl = (url, filename) => { const a = document.createElement("a"); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); };
 export const downloadBlob = (blob, filename) => { const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" })); saveBlobUrl(url, filename); setTimeout(() => URL.revokeObjectURL(url), 10000); };
+
+/** Administrator report filter: the server's real workflow statuses, in the words the laboratory uses. */
+export const ADMIN_STATUS_OPTIONS = [
+  { label: "All reports", value: "" },
+  { label: "Pending (no sample yet)", value: "pending" },
+  { label: "In progress (results being entered)", value: "processing" },
+  { label: "Completed (awaiting approval)", value: "pending_approval" },
+  { label: "Approved", value: "approved" },
+  { label: "Delivered (receipt confirmed)", value: "delivered" },
+  { label: "Cancelled", value: "cancelled" },
+];
+export const ADMIN_STATUS_LABEL = { pending: "Pending", processing: "In progress", pending_approval: "Completed - awaiting approval", approved: "Approved", delivered: "Delivered", cancelled: "Cancelled" };
+
+/** How many rows are in each status: { pending: 2, approved: 1, ... } (statuses with no rows are absent). */
+export const countByStatus = (rows) => (rows || []).reduce((acc, r) => { acc[r.status] = (acc[r.status] || 0) + 1; return acc; }, {});

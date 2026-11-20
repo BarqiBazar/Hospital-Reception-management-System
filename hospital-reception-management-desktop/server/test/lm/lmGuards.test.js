@@ -31,20 +31,22 @@ test("lmStore opens only dbLabTests and dbLabConfig; index.js opens dbTransactio
   const wiring = fs.readFileSync(path.join(LM, "index.js"), "utf8");
   assert.ok(!/config\.db(Transactions|Admin)\.(put|bulkDocs|remove|post)/.test(wiring), "HMS databases are only read");
   for (const other of ["dbPatients", "dbStaff", "dbAudit", "dbLedger", "dbClaims"]) assert.ok(!wiring.includes(other), `${other} is not used by the LM module`);
-  // Hospital Setup (settings) is the price/catalogue source: read by the catalogue query; the ONLY write is the Super Admin's
-  // single-item price change (setCataloguePrice). Nothing else may write, remove or bulk-write it.
+  // Hospital Setup (settings) is the price/catalogue source: read by the catalogue query. Every write goes through ONE path, saveCatalogue:
+  // the Super Admin's single-item price change, the add-test action, and the first-time install of the default laboratory package for a NEW
+  // hospital (lm/defaults). Nothing else may write, remove or bulk-write it.
   assert.match(wiring, /config\.dbSettings\.query\("settings\/byUserId"/);
   assert.ok(!/config\.dbSettings\.(bulkDocs|remove|post|destroy)/.test(wiring), "LM never bulk-writes or removes Hospital Setup");
   assert.equal((wiring.match(/config\.dbSettings\.put/g) || []).length, 1, "exactly one Hospital Setup write (the price change)");
   assert.ok(/const saveCatalogue[\s\S]*?config\.dbSettings\.put\(doc\)/.test(wiring), "the write lives inside saveCatalogue (the shared price-edit / add-test path)");
-  assert.equal((wiring.match(/saveCatalogue\(/g) || []).length, 2, "saveCatalogue is used only by the price edit and the add-test action");
+  assert.equal((wiring.match(/saveCatalogue\(/g) || []).length, 3, "saveCatalogue is used only by the price edit, the add-test action and the default-package install");
+  assert.ok(/update: \(hospitalId, mutate\) => saveCatalogue\(hospitalId, mutate\)/.test(wiring), "the default package reaches Hospital Setup only through saveCatalogue");
 });
 
 test("LM code never writes a price: no money-like field name is used when building LM documents", () => {
   const forbidden = /\b(price|fee|amount|cost|charge)s?\s*:/i;
   for (const f of lmFiles) {
     const rel = path.relative(LM, f).replace(/\\/g, "/");
-    if (["config/catalogue.js", "index.js", "seed/seedService.js", "catalogue/registrationCatalogue.js"].includes(rel)) continue;        // the read-only catalogue view returns the HMS price to the Super Admin; it stores nothing; the registration catalogue is a read-only reception view of the same price; the starter seed writes DEMO prices to Hospital Setup only (starterSeed.test.js proves no LM document holds a price)
+    if (["config/catalogue.js", "index.js", "seed/seedService.js", "catalogue/registrationCatalogue.js", "config/attributes.js", "defaults/packageBuilder.js", "defaults/defaultsService.js"].includes(rel)) continue;        // defaults/*: the default laboratory package carries the Hospital Setup catalogue entries (name + price, written to Hospital Setup only) and the attribute prices; every document it writes passes assertLmDoc, which refuses a price on anything but an attribute (defaults.test.js proves it); the read-only catalogue view returns the HMS price to the Super Admin; it stores nothing; the registration catalogue is a read-only reception view of the same price; the starter seed writes DEMO prices to Hospital Setup only (starterSeed.test.js proves no LM document holds a price)
     const text = fs.readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "");
     assert.ok(!forbidden.test(text), `${rel} must not build a price field`);
   }

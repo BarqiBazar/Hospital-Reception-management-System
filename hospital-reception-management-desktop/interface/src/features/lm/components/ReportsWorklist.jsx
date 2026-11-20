@@ -8,7 +8,8 @@ import { SelectButton } from "primereact/selectbutton";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../api/lmApi";
-import { STAGES, WORK_FILTERS, approvalText, downloadBlob, nextStep, openBlob, pdfName } from "../utils/reportHelpers";
+import { STAGES, WORK_FILTERS, approvalText, downloadBlob, nextStep, pdfName } from "../utils/reportHelpers";
+import { PdfViewerDialog } from "./PdfViewerDialog";
 import { fmtTime } from "../utils/resultHelpers";
 import { designName, rowKey } from "../utils/reportDesignHelpers";
 import { ReportDesignDialog } from "./ReportDesignDialog";
@@ -34,6 +35,7 @@ export const ReportsWorklist = ({ can }) => {
   const [designs, setDesigns] = useState(null);         // { defaultDesign, designs: [{ id, name, summary }] }
   const [choice, setChoice] = useState({});             // design chosen per report line (used when the PDF is generated)
   const [choosing, setChoosing] = useState(null);       // the row whose design is being chosen
+  const [viewer, setViewer] = useState(null);           // { blob, row, reportNo }: the report shown in the app
 
   const load = useCallback(async () => {
     try { setRows(await lmApi.reports.worklist(orderNumber || patientRef ? { stage: "all", orderNumber: orderNumber.trim(), patientRef: patientRef.trim() } : { stage })); }
@@ -76,7 +78,7 @@ export const ReportsWorklist = ({ can }) => {
   };
 
   const preview = async (row, reportNo) => {
-    try { openBlob(await lmApi.reports.file(row.transactionId, row.lineNo, reportNo), pdfName(row, reportNo)); }
+    try { setViewer({ blob: await lmApi.reports.file(row.transactionId, row.lineNo, reportNo), row, reportNo }); }
     catch (e) { showGlobalToast({ severity: "error", summary: "Could not open the report", detail: errorText(e), life: 6000 }); }
   };
   const save = async (row, reportNo) => {
@@ -136,6 +138,7 @@ export const ReportsWorklist = ({ can }) => {
         </table>
       )}
 
+      {viewer && <PdfViewerDialog blob={viewer.blob} filename={pdfName(viewer.row, viewer.reportNo)} title={`${viewer.row.testName} - order ${viewer.row.orderNumber}`} onDownload={() => downloadBlob(viewer.blob, pdfName(viewer.row, viewer.reportNo))} onHide={() => setViewer(null)} />}
       {choosing && designs && (
         <ReportDesignDialog row={choosing} designs={designs} selected={choice[rowKey(choosing)]} onSelect={(id) => pickDesign(choosing, id)} onHide={() => setChoosing(null)} />
       )}

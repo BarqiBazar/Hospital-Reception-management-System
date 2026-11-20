@@ -9,6 +9,7 @@ import { LabelTab } from "./config/LabelTab";
 import { ReportTab } from "./config/ReportTab";
 import { ReportDesignsPanel } from "./config/ReportDesignsPanel";
 import { PriceListTab } from "./config/PriceListTab";
+import { AttributesTab } from "./config/AttributesTab";
 
 /**
  * Laboratory configuration (Super Admin). Everything starts EMPTY: nothing medical is preloaded. Tests and prices come
@@ -25,6 +26,7 @@ export const LabConfiguration = () => {
     </div>
     <TabView activeIndex={tab} onTabChange={(e) => setTab(e.index)}>
       <TabPanel header="Tests"><TestsTab /></TabPanel>
+      <TabPanel header="Attributes & prices"><AttributesTab /></TabPanel>
       <TabPanel header="Price list"><PriceListTab refreshKey={tab} /></TabPanel>
       <TabPanel header="Categories"><CategoriesTab /></TabPanel>
       <TabPanel header="Templates"><TemplatesTab /></TabPanel>

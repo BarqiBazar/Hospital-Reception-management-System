@@ -59,7 +59,7 @@ const lmDesignDoc = {
     configByType: {
       map: function (doc) {
         if (!doc._deleted && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.code &&
-            (doc.type === "lms_category" || doc.type === "lms_sample_type" || doc.type === "lms_rejection_reason" || doc.type === "lms_template" || doc.type === "lms_test")) {
+            (doc.type === "lms_category" || doc.type === "lms_sample_type" || doc.type === "lms_rejection_reason" || doc.type === "lms_template" || doc.type === "lms_test" || doc.type === "lms_attribute")) {
           emit([doc.hospitalId, doc.type, doc.code], null);
         }
       }.toString(),

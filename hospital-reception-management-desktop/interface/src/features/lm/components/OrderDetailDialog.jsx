@@ -118,7 +118,7 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
                   return (
                     <tr key={l.lineNo} className="border-t">
                       <td className="py-1"><Checkbox disabled={!selectable} checked={picked.includes(l.lineNo)} onChange={(e) => setPicked((p) => (e.checked ? [...p, l.lineNo] : p.filter((n) => n !== l.lineNo)))} /></td>
-                      <td>{l.name}{l.test && l.test.name !== l.name ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : l.test ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : null}{l.matchedBy === "name" && <span className="text-xs text-amber-700"> matched by name</span>}</td>
+                      <td>{l.name}{l.attributes && l.attributes.length ? <div className="flex flex-wrap gap-1 mt-0.5">{l.attributes.map((a) => <Tag key={a.code} value={a.name} severity="info" className="text-xs" />)}</div> : null}{l.test && l.test.name !== l.name ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : l.test ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : null}{l.matchedBy === "name" && <span className="text-xs text-amber-700"> matched by name</span>}</td>
                       <td><Tag value={CONFIG_STATUS[l.configStatus].label} severity={CONFIG_STATUS[l.configStatus].severity} /></td>
                       <td className="text-xs">{l.test ? l.test.sampleRequirements.map((r) => r.sampleTypeName).join(" + ") : "-"}</td>
                       <td className="text-right font-mono text-xs">{payment ? (() => { const p = payment.tests.find((x) => x.name === l.name); return p ? pkr(p.price) : "-"; })() : "-"}</td>

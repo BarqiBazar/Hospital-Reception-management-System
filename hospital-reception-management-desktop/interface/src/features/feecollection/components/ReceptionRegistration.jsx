@@ -1,4 +1,4 @@
-import { useState, useEffect, useContext, useRef, useMemo } from "react";
+import React, { useState, useEffect, useContext, useRef, useMemo } from "react";
 import { useScannerCapture } from "@/hooks/useScannerCapture";
 import { InputText } from "primereact/inputtext";
 import { InputNumber } from "primereact/inputnumber";
@@ -28,6 +28,8 @@ import { OutDoorTicket } from "./OutDoorTicket";
 import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
 import { LabTestPicker } from "@/features/lm/components/LabTestPicker";
+import { AttributeChargeSummary } from "@/features/lm/components/AttributeChargeSummary";
+import { chargeForRow, chargeOfLine, snapshotOf } from "@/features/lm/utils/labCharge";
 import { lmApi } from "@/features/lm/api/lmApi";
 import { rowsOrFallback } from "@/features/lm/utils/registrationCatalogue";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
@@ -65,7 +67,7 @@ const emptyForm = {
   employerDepartment: "", employeeDesignation: "",
   // What the desk found on the card today: "" (not answered yet) | "active" | "inactive".
   cardStatus: "",
-  specialtyName: "", doctorName: "", level: "", tests: [],
+  specialtyName: "", doctorName: "", level: "", tests: [], attrs: {},   // attrs: { [test name]: [attribute id] } for tests priced by attribute
   // How the patient hands over their share, and the slip/transfer reference for a non-cash one.
   tender: "cash", paymentRef: "",
   // Emergency extras (arrival time is the token's save time — no manual picker)
@@ -310,17 +312,36 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   // Laboratory: the selected tests (with prices) and their sum.
   // Keep the catalogue entry's id on each picked test: it is what matches a special price, and it
   // survives the test being renamed later.
+  // A test priced by attribute is billed from the ticked attributes only (the server prices them again from the laboratory configuration).
+  const pickerRows = rowsOrFallback(catalogueRows, labTests);
   const selectedTests = labTests
     .filter((t) => (form.tests || []).includes(t.name))
-    .map((t) => ({ id: t.id, name: t.name, price: Number(t.price) || 0 }));
+    .map((t) => {
+      const row = pickerRows.find((r) => r.name === t.name);
+      if (row && row.pricing === "attributes") {
+        // Final price of THIS test = the ticked attributes, or the Administrator's minimum for the test if that is higher (the server re-prices).
+        const charge = chargeForRow(row, (form.attrs || {})[t.name] || []);
+        return { id: t.id, name: t.name, price: charge.finalPrice, attributeIds: charge.chosen.map((a) => a.id), attributes: charge.chosen, pricing: snapshotOf(charge) };
+      }
+      return { id: t.id, name: t.name, price: Number(t.price) || 0 };
+    });
   const testsTotal = selectedTests.reduce((s, t) => s + t.price, 0);
   // Has this desk been told WHAT it is selling? Nothing can be priced or printed until it has.
   // Declared AFTER selectedTests on purpose: reading it above its own declaration is a temporal-dead-zone
   // crash, and it only fires on the Laboratory desk, which is the one place the value is not constant.
   const hasServiceChoice = isSpecialist ? !!form.specialtyName : isLaboratory ? selectedTests.length > 0 : true;
-  const pickerRows = rowsOrFallback(catalogueRows, labTests);
   const labFiltered = labTests.filter((t) => !testSearch.trim() || (t.name || "").toLowerCase().includes(testSearch.trim().toLowerCase()));
-  const toggleTest = (name) => set({ tests: (form.tests || []).includes(name) ? form.tests.filter((x) => x !== name) : [...(form.tests || []), name] });
+  const toggleTest = (name) => {
+    const has = (form.tests || []).includes(name);
+    const { [name]: _dropped, ...restAttrs } = form.attrs || {};
+    set({ tests: has ? form.tests.filter((x) => x !== name) : [...(form.tests || []), name], attrs: has ? restAttrs : (form.attrs || {}) });
+  };
+  // Tick / untick attributes of a test: the test is part of the order while at least one of its attributes is ticked.
+  const setAttrs = (name, ids) => {
+    const has = (form.tests || []).includes(name);
+    const tests = ids.length ? (has ? form.tests : [...(form.tests || []), name]) : (form.tests || []).filter((x) => x !== name);
+    set({ tests, attrs: { ...(form.attrs || {}), [name]: ids } });
+  };
   const specFiltered = specialtyTypes.filter((x) => !specSearch.trim() || (x.name || "").toLowerCase().includes(specSearch.trim().toLowerCase()));
   // Add the one-time registration fee only for a NEW patient at a private hospital.
   const regFee = isPrivate && !existing ? registrationFee : 0;
@@ -384,6 +405,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   if (needsCardStatus && !form.cardStatus) missing.push("whether the card is active");
   if (isSpecialist && !form.specialtyName) missing.push("a specialty");
   if (isLaboratory && selectedTests.length === 0) missing.push("at least one test");
+  if (isLaboratory && selectedTests.some((t) => pickerRows.find((r) => r.name === t.name)?.pricing === "attributes" && !(t.attributeIds || []).length)) missing.push("at least one attribute for each attribute-priced test");
   if (isEmergency && !form.level) missing.push("triage level");
   if (!phoneOk) missing.push("a valid phone (or clear it)");
   const canSubmit = !patientBusy && !feeBusy && missing.length === 0;
@@ -1579,10 +1601,10 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               {isLaboratory && (
                 <div className={`flex flex-col gap-1.5 ${fFull}`}>
                   <label className={label}>Tests * <span className="text-gray-400 font-normal">— prices set by the Super Admin</span></label>
-                  <LabTestPicker rows={pickerRows} selected={form.tests || []} onToggle={toggleTest} maxHeight="16rem"
-                    priceCell={(row) => {
+                  <LabTestPicker rows={pickerRows} selected={form.tests || []} onToggle={toggleTest} maxHeight="22rem" selectedAttrs={form.attrs || {}} onSetAttrs={setAttrs}
+                    priceCell={(row, amount) => {
                       const tst = labTests.find((x) => x.name === row.name) || row;
-                      const price = Number(tst.price) || 0;
+                      const price = amount !== undefined ? amount : Number(tst.price) || 0;
                       const ln = priceLine(price, ruleForItem(selectedType, "laboratory", tst));
                       return (<span className="flex items-center gap-2">
                         {ln.collected !== price && <span className="text-xs text-gray-400 line-through">{pkr(price)}</span>}
@@ -1593,15 +1615,25 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                   {selectedTests.length > 0 && (
                     <div className="rounded-lg border overflow-hidden mt-2" style={{ borderColor: "#cbd5e1" }}>
                       <table className="w-full text-sm">
-                        <thead><tr className="text-left text-xs text-gray-500" style={{ background: "#f8fafc" }}><th className="px-3 py-1">Selected test</th><th>Group</th><th>Subgroup</th><th className="text-right">Price</th><th /></tr></thead>
+                        <thead><tr className="text-left text-xs text-gray-500" style={{ background: "#f8fafc" }}><th className="px-3 py-1">Selected test / attribute</th><th>Group</th><th>Subgroup</th><th className="text-right">Price</th><th /></tr></thead>
                         <tbody>
                           {selectedTests.map((x) => {
                             const meta = pickerRows.find((r) => r.name === x.name) || {};
-                            return (<tr key={x.name} style={{ borderTop: "1px solid #f1f5f9" }}>
+                            return (<React.Fragment key={x.name}><tr style={{ borderTop: "1px solid #f1f5f9" }}>
                               <td className="px-3 py-1">{x.name}</td><td>{meta.group || ""}</td><td>{meta.subgroup || ""}</td>
                               <td className="text-right">{pkr(x.price)}</td>
-                              <td className="text-right pr-2"><button type="button" title="Remove" aria-label={`Remove ${x.name}`} onClick={() => toggleTest(x.name)}><i className="pi pi-times text-red-600" /></button></td>
-                            </tr>);
+                              <td className="text-right pr-2"><button type="button" title="Remove test" aria-label={`Remove ${x.name}`} onClick={() => toggleTest(x.name)}><i className="pi pi-times text-red-600" /></button></td>
+                            </tr>
+                            {(x.attributes || []).map((a) => (
+                              <tr key={a.id} style={{ background: "#fafcff" }}>
+                                <td className="pl-8 py-0.5 text-xs text-gray-600" colSpan={3}>↳ {a.name}</td>
+                                <td className="text-right text-xs text-gray-600">{pkr(a.price)}</td>
+                                <td className="text-right pr-2"><button type="button" title="Remove attribute" aria-label={`Remove ${a.name} from ${x.name}`} onClick={() => setAttrs(x.name, x.attributeIds.filter((id) => id !== a.id))}><i className="pi pi-times text-xs text-gray-400" /></button></td>
+                              </tr>))}
+                            {x.pricing && (
+                              <tr style={{ background: "#fafcff" }}><td colSpan={5} className="px-3 pb-2"><AttributeChargeSummary charge={chargeOfLine(x)} showAttributes={false} /></td></tr>
+                            )}
+                            </React.Fragment>);
                           })}
                         </tbody>
                       </table>

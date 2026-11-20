@@ -25,7 +25,12 @@ export const PaymentSummary = ({ payment }) => {
       <div className="flex items-center gap-2"><span className="font-semibold">Payment</span><PaymentTag payment={payment} />{payment.receiptNumber && <span className="text-xs text-gray-500">Receipt {payment.receiptNumber}</span>}</div>
       <div className="grid md:grid-cols-2 gap-4">
         <table className="text-sm w-full"><thead><tr className="text-left text-xs text-gray-500"><th>Test</th><th className="text-right">Price (PKR)</th></tr></thead>
-          <tbody>{payment.tests.map((t, i) => <tr key={i} className="border-t"><td>{t.name}</td><td className="text-right font-mono">{pkr(t.price).replace("PKR ", "")}</td></tr>)}</tbody></table>
+          <tbody>{payment.tests.flatMap((t, i) => [
+            <tr key={i} className="border-t"><td>{t.name}</td><td className="text-right font-mono">{pkr(t.price).replace("PKR ", "")}</td></tr>,
+            ...(t.attributes || []).map((a, j) => <tr key={`${i}-${j}`} className="text-xs text-gray-600"><td className="pl-4">↳ {a.name}</td><td className="text-right font-mono">{pkr(a.price).replace("PKR ", "")}</td></tr>),
+            // The snapshot of how the line was priced when it was billed: later price or percentage changes never alter it.
+            ...(t.pricing ? [<tr key={`${i}-p`} className="text-xs text-gray-600" data-testid="pricing-note"><td className="pl-4" colSpan={2}>Selected {pkr(t.pricing.selectedTotal)} · full test {pkr(t.pricing.fullPrice)} · minimum {t.pricing.minPercent}% = {pkr(t.pricing.minPrice)}{t.pricing.minimumApplied ? " — minimum price applied" : ""}</td></tr>] : []),
+          ])}</tbody></table>
         <table className="text-sm w-full"><tbody>{rows.map(([k, v]) => <tr key={k} className={k === "Remaining balance" && v > 0 ? "font-semibold text-red-700" : ""}><td>{k}</td><td className="text-right font-mono">{pkr(v)}</td></tr>)}</tbody></table>
       </div>
       <p className="text-xs text-gray-500">Prices are those charged when the visit was billed. Payment status applies to the whole order.</p>

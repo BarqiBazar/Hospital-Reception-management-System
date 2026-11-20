@@ -44,3 +44,13 @@ test("approval text names who recorded it, without claiming a signature", () => 
   assert.equal(approvalText({ by: {} }), "Manual approval recorded by staff");
   assert.ok(!/signature|signed/i.test(approvalText({ by: { name: "x" } })));
 });
+
+test("administrator report filter: every server status has an option and a label; counts group rows by status", async () => {
+  const { ADMIN_STATUS_OPTIONS, ADMIN_STATUS_LABEL, countByStatus } = await import("../src/features/lm/utils/reportHelpers.js");
+  const server = ["pending", "processing", "pending_approval", "approved", "delivered", "cancelled"];
+  assert.deepEqual(ADMIN_STATUS_OPTIONS.filter((o) => o.value).map((o) => o.value), server);
+  for (const k of server) assert.ok(ADMIN_STATUS_LABEL[k], `label for ${k}`);
+  assert.equal(ADMIN_STATUS_OPTIONS[0].value, "", "the first option is 'All reports'");
+  assert.deepEqual(countByStatus([{ status: "approved" }, { status: "approved" }, { status: "pending" }]), { approved: 2, pending: 1 });
+  assert.deepEqual(countByStatus(null), {});
+});

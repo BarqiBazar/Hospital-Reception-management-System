@@ -27,6 +27,7 @@ const { head, touch, str } = require("../config/common");
 const { fieldsOf } = require("../config/templates");
 const { orderIdFor, STATUS } = require("../orders/orderService");
 const { buildReportPdf } = require("./reportPdf");
+const { buildReportModel } = require("./reportModel");
 const { describeDesigns, isDesign } = require("./reportDesigns");
 const { buildSamplePdf } = require("./sampleReport");
 const { sha256 } = require("../files/fileStore");
@@ -324,7 +325,10 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const tv = await tests.getVersion(hospitalId, resultVer.testCode, resultVer.testVersion);
     const tpl = tv && await templates.getVersion(hospitalId, tv.templateCode, tv.templateVersion);
     if (!tv || !tpl) throw new LmError("LMS_TEST_NOT_CONFIGURED", "The configuration this result was entered against is missing.", 409);
-    return { tv, tpl, sections: tpl.definition.sections, fields: fieldsOf(tpl.definition) };
+    // A result entered for selected attributes lists only those fields (pinned on the version), never the unordered rest of the template.
+    const only = Array.isArray(resultVer.fieldCodes) ? resultVer.fieldCodes : null;
+    const sections = only ? tpl.definition.sections.map((s) => ({ ...s, fields: s.fields.filter((f) => only.includes(f.code)) })).filter((s) => s.fields.length) : tpl.definition.sections;
+    return { tv, tpl, sections, fields: only ? fieldsOf({ sections }) : fieldsOf(tpl.definition) };
   };
 
   /** An unreferenced version document left by an interrupted generation that is still exactly right for the current approval. */
@@ -690,6 +694,9 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     return { key: submitted || (result && result.status === "draft") ? "processing" : "pending", approval: "Not approved", canDownload: false, final: false, source: null };
   };
 
+  /** The attributes ordered on a test line ([{code,name}], never a price); null for a whole-test line. */
+  const attributesOf = (line) => (Array.isArray(line.attributes) && line.attributes.length ? line.attributes.map((a) => ({ code: a.code, name: a.name })) : null);
+
   const deskSearch = async ({ hospitalId, user, orderNumber, patientRef, patientName, token, test, from, to, status, limit = 100 }) => {
     const lim = Math.min(Math.max(1, Number(limit) || 100), MAX_ROWS);
     if (status !== undefined && status !== "" && status !== "all" && !DESK_STATUSES.includes(status)) throw new LmError("LMS_BAD_QUERY", "Unknown report status.", 400);
@@ -736,6 +743,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
           transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, orderedAt: order.orderedAt, orderedBy: creatorOf(order),
           patient: order.patient ? { name: order.patient.name, patientRef: order.patient.patientRef } : null,
           lineNo: line.lineNo, testName: line.name, group: chain[0] ? chain[0].name : "", subgroup: chain.length > 1 ? chain.slice(1).map((c) => c.name).join(" > ") : "",
+          attributes: attributesOf(line),
           collectedAt: collected, reportDate, status: st.key, statusLabel: DESK_LABELS[st.key], approvalStatus: st.approval,
           canDownload: st.canDownload, final: st.final, source: st.source, reportNo: st.source === "report" ? report.currentReport : 0,
           design, designName: design ? designName.get(design) || design : null,
@@ -748,7 +756,65 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     return out;
   };
 
-  return { deskSearch, getReport, designs, orderDesign, setOrderDesign, sample, preview, worklist, approve, revoke, generate, publish, downloadForLab, downloadForReception, confirm, deskList, headId, verId, describe, recoverGeneration, recoverPublish, recoverMarker, auditFor };
+  // ---- administrator view: everything about one report, without changing anything -------------------------------------------
+  /**
+   * The Administrator's read-only view of one test line: patient and order, the ordered attributes, the real workflow status and the
+   * entered results with their units, reference ranges and flags (from the stored result version, exactly as a report shows them).
+   * No price is returned. Reading changes nothing (no "viewed" stamp).
+   */
+  const adminDetail = async ({ hospitalId, txId, lineNo: raw }) => {
+    const { order, line, lineNo, result, report } = await load(hospitalId, txId, raw);
+    const st = deskStatusOf(order, line, result, report);
+    const d = describe(order, result, report);
+    let entered = null;
+    if (result && result.currentVersion > 0) {
+      const ver = await results.getVersion({ hospitalId, txId, lineNo, version: result.currentVersion });
+      const { tv, sections } = await sectionsFor(hospitalId, ver);
+      const approved = !!report && !d.outdated && report.status !== "revoked" && !!report.approval;
+      const model = buildReportModel({
+        order: { orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName, orderedAt: order.orderedAt, patient: order.patient },
+        basis: ver.patientBasis || {}, test: { name: tv.name || result.lineName }, sections, fieldConfig: tv.fieldConfig || {}, version: ver,
+        approval: approved ? report.approval : null, reportRef: "", generatedAt: now().toISOString(),
+      });
+      entered = {
+        version: ver.version, submittedAt: ver.submittedAt, submittedBy: ver.submittedBy ? ver.submittedBy.name || "" : "", basis: ver.patientBasis || {},
+        flagged: model.flagged, critical: model.critical,
+        rows: model.rows.map((r) => (r.section ? { section: r.section } : { label: r.cells[0], value: r.cells[1], unit: r.cells[2], range: r.cells[3], flag: r.cells[4], severity: r.flag })),
+      };
+    }
+    const cats = categories ? await categories.list(hospitalId) : [];
+    const def = line.hmsTestId ? (await tests.list(hospitalId)).find((t) => t.hmsTestId === line.hmsTestId) : null;
+    const chain = []; const byCode = new Map(cats.map((c) => [c.code, c])); const seen = new Set();
+    for (let cur = def && def.categoryCode ? byCode.get(def.categoryCode) : null; cur && !seen.has(cur.code); cur = cur.parentCode ? byCode.get(cur.parentCode) : null) { seen.add(cur.code); chain.unshift(cur); }
+    return {
+      order: { transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName || null, orderedAt: order.orderedAt, orderedBy: creatorOf(order), orderStatus: order.status, patient: order.patient || null },
+      line: { lineNo: line.lineNo, testName: line.name, group: chain[0] ? chain[0].name : "", subgroup: chain.length > 1 ? chain.slice(1).map((c) => c.name).join(" > ") : "", attributes: attributesOf(line) },
+      status: { key: st.key, label: DESK_LABELS[st.key], approval: st.approval, final: st.final, canDownload: st.canDownload, stage: d.stage },
+      approval: report && !d.outdated && report.status !== "revoked" ? report.approval || null : null,
+      publishedAt: report && !d.outdated ? report.publishedAt || null : null, confirmedAt: report && !d.outdated ? report.confirmedAt || null : null,
+      reportNo: report && !d.outdated ? report.currentReport || 0 : 0,
+      result: entered,
+    };
+  };
+
+  /**
+   * Administrator PDF. The released report is returned as stored; before release the on-the-fly copy (stamped NOT APPROVED unless a manual
+   * approval is recorded). It never marks the report "viewed": that marker belongs to the reception desk's hand-over.
+   */
+  const downloadForAdmin = async ({ hospitalId, user, txId, lineNo: raw }) => {
+    const lineNo = parseLine(raw);
+    const { order, result, report } = await load(hospitalId, txId, lineNo);
+    const d = describe(order, result, report);
+    if (d.stage === "no_result" || order.status === STATUS.CANCELLED) throw new LmError("LMS_NOT_FOUND", "Report not found.", 404);
+    if (report && report.reportCount > 0 && !d.outdated && ["generated", ...PUBLISHED].includes(d.stage)) {
+      const out = await readFile(hospitalId, txId, lineNo, report.currentReport);
+      await log(hospitalId, user, "report.download", order, lineNo, txId, { reportNo: report.currentReport, audience: "administrator" });
+      return out;
+    }
+    return preview({ hospitalId, user, txId, lineNo });
+  };
+
+  return { adminDetail, downloadForAdmin, deskSearch, getReport, designs, orderDesign, setOrderDesign, sample, preview, worklist, approve, revoke, generate, publish, downloadForLab, downloadForReception, confirm, deskList, headId, verId, describe, recoverGeneration, recoverPublish, recoverMarker, auditFor };
 };
 
 module.exports = { createReportService, PUBLISHED };

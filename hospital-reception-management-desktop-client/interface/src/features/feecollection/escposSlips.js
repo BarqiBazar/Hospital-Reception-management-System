@@ -1,6 +1,7 @@
 import { Escpos, COLS, CHAR_W, LINE_H, ascii, wrap } from "@/utils/escpos";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { submissionSummary } from "@/utils/submissionSummary";
+import { testLabel } from "@/utils/testLabel";
 import { DOONKHAV_NAME, DOONKHAV_PHONE } from "@/components/common/SlipBrandFooter";
 import { detailBandRaster, bandTextCols, headerBandRaster } from "@/utils/escposRaster";
 
@@ -336,7 +337,7 @@ export const labReceiptEscpos = (t, settings, options) => {
     tests.forEach((x, i) => {
       const num = `${i + 1}.`.padEnd(4, " ");
       const price = money(x?.price);
-      const parts = wrap(`${x?.name ?? ""}`, COLS - 4 - price.length - 1);
+      const parts = wrap(testLabel(x), COLS - 4 - price.length - 1);
       p.text(num + (parts[0] || "").padEnd(COLS - 4 - price.length) + price);
       parts.slice(1).forEach((l) => p.text("    " + l));
     });

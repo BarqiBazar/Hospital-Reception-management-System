@@ -29,7 +29,7 @@ const TYPE_PREFIX = "lms_";
 const DESIGN_ID = "_design/lms";
 // Documents that belong to the SHARED laboratory configuration (see header). Version documents are included: a result
 // refers to the test and template VERSION it was entered against, so every installation must hold the same versions.
-const CONFIG_ID_PREFIXES = ["lms:cat:", "lms:test:", "lms:testver:", "lms:tpl:", "lms:tplver:", "lms:stype:", "lms:reason:", "lms:cfg:"];
+const CONFIG_ID_PREFIXES = ["lms:cat:", "lms:test:", "lms:testver:", "lms:tpl:", "lms:tplver:", "lms:stype:", "lms:reason:", "lms:cfg:", "lms:attr:"];
 const CONFIG_VIEWS = ["configByType"];
 const isConfigId = (id) => typeof id === "string" && CONFIG_ID_PREFIXES.some((p) => id.startsWith(p));
 const FORBIDDEN_FIELDS = ["admin", "adminId", "createdBy", "createdAt", "category", "customer", "patient_ref"];
@@ -38,6 +38,8 @@ const isLmId = (id) => typeof id === "string" && id.startsWith(ID_PREFIX);
 
 // Prices belong to HMS Hospital Setup only. No LM document may carry a money-like field, at any depth.
 const MONEY_KEY_RE = /^(price|prices|fee|fees|amount|cost|charge|charges)$/i;
+// Exception (attribute pricing): ONLY a laboratory test attribute document (`lms_attribute`) carries a price of its own.
+const PRICED_TYPES = new Set(["lms_attribute"]);
 const findMoneyKey = (value, depth = 0) => {
   if (depth > 8 || !value || typeof value !== "object") return null;
   for (const [k, v] of Object.entries(value)) {
@@ -57,7 +59,7 @@ const assertLmDoc = (doc) => {
   for (const f of FORBIDDEN_FIELDS) {
     if (Object.prototype.hasOwnProperty.call(doc, f)) throw new LmError("LMS_DOC_FIELD", `LM documents must not use the HMS field "${f}"`, 500);
   }
-  const money = findMoneyKey(doc);
+  const money = PRICED_TYPES.has(doc.type) ? null : findMoneyKey(doc);
   if (money) throw new LmError("LMS_DOC_PRICE", `LM documents must not store prices ("${money}"): prices are read from HMS Hospital Setup`, 500);
 };
 

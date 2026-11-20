@@ -2,6 +2,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { AJK_HEALTH_LOGO, AJK_STATE_LOGO } from "@/assets/ajkLogos";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { submissionSummary } from "@/utils/submissionSummary";
+import { testLabel } from "@/utils/testLabel";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 
 /**
@@ -177,7 +178,7 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
               {tests.length ? tests.map((x, i) => (
                 <tr key={i}>
                   <td style={{ ...val, textAlign: "center", fontWeight: 400 }}>{i + 1}</td>
-                  <td style={val}>{x?.name}</td>
+                  <td style={val}>{testLabel(x)}</td>
                   <td style={{ ...val, textAlign: "right" }}>{Number(x?.price || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })}</td>
                 </tr>
               )) : (

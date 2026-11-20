@@ -19,7 +19,7 @@ const code = (req) => {
   return req.params.code;
 };
 
-const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests, label, reportSettings, catalogue, audit, shared }) => {
+const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests, attributes, label, reportSettings, catalogue, audit, shared, defaults }) => {
   const router = express.Router();
   const view = requirePermission("lms.config.view");
   const manage = requirePermission("lms.config.manage");
@@ -34,6 +34,12 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
       if (!dryRun && audit) await audit.record({ hospitalId: req.lm.hospitalId, user: req.user, action: "config.shared.migrate", detail: { copied: result.copied, alreadyShared: result.alreadyShared, differs: result.differs.length } });
       res.status(200).json(result);
     }));
+  }
+  // The default laboratory package shipped with HMS: what it holds, what this hospital has of it, and a deliberate "add what is missing"
+  // (Super Admin only; never changes or removes anything that exists). The first-time install of a NEW hospital is automatic.
+  if (defaults) {
+    router.get("/defaults", manage, asyncHandler(async (req, res) => res.status(200).json(await defaults.status({ hospitalId: req.lm.hospitalId }))));
+    router.post("/defaults/apply", manage, asyncHandler(async (req, res) => res.status(200).json(await defaults.apply({ hospitalId: req.lm.hospitalId, user: req.user, dryRun: bodyOf(req).dryRun === true }))));
   }
   const ctx = (req) => ({ hospitalId: req.lm.hospitalId, user: req.user });
   const wide = (req) => can(req.lm.user, "lms.config.manage");             // the Super Admin also sees inactive entries
@@ -70,15 +76,33 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
   router.post("/templates/:code/active", manage, asyncHandler(async (req, res) => res.status(200).json({ template: await templates.setActive({ ...ctx(req), code: code(req), active: bodyOf(req).active }) })));
 
   // Tests
-  router.get("/tests", view, asyncHandler(async (req, res) => res.status(200).json({ tests: await tests.list(req.lm.hospitalId, { includeInactive: wide(req) }) })));
+  // The minimum-price percentage is pricing: only the Super Admin sees it (the technician's copy of a test never carries it).
+  const testView = (req, t) => { if (wide(req)) return t; const { minPricePercent, ...rest } = t; return rest; };
+  router.get("/tests", view, asyncHandler(async (req, res) => res.status(200).json({ tests: (await tests.list(req.lm.hospitalId, { includeInactive: wide(req) })).map((t) => testView(req, t)) })));
   router.get("/tests/:code", view, asyncHandler(async (req, res) => {
     const t = await tests.get(req.lm.hospitalId, code(req));
     if (!t || (!t.active && !wide(req))) throw new LmError("LMS_NOT_FOUND", "Test not found.", 404);
-    res.status(200).json({ test: t });
+    res.status(200).json({ test: testView(req, t) });
   }));
   router.post("/tests", manage, asyncHandler(async (req, res) => res.status(201).json({ test: await tests.create({ ...ctx(req), body: bodyOf(req) }) })));
   router.put("/tests/:code", manage, asyncHandler(async (req, res) => res.status(200).json({ test: await tests.update({ ...ctx(req), code: code(req), body: bodyOf(req) }) })));
   router.post("/tests/:code/active", manage, asyncHandler(async (req, res) => res.status(200).json({ test: await tests.setActive({ ...ctx(req), code: code(req), active: bodyOf(req).active }) })));
+
+  // Test attributes (each with its own price). The Super Admin manages them; the technician may read them WITHOUT prices.
+  if (attributes) {
+    const attrView = (req, d) => { const v = attributes.publicView(d); if (!wide(req)) delete v.price; return v; };
+    router.get("/attributes", view, asyncHandler(async (req, res) => {
+      const items = req.query.testCode ? await attributes.list(req.lm.hospitalId, String(req.query.testCode), { includeInactive: wide(req) }) : await attributes.listAll(req.lm.hospitalId, { includeInactive: wide(req) });
+      res.status(200).json({ attributes: items.map((d) => ({ ...attrView(req, d), rev: wide(req) ? d._rev : undefined })) });
+    }));
+    // Minimum price of a test: its percentage, the full price (sum of active attributes) and the minimum price that gives. Super Admin only.
+    router.get("/tests/:code/pricing", manage, asyncHandler(async (req, res) => res.status(200).json({ pricing: await attributes.pricingSummary(req.lm.hospitalId, code(req)) })));
+    router.put("/tests/:code/min-price", manage, asyncHandler(async (req, res) => res.status(200).json({ pricing: await attributes.setMinPercent({ ...ctx(req), testCode: code(req), percent: bodyOf(req).minPricePercent, expectedRev: bodyOf(req).expectedRev }) })));
+    router.post("/tests/:code/attributes", manage, asyncHandler(async (req, res) => { const d = await attributes.create({ ...ctx(req), testCode: code(req), body: bodyOf(req) }); res.status(201).json({ attribute: { ...attributes.publicView(d), rev: d._rev } }); }));
+    router.put("/tests/:code/attributes-order", manage, asyncHandler(async (req, res) => res.status(200).json({ attributes: (await attributes.reorder({ ...ctx(req), testCode: code(req), codes: bodyOf(req).codes })).map((d) => ({ ...attributes.publicView(d), rev: d._rev })) })));
+    router.put("/tests/:code/attributes/:attr", manage, asyncHandler(async (req, res) => { const d = await attributes.update({ ...ctx(req), testCode: code(req), code: req.params.attr, body: bodyOf(req) }); res.status(200).json({ attribute: { ...attributes.publicView(d), rev: d._rev } }); }));
+    router.delete("/tests/:code/attributes/:attr", manage, asyncHandler(async (req, res) => { await attributes.remove({ ...ctx(req), testCode: code(req), code: req.params.attr }); res.status(200).json({ ok: true }); }));
+  }
 
   // Label settings
   router.get("/label", view, asyncHandler(async (req, res) => res.status(200).json({ label: await label.get(req.lm.hospitalId) })));

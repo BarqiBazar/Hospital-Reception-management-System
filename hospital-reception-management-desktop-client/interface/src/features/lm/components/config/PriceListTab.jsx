@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Button } from "primereact/button";
 import { Dropdown } from "primereact/dropdown";
-import { InputText } from "primereact/inputtext";
+import { SearchInput } from "../SearchInput";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../../api/lmApi";
@@ -55,7 +55,7 @@ export const PriceListTab = ({ refreshKey }) => {
     <div className="space-y-3">
       <p className="text-sm text-gray-500">Every category and subcategory with its tests and prices (PKR). Prices are read from Hospital Setup, the same prices billing uses. Totals add up the active, priced tests below them; a category itself has no price.</p>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="p-input-icon-left"><i className="pi pi-search" /><InputText value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search test name or code" className="w-64" /></span>
+        <SearchInput value={query} onChange={setQuery} placeholder="Search test name or code" width="16rem" />
         <Dropdown value={categoryCode} options={catOptions} onChange={(e) => setCategoryCode(e.value)} className="w-64" />
         <Dropdown value={status} options={STATUS_FILTERS} onChange={(e) => setStatus(e.value)} className="w-48" />
         <Button icon="pi pi-refresh" label="Refresh" outlined onClick={load} loading={loading} />

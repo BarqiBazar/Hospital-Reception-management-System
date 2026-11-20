@@ -62,6 +62,7 @@ import LabResultsPage from "./pages/lm/results/index.jsx";
 import LabReportsPage from "./pages/lm/reports/index.jsx";
 import LabDashboardPage from "./pages/lm/dashboard/index.jsx";
 import ReceptionLabReportsPage from "./pages/lm/lab-reports/index.jsx";
+import AdminLabReportsPage from "./pages/lm/admin-reports/index.jsx";
 import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
@@ -192,6 +193,15 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/lms/reports">
                 <LabReportsPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Administrator: the Laboratory Reports page (Super Admin only; no staff permission maps to this path)
+            path: "/lms/admin-reports",
+            element: (
+              <AuthLayout path="/lms/admin-reports">
+                <AdminLabReportsPage />
               </AuthLayout>
             ),
           },

@@ -46,6 +46,8 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
   const fields = useMemo(() => fieldsOf(view?.definition), [view]);
   const labels = useMemo(() => Object.fromEntries(fields.map((f) => [f.code, (view?.fieldConfig?.[f.code]?.label) || f.label || f.code])), [fields, view]);
   const dirty = editable && isDirty(saved, values);
+  const entered = fields.filter((f) => { const v = values[f.code]; return v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && v.length === 0); }).length;
+  const ordered = view?.line?.attributes || null;          // attributes the receptionist billed for this test (null = the whole test)
 
   const load = useCallback(async () => {
     try {
@@ -163,6 +165,15 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
               <div className="text-xs text-gray-500">Token {o.token ?? "-"} · {o.deskName || o.deskId}</div>
             </div>
           </div>
+
+          {ordered && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3" style={{ borderColor: "#bfdbfe", background: "#eff6ff" }} data-testid="ordered-attributes">
+              <span className="text-sm font-semibold text-blue-900"><i className="pi pi-list mr-1" />Ordered attributes</span>
+              {ordered.map((a) => <Tag key={a.code} value={a.name} severity="info" />)}
+              <span className="text-xs text-blue-800 ml-auto">Only the results for these attributes are entered{fields.length ? ` · ${entered} of ${fields.length} fields filled` : ""}.</span>
+            </div>
+          )}
+          {!ordered && fields.length > 0 && editable && <div className="text-xs text-gray-500">{entered} of {fields.length} fields filled</div>}
 
           {gate && <ReportDesignStep state={design} canSave={can.enterResults} busy={designBusy} onContinue={chooseDesign} onCancel={changingDesign ? () => setChangingDesign(false) : null} />}
           {!gate && design && !view.cancelled && (
