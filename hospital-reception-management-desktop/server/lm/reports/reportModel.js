@@ -9,6 +9,10 @@
  *
  * Nothing medical is invented: parameters, units and reference texts come from the configuration the result was
  * entered against (stored with the result version). No prices appear on a report.
+ *
+ * NOT PART OF THE PRINTED REPORT (by decision of the hospital): the order / token / dates block, the sample details, the manual-approval
+ * notice and the "result entered by / at" lines. Those facts stay in the database (the order, the sample, the result version and the
+ * approval record) and in the screens; the report simply does not draw them. The approved / NOT APPROVED status label stays.
  */
 const { flagOf } = require("../results/validator");
 const { unwrapBrackets } = require("../common/text");
@@ -26,7 +30,7 @@ const valueText = (field, v) => {
 
 /**
  * @param {object} p  see reportPdf.buildReportPdf (same inputs) plus:
- * @param {Array}  p.samples   [{ id, sampleTypeName, status, collectedAt, receivedAt, startedAt }] for version.sampleIds (optional)
+ * @param {Array}  p.samples   accepted for compatibility; sample details are no longer drawn on the report
  * @param {object|null} p.approval   null = NOT approved (a preview of an unapproved result)
  */
 const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fieldConfig = {}, version, approval, reportRef, generatedAt, samples = [], demo = false }) => {
@@ -53,10 +57,6 @@ const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fi
     }
   }
 
-  const sampleType = [...new Set(samples.map((s) => s.sampleTypeName).filter(Boolean))].join(", ");
-  const first = (k) => samples.map((s) => s[k]).filter(Boolean).sort()[0] || "";
-  const ids = (version.sampleIds || []).join(", ");
-
   return {
     title: "LABORATORY REPORT",
     reportRef, generatedAt, approved,
@@ -65,35 +65,15 @@ const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fi
     corrected: version.version > 1 ? `Corrected report - version ${version.version} replaces version ${version.previousVersion}.${version.reason ? ` Reason: ${version.reason}` : ""}` : "",
     // Configured header texts only: placeholder brackets are removed; clinical content is never touched.
     hospital: { hospitalName: unwrapBrackets(settings.hospitalName), labName: unwrapBrackets(settings.labName), address: unwrapBrackets(settings.address), phone: unwrapBrackets(settings.phone), email: unwrapBrackets(settings.email), footerNote: unwrapBrackets(settings.footerNote) },
-    identity: [
-      ["Report no.", reportRef], ["Order no.", order.orderNumber],
-      ["Token", order.token !== null && order.token !== undefined ? `${order.token}${order.deskName ? ` (${order.deskName})` : ""}` : ""],
-      ["Ordered", utc(order.orderedAt)], ["Reported", utc(version.submittedAt)], ["Generated", utc(generatedAt)],
-    ],
     patient: [
       ["Patient", p.name || "Walk-in"], ["Patient ID", p.patientRef || ""],
       ["Age", basis.age !== null && basis.age !== undefined && basis.age !== "" ? `${basis.age} years` : ""], ["Gender", cap(basis.gender || "")],
       ["Father/Husband", p.fatherHusbandName || ""], ["Department", order.deskName || ""],
     ],
-    sample: [
-      ["Sample type", sampleType], ["Sample ID(s)", ids],
-      ["Collected", utc(first("collectedAt"))], ["Received", utc(first("receivedAt"))],
-      ["Processing", utc(first("startedAt"))], ["Sample status", samples.length ? cap([...new Set(samples.map((s) => s.status))].join(", ")) : ""],
-    ],
     test: { name: test.name },
     rows, flagged, critical,
     flagNote: flagged ? "H = above and L = below the reference range shown. Flags are for information only and are not a diagnosis; results are to be interpreted by a qualified clinician." : "",
     criticalNote: critical ? "CRITICAL: one or more values are beyond the laboratory's critical limit shown." : "",
-    approvalText: demo ? "DEMO approval information only: no real approval was recorded and this sample is not a real report."
-      : approved
-      ? `Manual approval completed by the hospital on ${utc(approval.at)}; recorded by ${approval.by && approval.by.name ? approval.by.name : "laboratory staff"}. This record is not a signature.`
-      : "Manual approval has not been recorded for this result. This is a preliminary preview and is not a finalised report.",
-    people: [
-      ["Result entered by", version.submittedBy && version.submittedBy.name ? version.submittedBy.name : ""],
-      ["Result entered at", utc(version.submittedAt)],
-      ["Manual approval recorded by", approved && approval.by && approval.by.name ? approval.by.name : ""],
-      ["Approval recorded at", approved ? utc(approval.at) : ""],
-    ],
   };
 };
 

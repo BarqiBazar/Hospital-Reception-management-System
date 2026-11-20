@@ -20,7 +20,8 @@ test("reception search: visible as soon as submitted; Pending Approval = prelimi
     assert.equal(row().status, "approved"); assert.equal(row().final, true, "recorded manual approval = Approved / Final"); assert.equal(row().approvalStatus, "Approved");
     const appr = await s.reports.downloadForReception(s.r("tx-1", 1, recep));
     const apprText = pdfText(appr.buffer).join(String.fromCharCode(10));
-    assert.ok(apprText.includes("Manual approval completed") && !apprText.includes("NOT APPROVED"), "the approved copy shows the approval, not the preliminary stamp");
+    assert.ok(apprText.includes("Approved (manual approval recorded)") && !apprText.includes("NOT APPROVED"), "the approved copy carries the approved status label, not the preliminary stamp");
+    assert.ok(!/Manual approval completed|Result entered|Order no|Sample ID/.test(apprText), "the approval notice, who entered it and the order / sample block are not printed");
     await s.reports.generate(s.r());
 
     await s.reports.publish(s.r());

@@ -43,8 +43,16 @@ test("generating stores a PDF in the private file store, with an immutable versi
   assert.ok(out.buffer.toString("latin1").startsWith("%PDF-1.4"));
   assert.match(out.filename, /^RPT-R-1001-1-1\.pdf$/);
   const text = pdfText(out.buffer).join("\n");
-  for (const w of ["LABORATORY REPORT", "R-1001", "Lab TA", "3.5", "One", "Tech One"]) assert.ok(text.includes(w), w);
+  for (const w of ["LABORATORY REPORT", "RPT-R-1001-1-1", "Lab TA", "3.5", "One"]) assert.ok(text.includes(w), w);
+  // the order / sample block, the approval notice and "result entered by" are no longer PRINTED ...
+  for (const w of ["Order and sample", "Order no", "Token", "Sample ID", "Sample type", "Result entered", "Manual approval completed", "Tech One"]) assert.ok(!text.includes(w), `not printed: ${w}`);
+  // ... but every one of those facts is still in the database, untouched
+  const rv = await s.results.getVersion({ hospitalId: H, txId: "tx-1", lineNo: 1, version: 1 });
+  assert.equal(rv.submittedBy.name, "Tech One"); assert.ok(rv.submittedAt && rv.sampleIds.length >= 1, "result version: who, when and the samples are kept");
+  const order = await s.store.get("lms:order:tx-1"); assert.equal(order.hmsOrderNumber, "R-1001"); assert.ok(order.hmsTokenNumber !== undefined && order.orderedAt, "order: number, token and date are kept");
+  const head = await s.store.get("lms:report:tx-1:1"); assert.ok(head.approval && head.approval.at && head.approval.by.name, "report: the recorded approval (who, when) is kept");
   const ver = await s.store.get("lms:reportver:tx-1:1:1");
+  assert.ok(ver.generatedAt && ver.generatedBy && ver.approval, "report version: generated time, generator and approval are kept");
   assert.equal(ver.type, "lms_report_version"); assert.equal(ver.resultVersion, 1); assert.equal(ver.file.bytes, out.buffer.length);
   assert.ok(s.files.has(ver.file.id));
   await assert.rejects(() => s.store.update(ver._id, (x) => { x.note = "x"; return x; }), (e) => e.code === "LMS_IMMUTABLE", "report versions are immutable");

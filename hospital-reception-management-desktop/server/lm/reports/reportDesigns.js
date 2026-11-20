@@ -2,8 +2,8 @@
  * @module LM/Reports/ReportDesigns
  *
  * The five OUTER report designs (presentation only). Each one is a renderer for the same neutral report model
- * (reportModel.js): official letterhead (shared), identification, patient and sample blocks, result table, notes,
- * recorded approval facts and footer. A design never touches clinical data: it receives finished text and decides only
+ * (reportModel.js): official letterhead (shared), report number and status, patient block, result table, notes and footer.
+ * The order / token / dates block, the sample details, the manual-approval notice and the "result entered by" lines are NOT drawn by any design. A design never touches clinical data: it receives finished text and decides only
  * where and how it is drawn. Clinical result TEMPLATES live elsewhere (lm/config/templates.js) and are not read here.
  *
  *   blue-classic    traditional: blue divider, bordered panels, gridded table, solid blue footer bar
@@ -105,7 +105,7 @@ const notes = (b, m) => {
 const footerLines = (m) => {
   const h = m.hospital;
   const a = [HOSPITAL_LINE, h.labName, h.address, h.phone ? `Tel: ${h.phone}` : "", h.email ? `Email: ${h.email}` : ""].filter(Boolean).join("  |  ");
-  const bLine = [h.footerNote, `Report ${m.reportRef}`, m.approved ? "" : "NOT APPROVED", `Generated ${m.generatedAt ? new Date(m.generatedAt).toISOString().slice(0, 16).replace("T", " ") + " UTC" : ""}`].filter(Boolean).join("  |  ");
+  const bLine = [h.footerNote, `Report ${m.reportRef}`, m.approved ? "" : "NOT APPROVED"].filter(Boolean).join("  |  ");
   return [a, bLine];
 };
 
@@ -149,32 +149,6 @@ const heading = (b, kind, t) => {
   } else { c.fillRect(b.margin, y - 13, w, 13, LIGHT); c.text(t.toUpperCase(), { x: b.margin + 5, y: y - 10, size: 8, bold: true, color: NAVY }); b.setPos(y - 17); }
 };
 
-// ---- authorisation (only recorded facts; no signatures, no invented names) ----------------------------------------
-const people = (b, m, kind) => {
-  const items = present(m.people);
-  if (!items.length) return;
-  b.need(kind === "clinical" ? 26 : 60);
-  const c = b.canvas(); const y = b.pos(); const w = b.contentWidth;
-  if (kind === "classic") {
-    const cw = w / items.length;
-    items.forEach(([k, v], i) => { const x = b.margin + i * cw; c.line(x + 4, y - 22, x + cw - 14, y - 22, BLUE, 0.6); c.text(v, { x: x + 4, y: y - 17, size: 8.5, bold: true }); c.text(k, { x: x + 4, y: y - 33, size: 7.5, color: GREY }); });
-    b.setPos(y - 44);
-  } else if (kind === "modern") {
-    items.forEach(([k, v], i) => { c.text(`${k}: ${v}`, { x: b.margin, y: y - 10 - i * 12, size: 8.5, align: "right", width: w }); });
-    b.setPos(y - 10 - items.length * 12 - 4);
-  } else if (kind === "corporate") {
-    const cw = w / items.length;
-    items.forEach(([k, v], i) => { const x = b.margin + i * cw; c.fillRect(x + 1, y - 14, cw - 2, 14, NAVY); c.text(k, { x: x + 5, y: y - 10, size: 7, bold: true, color: WHITE }); c.fillRect(x + 1, y - 36, cw - 2, 22, null, MID, 0.6); c.text(v, { x: x + 5, y: y - 29, size: 8.5, bold: true }); });
-    b.setPos(y - 44);
-  } else if (kind === "premium") {
-    c.line(b.margin + w * 0.2, y - 3, b.margin + w * 0.8, y - 3, NAVY, 0.9); c.line(b.margin + w * 0.2, y - 5.5, b.margin + w * 0.8, y - 5.5, MID, 0.4);
-    items.forEach(([k, v], i) => { c.text(`${k}: ${v}`, { x: b.margin, y: y - 18 - i * 12, size: 8.5, color: i % 2 ? GREY : NAVY, align: "center", width: w }); });
-    b.setPos(y - 18 - items.length * 12 - 2);
-  } else {
-    b.text(items.map(([k, v]) => `${k}: ${v}`).join("   |   "), { size: 7.5, color: GREY, gap: 2 });
-  }
-};
-
 // ---- the five designs ----------------------------------------------------------------------------------------------
 const DESIGNS = [
   {
@@ -186,14 +160,12 @@ const DESIGNS = [
       infoBlock(b, m); b.space(2);
       b.text(m.title, { size: 14, bold: true, align: "center", gap: 3, color: BLUE });
       banner(b, m);
-      grid(b, m.identity, { cols: 3, size: 8.5, labelW: 58, panel: { stroke: BLUE } });
+      b.text(`Report no.: ${m.reportRef}`, { size: 8.5, bold: true, align: "center", gap: 5, color: GREY });
       heading(b, "classic", "Patient Information");
       grid(b, m.patient, { cols: 2, panel: { stroke: BLUE } });
-      heading(b, "classic", "Sample Information");
-      grid(b, m.sample, { cols: 2, panel: { stroke: BLUE } });
       heading(b, "classic", `Test Results - ${m.test.name}`);
       b.table({ columns: COLUMNS, rows: tableRows(m), style: { headerFill: BLUE, headerText: WHITE, sectionFill: LIGHT, sectionText: NAVY, rowLine: MID, border: MID } });
-      notes(b, m); b.space(4); paragraph(b, m.approvalText); people(b, m, "classic");
+      notes(b, m);
     },
     footer: (m) => barFooter(m, { fill: BLUE }),
   },
@@ -213,11 +185,9 @@ const DESIGNS = [
       if (!m.approved) b.text("Manual approval is not recorded. Not for clinical use.", { size: 9, bold: true, gap: 4, color: RED });
       heading(b, "modern", "Patient");
       grid(b, m.patient, { cols: 3, caption: true, size: 9.5 });
-      heading(b, "modern", "Order and sample");
-      grid(b, [...m.identity.filter(([k]) => k !== "Report no."), ...m.sample], { cols: 3, caption: true, size: 9.5 });
       heading(b, "modern", m.test.name);
       b.table({ columns: COLUMNS, rows: tableRows(m), style: { headerFill: LIGHT, headerText: BLUE, sectionFill: WHITE, sectionText: BLUE, rowLine: [0.88, 0.9, 0.95] } });
-      notes(b, m); b.space(4); paragraph(b, m.approvalText); people(b, m, "modern");
+      notes(b, m);
     },
     footer: (m) => lineFooter(m, { color: BLUE }),
   },
@@ -235,14 +205,11 @@ const DESIGNS = [
       c.text(`Report ${m.reportRef}    |    ${m.statusLabel}`, { x: b.margin, y: y - 15, size: 8.5, bold: true, color: WHITE, align: "right", width: w - 8 });
       b.setPos(y - 28);
       banner(b, m, { showApproved: false });
-      grid(b, m.identity, { cols: 3, size: 8.5, labelW: 58, panel: { fill: LIGHT } });
       heading(b, "corporate", "Patient information");
       grid(b, m.patient, { cols: 2, panel: { fill: LIGHT } });
-      heading(b, "corporate", "Sample information");
-      grid(b, m.sample, { cols: 2, panel: { fill: LIGHT } });
       heading(b, "corporate", `Laboratory results - ${m.test.name}`);
       b.table({ columns: COLUMNS, rows: tableRows(m), style: { headerFill: NAVY, headerText: WHITE, sectionFill: MID, sectionText: NAVY, zebra: FAINT, rowLine: MID, border: MID } });
-      notes(b, m); b.space(4); paragraph(b, m.approvalText); people(b, m, "corporate");
+      notes(b, m);
     },
     footer: (m) => barFooter(m, { fill: NAVY }),
   },
@@ -260,11 +227,9 @@ const DESIGNS = [
       b.space(4);
       heading(b, "premium", "Patient");
       grid(b, m.patient, { cols: 2, panel: { stroke: MID, accent: NAVY }, size: 9.5 });
-      heading(b, "premium", "Order and sample");
-      grid(b, [...m.identity.filter(([k]) => k !== "Report no."), ...m.sample], { cols: 2, panel: { stroke: MID, accent: BLUE }, size: 9 });
       heading(b, "premium", m.test.name);
       b.table({ columns: COLUMNS, rows: tableRows(m), style: { headerFill: LIGHT, headerText: NAVY, sectionFill: FAINT, sectionText: BLUE, zebra: FAINT, rowLine: MID } });
-      notes(b, m); b.space(4); paragraph(b, m.approvalText, { align: "center" }); people(b, m, "premium");
+      notes(b, m);
     },
     footer: (m) => lineFooter(m, { color: NAVY, centered: true, double: true }),
   },
@@ -281,10 +246,10 @@ const DESIGNS = [
       b.setPos(y - 17);
       if (m.corrected) b.text(m.corrected, { size: 8.5, bold: true, gap: 2 });
       if (!m.approved) b.text("Manual approval is not recorded. Not for clinical use.", { size: 8.5, bold: true, gap: 2, color: RED });
-      grid(b, [...m.patient, ["Report no.", m.reportRef], ...m.identity.filter(([k]) => k !== "Report no."), ...m.sample], { cols: 4, size: 8, labelW: 0, caption: true, panel: { fill: LIGHT }, pad: 4, gap: 6, labelColor: NAVY });
+      grid(b, [...m.patient, ["Report no.", m.reportRef]], { cols: 4, size: 8, labelW: 0, caption: true, panel: { fill: LIGHT }, pad: 4, gap: 6, labelColor: NAVY });
       heading(b, "clinical", m.test.name);
       b.table({ columns: COLUMNS, rows: tableRows(m, { tint: true }), size: 8.5, style: { headerFill: MID, headerText: NAVY, sectionFill: LIGHT, sectionText: NAVY, rowLine: [0.88, 0.9, 0.95], pad: 3 } });
-      notes(b, m); b.space(2); paragraph(b, m.approvalText, { size: 8 }); people(b, m, "clinical");
+      notes(b, m);
     },
     footer: (m) => barFooter(m, { fill: BLUE }),
   },

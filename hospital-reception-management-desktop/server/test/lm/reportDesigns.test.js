@@ -82,22 +82,66 @@ test("the five designs are genuinely different compositions yet show IDENTICAL c
   // Every clinical string (parameter, value, unit, range, flag, note) is present in every design, unchanged.
   const clinical = ["Param 0", "10", "Param 3", "13", "3 - 4", "H", "Param 5", "15", "7 - 9 (provisional)", "CRITICAL L", "u"];
   for (const d of designIds()) for (const c of clinical) assert.ok(texts[d].includes(c) || texts[d].join(" ").includes(c), `${d} shows ${c}`);
-  const required = ["Pat Ient", "P-000001", "40 years", "Male", "R-1001", "RPT-R-1001-1-1", "Whole blood", "Tech One", "Pathology Laboratory", "Tel: 05823-000000"];
+  const required = ["Pat Ient", "P-000001", "40 years", "Male", "RPT-R-1001-1-1", "Pathology Laboratory", "Tel: 05823-000000"];
   for (const d of designIds()) for (const c of required) assert.ok(texts[d].some((x) => x.includes(c)), `${d} shows ${c}`);
   // A design never re-orders or re-writes results: the sequence of result values is the same.
   const seq = (t) => t.filter((x) => /^(1\d)$/.test(x));
   for (const d of designIds()) assert.deepEqual(seq(texts[d]), seq(texts["blue-classic"]), `${d} keeps the result order`);
 });
 
-test("unapproved reports are clearly marked on every design and never claim approval; approved ones say so", () => {
+test("unapproved reports stay marked NOT APPROVED on every design and never claim approval; approved ones say so (status label only: no approval notice, no who/when)", () => {
   for (const d of designIds()) {
     const un = pdfText(buildReportPdf({ ...input(6, false), design: d }).buffer).join("\n");
     assert.match(un, /NOT APPROVED/, d);
-    assert.ok(!/Manual approval completed/.test(un), `${d} must not claim approval`);
-    assert.match(un, /not a finalised report/, d);
+    assert.ok(!/Approved \(manual approval recorded\)/.test(un), `${d} must not claim approval`);
+    assert.ok(!/not a finalised report|preliminary preview/.test(un), `${d}: the footer notice is gone`);
     const ok = pdfText(buildReportPdf({ ...input(6, true), design: d }).buffer).join("\n");
-    assert.match(ok, /Manual approval completed by the hospital/, d);
+    assert.match(ok, /Approved \(manual approval recorded\)/, `${d}: the approved status label stays`);
+    assert.ok(!/Manual approval completed/.test(ok), `${d}: the approval notice is gone`);
     assert.ok(!/NOT APPROVED/.test(ok), d);
+  }
+});
+
+// What the hospital asked to remove from every printed report: the order / token / dates block, the sample details, the manual-approval
+// notice, the preliminary-preview notice and the "result entered by" lines with their timestamps. The data itself stays in the database.
+const REMOVED_LABELS = ["Order and sample", "Sample Information", "Order no", "Token", "Ordered", "Reported", "Generated", "Sample type", "Sample ID", "Collected", "Received", "Processing", "Sample status", "Result entered", "Manual approval completed", "Manual approval has not been recorded", "Manual approval recorded by", "Approval recorded at", "preliminary preview", "not a finalised report", "This record is not a signature"];
+const REMOVED_VALUES = ["Whole blood", "L-1", "2026-11-12", "UTC", "Tech One"];
+const withoutRef = (t) => t.split("RPT-R-1001-1-1").join("");
+
+test("REMOVED FROM EVERY DESIGN, approved or not, one page or many: order and sample details, approval notice, preliminary notice, who entered it and the timestamps", () => {
+  for (const d of designIds()) for (const approved of [true, false]) for (const n of [8, 70]) {
+    const out = buildReportPdf({ ...input(n, approved), design: d });
+    const items = pdfText(out.buffer); const text = withoutRef(items.join("\n")); const where = `${d} (${approved ? "approved" : "unapproved"}, ${n} rows)`;
+    for (const w of REMOVED_LABELS) assert.ok(!text.toLowerCase().includes(w.toLowerCase()), `${where}: "${w}" is gone`);
+    for (const v of REMOVED_VALUES) assert.ok(!text.includes(v), `${where}: no "${v}" value`);
+    assert.ok(!items.some((x) => x.trim() === "R-1001"), `${where}: the order number is not printed`);
+  }
+});
+
+test("KEPT in every design: patient information, test name, results, units, reference ranges, flags, the CRITICAL warnings, the report number and the letterhead", () => {
+  for (const d of designIds()) {
+    const i = input(8, true); i.version = { ...i.version, version: 2, previousVersion: 1, reason: "typing mistake" };
+    const out = buildReportPdf({ ...i, design: d }); const items = pdfText(out.buffer); const text = items.join("\n");
+    for (const w of ["Pat Ient", "P-000001", "40 years", "Male", "Test T", "RPT-R-1001-1-1", "Pathology Laboratory", GOVT_LINE]) assert.ok(text.toLowerCase().includes(w.toLowerCase()), `${d} keeps ${w}`);   // (some designs draw headings in capitals)
+    for (let k = 0; k < 8; k += 1) { assert.ok(items.includes(`Param ${k}`), `${d}: Param ${k}`); assert.ok(items.includes(String(10 + k)), `${d}: value ${10 + k}`); }
+    assert.ok(text.includes("3 - 4") && text.includes("7 - 9 (provisional)"), `${d}: reference ranges`);
+    assert.ok(items.includes("H") && items.some((x) => /CRITICAL L/.test(x)), `${d}: the H flag and the CRITICAL L flag`);
+    assert.match(text, /CRITICAL: one or more values are beyond the laboratory/, `${d}: the critical-value warning stays visible`);
+    assert.match(text, /H = above and L = below the reference range/, `${d}: the flag note stays`);
+    assert.match(text, /Corrected report - version 2 replaces version 1/, `${d}: the correction note stays`);
+    assert.ok(/Page 1 of 1/.test(text), `${d}: page footer stays`);
+    assert.equal(out.pages, 1, `${d}: still fits on one page`);
+  }
+  // an unapproved copy keeps its status label so it can never be mistaken for a final report
+  for (const d of designIds()) assert.match(pdfText(buildReportPdf({ ...input(6, false), design: d }).buffer).join("\n"), /NOT APPROVED/, d);
+});
+
+test("a long result list still paginates correctly and every row survives (the report only got shorter)", () => {
+  for (const d of designIds()) {
+    const out = buildReportPdf({ ...input(70), design: d }); const items = pdfText(out.buffer);
+    assert.ok(out.pages >= 2 && out.pages <= 4, `${d}: ${out.pages} pages`);
+    for (let k = 0; k < 70; k += 1) assert.ok(items.includes(`Param ${k}`), `${d}: Param ${k} present`);
+    assert.equal(items.filter((x) => x === GOVT_LINE).length, out.pages, `${d}: letterhead on every page`);
   }
 });
 
@@ -179,7 +223,8 @@ test("after approval the preview shows the approval; an unknown or inactive desi
   await s.reports.approve({ ...s.r("tx-1", 1), expectedVersion: 1 });
   const ok = await s.reports.preview({ ...s.r("tx-1", 1), design: "blue-corporate" });
   assert.equal(ok.approved, true);
-  assert.match(pdfText(ok.buffer).join("\n"), /Manual approval completed by the hospital/);
+  assert.match(pdfText(ok.buffer).join("\n"), /Approved \(manual approval recorded\)/, "the approved status label");
+  assert.ok(!/Manual approval completed|recorded by|Result entered/.test(pdfText(ok.buffer).join("\n")), "no approval notice, no who / when");
   assert.equal(await code(s.reports.preview({ ...s.r("tx-1", 1), design: "nope" })), "LMS_BAD_DESIGN");
   assert.equal(await code(s.reports.generate({ ...s.r("tx-1", 1), design: "nope" })), "LMS_BAD_DESIGN");
 
@@ -331,7 +376,8 @@ test("DEMO previews: every enabled design, watermark and DEMO wording on every p
     const t = pdfText(out.buffer);
     assert.equal(t.filter((x) => x === "DEMO / SAMPLE REPORT").length, out.pages, `${d}: watermark on every page`);
     const joined = t.join(" ");
-    for (const w of ["DEMO - sample report, not a real report", "DEMO approval information only", "SAMPLE PATIENT", "Sample parameter A", "g/dL", "11.0 - 16.0", GOVT_LINE, HOSPITAL_LINE]) assert.ok(joined.includes(w), `${d}: ${w}`);
+    for (const w of ["DEMO - sample report, not a real report", "SAMPLE PATIENT", "Sample parameter A", "g/dL", "11.0 - 16.0", GOVT_LINE, HOSPITAL_LINE]) assert.ok(joined.includes(w), `${d}: ${w}`);
+    for (const w of ["DEMO approval information only", "Sample specimen", "SAMPLE-0001", "Sample technician", "Order no"]) assert.ok(!joined.includes(w), `${d}: the removed detail "${w}" is not drawn`);
     assert.equal(count(out.buffer, emblem(LEFT_FILE)), 1); assert.equal(count(out.buffer, emblem(RIGHT_FILE)), 1);
   }
   await s.settings.saveDesigns({ hospitalId: H, user: T, body: { enabledDesigns: ["blue-modern"], defaultDesign: "blue-modern" } });
