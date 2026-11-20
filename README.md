@@ -65,9 +65,12 @@ Each receptionist works one or more OPD desks, set on their account by the Super
 | `reception_laboratory` | `Reception@123` | Receptionist · **Laboratory OPD** (search patient, pick tests, auto total) |
 
 > ⚠️ These are setup/demo credentials — **change them after first login** and don't reuse them in production.
-> Add/remove staff any time in **User Management → Add Staff**. To (re)create the per-desk receptionists on an
-> existing database without wiping data, run `node scripts/add-desk-receptionists.js` in
-> `hospital-reception-management-desktop/server` (app stopped). To seed laboratory tests, run
+> Add/remove staff any time in **User Management → Add Staff**. To create any missing per-desk receptionist
+> accounts on an existing database without wiping data, run `node scripts/add-desk-receptionists.js` in
+> `hospital-reception-management-desktop/server` on the **Server PC**, under the same Windows account, with
+> the app stopped. Existing accounts and passwords are left
+> unchanged unless you explicitly add `--reset-laboratory-password`, which resets only that account to the
+> starter password. To seed laboratory tests, run
 > `node scripts/seed-lab-tests.js` (or add them in Hospital Setup).
 
 ## Tech stack
