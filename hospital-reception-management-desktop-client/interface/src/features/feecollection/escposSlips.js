@@ -2,6 +2,7 @@ import { Escpos, COLS, CHAR_W, LINE_H, ascii, wrap } from "@/utils/escpos";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { submissionSummary } from "@/utils/submissionSummary";
 import { testLabel } from "@/utils/testLabel";
+import { tokenReferralLines } from "@/features/lm/utils/referredBy";
 import { DOONKHAV_NAME, DOONKHAV_PHONE } from "@/components/common/SlipBrandFooter";
 import { detailBandRaster, bandTextCols, headerBandRaster } from "@/utils/escposRaster";
 
@@ -329,6 +330,11 @@ export const labReceiptEscpos = (t, settings, options) => {
     fieldPair("ID:", t.patient_ref, "Receipt:", t.receiptNumber || t.orderNumber, 18),
   ];
   detailBlock(p, head, patientLines(t, settings), t.patient_ref, opts);
+  // The referring doctor's name and (outside referral) hospital name, full width below the patient block, wrapped, never cut.
+  for (const l of tokenReferralLines(t.referredBy)) {
+    const parts = wrap(field(l.label, l.value), COLS);
+    parts.forEach((line, i) => p.line(i === 0 ? line : `  ${line}`));
+  }
 
   p.ruleOnce("-").bold(true).text("TESTS ORDERED").bold(false);
   if (!tests.length) {

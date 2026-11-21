@@ -1668,3 +1668,11 @@ on the HMS transaction and copied to the LM order, and shown in the Admin Labora
 - **Deliberately unchanged:** `fingerprintOf` (adding the field would re-flag every existing order), the printed report PDF, the thermal receipt, billing.
 - **UI:** `interface/src/features/lm/utils/referredBy.js` (display + form helpers), `AdminLabReports`, `ReceptionReports`, `LabOrders`, `OrderDetailDialog`, `ReportsWorklist`, `PatientRecordPanel`, `TransactionsDataTable`, `PageSlip` (A4/A5 "Referred by" cell). Client mirrored with `npm run sync:client`; `hospital-laboratory-desktop/src` copies edited by hand.
 - **Tests:** `server/test/referralController.test.js` (12), `server/test/lm/referral.test.js` (10), `interface/test/referredBy.test.js` (9). Live (isolated app on port 18100): API 37/37, Electron UI 36/36.
+
+### Referral on the laboratory token (2026-11-21)
+
+The lab token now prints the referring doctor's name and (outside referral) the hospital name, on screen (live preview + receipt dialog) and printed (thermal HTML/graphics, raw ESC/POS, A4/A5): `LabTicket.jsx`, `escposSlips.js labReceiptEscpos`, helper `tokenReferralLines` in `features/lm/utils/referredBy.js`. Verified: unit tests, the real components rendered in Node for every case, and live in the isolated app (12/12). Not yet built: the shared referral HISTORY database and smart hospital/doctor dropdowns.
+
+### Shorter laboratory workflow (2026-11-21)
+
+Kept the five lab pages and removed the hopping: register = received + processing (`startNow`, order dialog pre-ticks tests), Enter result inside the order dialog, Results page opens on a live Ready-for-result-entry list (`GET /lms/results/waiting`), Submit and release (one approval tick-box; approval only RECORDED), release banner after a plain submit, Reports = two tabs (Waiting approval / Approved via worklist stage `approved_all`), dashboard tiles are links. Chain lives in `interface/src/features/lm/utils/releaseReport.js` (approve -> generate -> publish, stops at first failure, "Finish release" for half-released rows). Both apps updated (standalone lab app by hand). Verified: server 697/697, interface 169/169, lab app 18/18, live 31/31 (7 clicks, no page change). Not committed.

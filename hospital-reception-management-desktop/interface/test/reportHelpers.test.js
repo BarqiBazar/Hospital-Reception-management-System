@@ -3,7 +3,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DESK_FILTERS, STAGES, WORK_FILTERS, approvalText, deskAction, nextStep, pdfName } from "../src/features/lm/utils/reportHelpers.js";
+import { DESK_FILTERS, STAGES, WORK_TABS, approvalText, deskAction, nextStep, pdfName, tabOfStage } from "../src/features/lm/utils/reportHelpers.js";
 
 const FULL = { approveReports: true, confirmReports: true };
 
@@ -11,14 +11,15 @@ test("every workflow stage has a plain label and no diagnostic wording", () => {
   for (const k of ["no_result", "awaiting_approval", "approved", "generated", "published", "viewed", "confirmed", "superseded"]) assert.ok(STAGES[k] && STAGES[k].label, k);
   for (const s of Object.values(STAGES)) assert.ok(!/(abnormal|critical|diagnos|disease)/i.test(s.label));
   assert.equal(STAGES.approved.label, "Manual approval completed");
-  assert.ok(WORK_FILTERS.some((f) => f.value === "awaiting_approval") && WORK_FILTERS.some((f) => f.value === "all"));
+  assert.deepEqual(WORK_TABS.map((t) => [t.label, t.stage]), [["Waiting approval", "awaiting_approval"], ["Approved", "approved_all"]], "the Reports page has exactly two tabs");
   assert.ok(DESK_FILTERS.some((f) => f.value === "pending"));
 });
 
 test("the next laboratory step follows the server flags and the technician's permission", () => {
-  assert.equal(nextStep({ canApprove: true }, FULL).key, "approve");
-  assert.equal(nextStep({ canGenerate: true }, FULL).key, "generate");
-  assert.equal(nextStep({ canPublish: true }, FULL).key, "publish");
+  assert.equal(nextStep({ canApprove: true }, FULL).key, "release");
+  assert.equal(nextStep({ canApprove: true }, FULL).label, "Approval done - release");
+  assert.equal(nextStep({ canGenerate: true }, FULL).key, "finish", "a report left half-way is finished, not restarted");
+  assert.equal(nextStep({ canPublish: true }, FULL).key, "finish");
   assert.equal(nextStep({}, FULL), null);
   for (const row of [{ canApprove: true }, { canGenerate: true }, { canPublish: true }]) assert.equal(nextStep(row, { approveReports: false }), null, "a view-only technician gets no action button");
   assert.equal(nextStep({ canApprove: true }, {}), null);
@@ -53,4 +54,9 @@ test("administrator report filter: every server status has an option and a label
   assert.equal(ADMIN_STATUS_OPTIONS[0].value, "", "the first option is 'All reports'");
   assert.deepEqual(countByStatus([{ status: "approved" }, { status: "approved" }, { status: "pending" }]), { approved: 2, pending: 1 });
   assert.deepEqual(countByStatus(null), {});
+});
+
+test("a report is in the first tab only until its approval is recorded; every later stage is in the second", () => {
+  assert.equal(tabOfStage("awaiting_approval"), "waiting");
+  for (const s of ["approved", "generated", "published", "viewed", "confirmed"]) assert.equal(tabOfStage(s), "approved", s);
 });

@@ -6,6 +6,7 @@ import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { lmApi, errorText } from "../api/lmApi";
 import { classifyScan } from "../utils/sampleHelpers";
 import { SAMPLE_STATUS } from "../utils/templateHelpers";
@@ -32,6 +33,7 @@ export const LabSamples = ({ can }) => {
     try { setSamples(await lmApi.listSamples({ status: status || undefined, limit: 100 })); } catch (e) { setSamples([]); showGlobalToast({ severity: "error", summary: "Samples", detail: errorText(e), life: 5000 }); } finally { setLoading(false); }
   }, [status, showGlobalToast]);
   useEffect(() => { load(); }, [load]);
+  useLiveRefresh("lm-reports", load);
   useEffect(() => { inputRef.current?.focus(); }, []);
 
   const lookup = async () => {

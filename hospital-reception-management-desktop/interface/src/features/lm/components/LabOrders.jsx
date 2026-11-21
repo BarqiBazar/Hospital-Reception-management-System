@@ -6,6 +6,7 @@ import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { lmApi, errorText } from "../api/lmApi";
 import { OrderDetailDialog } from "./OrderDetailDialog";
 import { PaymentTag } from "./PaymentSummary";
@@ -57,6 +58,7 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
   }, [search, status]);
 
   useEffect(() => { load(); }, [load]);
+  useLiveRefresh(["lm-reports", "transactions"], load);      // a new bill from reception, or any sample / result / report change, shows by itself
 
   const sync = async () => {
     setLoading(true);

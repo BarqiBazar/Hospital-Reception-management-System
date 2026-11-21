@@ -9,6 +9,7 @@
 const { asyncHandler } = require("../common/asyncHandler");
 const { LmError } = require("../common/errors");
 const { requirePermission } = require("../authorization/requirePermission");
+const { can } = require("../authorization/access");
 
 const ID_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 const bodyOf = (req) => (req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {});
@@ -25,7 +26,14 @@ const addSampleRoutes = (router, { samples }) => {
   }));
 
   router.post("/orders/:id/samples", requirePermission("lms.samples.create"), asyncHandler(async (req, res) => {
-    res.status(201).json({ sample: await samples.register({ ...ctx(req), txId: txId(req), body: bodyOf(req) }) });
+    const body = bodyOf(req);
+    if (body.startNow === true) {
+      // One action for the technician: register, then received and processing. Needs the edit permission for the second part; without it
+      // the sample is only registered and the answer says so.
+      const out = await samples.registerAndStart({ ...ctx(req), txId: txId(req), body, canAdvance: can(req.lm.user, "lms.samples.edit") });
+      return res.status(201).json(out);
+    }
+    res.status(201).json({ sample: await samples.register({ ...ctx(req), txId: txId(req), body }) });
   }));
 
   router.get("/samples", requirePermission("lms.samples.view"), asyncHandler(async (req, res) => {

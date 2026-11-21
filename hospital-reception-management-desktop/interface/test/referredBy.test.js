@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  EMPTY_REFERRAL, buildReferralPayload, previewReferral, referralMissing, referredByLine, referredByText, referredByTitle, referredByTypeLabel,
+  EMPTY_REFERRAL, buildReferralPayload, doctorLabel, previewReferral, referralMissing, referredByLine, referredByText, referredByTitle, referredByTypeLabel, tokenReferralLines,
 } from "../src/features/lm/utils/referredBy.js";
 
 const internal = { type: "internal", doctorId: "d1", doctorName: "Ali Khan", specialization: "Cardiology", hospitalName: null };
@@ -68,4 +68,22 @@ test("preview matches what the server will store", () => {
   assert.deepEqual(previewReferral({ ...EMPTY_REFERRAL, refType: "internal", refDoctorId: "d1" }, docs), internal);
   assert.deepEqual(previewReferral({ ...EMPTY_REFERRAL, refType: "external", refHospitalOn: true, refHospital: "City Hospital", refDoctorOn: true, refDoctorName: "Sara" }), external);
   assert.deepEqual(previewReferral(EMPTY_REFERRAL), { type: "self", doctorId: null, doctorName: null, specialization: null, hospitalName: null });
+});
+
+test("token: the referring doctor's name, and the hospital's name for an outside referral", () => {
+  assert.deepEqual(tokenReferralLines(external), [{ label: "Referred by:", value: "Dr. Sara" }, { label: "Hospital:", value: "City Hospital" }]);
+  assert.deepEqual(tokenReferralLines({ ...external, doctorName: "Dr. Sara" }), [{ label: "Referred by:", value: "Dr. Sara" }, { label: "Hospital:", value: "City Hospital" }], "no doubled Dr.");
+});
+
+test("token: an internal referral prints the doctor only (the hospital is this one); the specialty stays in the record", () => {
+  assert.deepEqual(tokenReferralLines(internal), [{ label: "Referred by:", value: "Dr. Ali Khan" }]);
+});
+
+test("token: only a hospital, only a doctor, walk-in, and nothing recorded", () => {
+  assert.deepEqual(tokenReferralLines({ ...external, doctorName: null }), [{ label: "Hospital:", value: "City Hospital" }]);
+  assert.deepEqual(tokenReferralLines({ ...external, hospitalName: null }), [{ label: "Referred by:", value: "Dr. Sara" }]);
+  assert.deepEqual(tokenReferralLines({ type: "self" }), [{ label: "Referred by:", value: "Walk-in / Self" }]);
+  for (const v of [null, undefined, {}, { type: "friend" }]) assert.deepEqual(tokenReferralLines(v), []);
+  assert.deepEqual(tokenReferralLines({ type: "external", hospitalName: "  ", doctorName: " " }), []);
+  assert.equal(doctorLabel("  "), "");
 });

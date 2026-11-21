@@ -2,14 +2,18 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
 import { InputText } from "primereact/inputtext";
+import { Checkbox } from "primereact/checkbox";
 import { Tag } from "primereact/tag";
+import { useNavigate } from "react-router-dom";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorCode, errorDetails, errorText } from "../api/lmApi";
 import { FormRenderer } from "./FormRenderer";
 import { ReportDesignStep } from "./ReportDesignStep";
 import { designName } from "../utils/reportDesignHelpers";
 import { fieldsOf } from "../utils/templateHelpers";
-import { RESULT_STATUS, changedFields, fmtTime, groupMessages, isDirty, submitReview } from "../utils/resultHelpers";
+import { releaseReport, releaseSummary } from "../utils/releaseReport";
+import { nextStep } from "../utils/reportHelpers";
+import { RESULT_STATUS, changedFields, defaultsFor, fmtTime, groupMessages, isDirty, submitReview, unchangedDefaults } from "../utils/resultHelpers";
 
 /**
  * Result entry for ONE test line. The form is built automatically from the template and test settings the result is
@@ -31,6 +35,10 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
   const [review, setReview] = useState(null);              // { kind: "submit" | "correction", warnings, notices, changes }
   const [reasonDlg, setReasonDlg] = useState(null);        // { reason }
   const [leaveDlg, setLeaveDlg] = useState(false);
+  const navigate = useNavigate();
+  const [relOpt, setRelOpt] = useState({ on: false, note: "" });   // the one-time confirmation that the manual approval was completed (review dialog)
+  const [reportRow, setReportRow] = useState(null);                // the report's stage and flags for a submitted result (drives the release banner)
+  const [releaseDlg, setReleaseDlg] = useState(null);              // { note }: the same confirmation, opened from the banner
   const [viewing, setViewing] = useState(null);            // an older version shown read-only
   const [design, setDesign] = useState(null);              // the order's outer report design state (presentation only)
   const [changingDesign, setChangingDesign] = useState(false);
@@ -56,6 +64,9 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
       const draft = v.result?.draft?.values;
       let initial = draft || {};
       let flags = {};
+      // A brand-new result starts with the defaults the Super Admin configured for this test (never stored until saved; the review
+      // before submitting lists every default left unchanged). An existing draft, a correction or a submitted result is never touched.
+      if (!draft && !v.result && v.definition) initial = defaultsFor(fieldsOf(v.definition), v.fieldConfig);
       if (!draft && v.result?.status === "submitted" && v.result.currentVersion > 0) { const ver = await lmApi.results.version(txId, lineNo, v.result.currentVersion); initial = ver.values || {}; flags = groupMessages({ evaluations: ver.evaluations || [] }); }
       setValues(initial); setSaved(initial); setMessages(flags);
       return v;
@@ -105,17 +116,39 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
     setMessages(groupMessages(out));
     if (out.errors && out.errors.length) { showGlobalToast({ severity: "warn", summary: "Fix the problems first", detail: `${out.errors.length} problem${out.errors.length === 1 ? "" : "s"} must be fixed before this can be submitted.`, life: 6000 }); return; }
     const base = status === "correcting" ? await lmApi.results.version(txId, lineNo, view.result.currentVersion) : null;
-    setReview({ kind: status === "correcting" ? "correction" : "submit", warnings: out.warnings || [], notices: out.notices || [], changes: base ? changedFields(base.values, values, labels) : [] });
+    setReview({ kind: status === "correcting" ? "correction" : "submit", warnings: out.warnings || [], notices: out.notices || [], changes: base ? changedFields(base.values, values, labels) : [], defaults: unchangedDefaults(fields, view.fieldConfig, values, labels) });
+    setRelOpt({ on: false, note: "" });
   };
 
-  const confirmSubmit = async () => {
+  const loadReport = useCallback(async () => {
+    if (!can.approveReports) { setReportRow(null); return; }
+    try { setReportRow((await lmApi.reports.get(txId, lineNo)).report); } catch (e) { setReportRow(null); }
+  }, [txId, lineNo, can.approveReports]);
+  useEffect(() => { if (status === "submitted") loadReport(); else setReportRow(null); }, [status, view?.result?.currentVersion, loadReport]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * "Approval done - release": record the manual approval, generate the PDF and publish it. Each step is the ordinary call (own lock, journal and audit
+   * entry); it stops at the first failure and tells the technician what is left. The tick-box that precedes it is the person confirming the approval.
+   */
+  const runRelease = async ({ resultVersion, stage, note }) => {
+    const r = await releaseReport({ api: lmApi.reports, txId, lineNo, resultVersion, stage, note: note || undefined, design: (design && design.design) || undefined });
+    const m = releaseSummary(r, r.error ? errorText(r.error) : "");
+    showGlobalToast({ severity: m.severity, summary: m.summary, detail: m.detail, life: r.ok ? 3500 : 12000 });
+    onChanged && onChanged();
+    await loadReport();
+    return r;
+  };
+
+  const confirmSubmit = async (andRelease = false) => {
     setBusy(true);
     try {
       const rev = (await lmApi.results.get(txId, lineNo)).result.rev;      // the revision just saved
       const out = review.kind === "correction" ? await lmApi.results.submitCorrection(txId, lineNo, rev) : await lmApi.results.submit(txId, lineNo, rev);
+      const note = relOpt.note.trim();
       setReview(null);
       showGlobalToast({ severity: "success", summary: review.kind === "correction" ? "Correction submitted" : "Result submitted", detail: `Version ${out.version.version}`, life: 4000 });
       await load(); onChanged && onChanged();
+      if (andRelease) await runRelease({ resultVersion: out.version.version, stage: "awaiting_approval", note });
     } catch (e) { setReview(null); fail(e, "Could not submit"); } finally { setBusy(false); }
   };
 
@@ -193,10 +226,20 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
               Correcting version {view.result.correction ? view.result.draft?.basedOnVersion : ""}. Reason: <strong>{view.result.correction?.reason}</strong>. Submitting creates version {view.result.currentVersion + 1}; the earlier versions stay unchanged.
             </div>
           )}
+          {status === "submitted" && can.approveReports && reportRow && nextStep(reportRow, can) && !view.cancelled && (
+            <div className="p-3 rounded border text-sm flex flex-wrap items-center gap-3" style={{ borderColor: "#bfdbfe", background: "#eff6ff" }} data-testid="release-banner">
+              <i className="pi pi-send" style={{ color: "#1a52a0" }} />
+              <span className="flex-1 min-w-[14rem]">{reportRow.canApprove ? "Submitted. This report is waiting for the manual approval to be recorded and released to reception." : "The release stopped half-way (" + (reportRow.stage === "generated" ? "PDF generated, not yet published" : "approval recorded, PDF not generated") + ")."}</span>
+              {reportRow.canApprove
+                ? <Button label="Approval done - release" icon="pi pi-check-circle" size="small" onClick={() => setReleaseDlg({ note: "" })} disabled={busy} data-testid="banner-release" />
+                : <Button label="Finish release" icon="pi pi-send" size="small" onClick={async () => { setBusy(true); try { await runRelease({ resultVersion: reportRow.resultVersion, stage: reportRow.stage }); } finally { setBusy(false); } }} disabled={busy} data-testid="banner-finish" />}
+              <Button label="Go to Reports" icon="pi pi-external-link" size="small" text onClick={() => { onHide(); navigate("/lms/reports"); }} />
+            </div>
+          )}
           {status === "submitted" && <div className="p-3 rounded bg-gray-50 text-gray-700 text-sm">This result is submitted and read-only. To change it, start a correction (a reason is required); that creates a new version.</div>}
 
           {view.definition && (view.result || view.canStart || view.readiness.ready) && (
-            <FormRenderer definition={view.definition} fieldConfig={view.fieldConfig} values={viewing ? viewing.values : values} onChange={change} readOnly={!!viewing || !editable} entry messages={viewing ? {} : messages} />
+            <FormRenderer definition={view.definition} fieldConfig={view.fieldConfig} values={viewing ? viewing.values : values} onChange={change} readOnly={!!viewing || !editable} entry autoFocus messages={viewing ? {} : messages} />
           )}
           {viewing && (
             <div className="p-3 rounded bg-blue-50 text-blue-900 text-sm flex items-center justify-between">
@@ -236,12 +279,19 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
       )}
 
       <Dialog header={review?.kind === "correction" ? "Submit correction" : "Submit result"} visible={!!review} onHide={() => setReview(null)} style={{ width: "34rem" }}
-        footer={<div className="flex justify-end gap-2"><Button label="Back" text onClick={() => setReview(null)} /><Button label={review?.kind === "correction" ? "Submit correction" : "Submit result"} icon="pi pi-check" onClick={confirmSubmit} disabled={busy} /></div>}>
+        footer={<div className="flex flex-wrap justify-end gap-2"><Button label="Back" text onClick={() => setReview(null)} /><Button label={review?.kind === "correction" ? "Submit correction" : "Submit result"} icon="pi pi-check" outlined={can.approveReports} onClick={() => confirmSubmit(false)} disabled={busy} data-testid="submit-only" />{can.approveReports && <Button label="Submit and release to reception" icon="pi pi-send" onClick={() => confirmSubmit(true)} disabled={busy || !relOpt.on} data-testid="submit-release" tooltip={relOpt.on ? undefined : "Tick that the manual approval was completed first"} tooltipOptions={{ showOnDisabled: true }} />}</div>}>
         {review && (
           <div className="space-y-3 text-sm">
             <p>{submitReview(review).summary}</p>
             {review.warnings.length > 0 && <ul className="list-disc pl-5 text-amber-800">{review.warnings.map((w, i) => <li key={i}><strong>{w.label}</strong> {w.value}: {w.message}</li>)}</ul>}
             {review.notices.length > 0 && <ul className="list-disc pl-5 text-gray-600">{review.notices.map((n, i) => <li key={i}><strong>{n.label}</strong>: {n.message}</li>)}</ul>}
+            {review.kind === "submit" && review.defaults && review.defaults.length > 0 && (
+              <div className="p-2 rounded bg-amber-50 text-amber-900" data-testid="unchanged-defaults">
+                <div className="font-medium">Still showing the pre-selected default. Confirm you observed {review.defaults.length === 1 ? "this finding" : "these findings"}:</div>
+                <ul className="list-disc pl-5">{review.defaults.map((d) => <li key={d.code}><strong>{d.label}</strong>: {d.value}</li>)}</ul>
+                <div className="text-xs mt-1">If any is different, press Back and change it.</div>
+              </div>
+            )}
             {review.kind === "correction" && (
               <div>
                 <div className="font-medium mb-1">Changes from version {view.result.currentVersion}:</div>
@@ -249,7 +299,24 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
                 {review.changes.length === 0 && <div className="text-red-700">No value was changed, so there is nothing to submit.</div>}
               </div>
             )}
+            {can.approveReports && (
+              <div className="p-2 rounded border space-y-2" style={{ borderColor: "#bfdbfe", background: "#f8fbff" }} data-testid="release-confirm">
+                <label className="flex items-start gap-2 cursor-pointer"><Checkbox inputId="rel-on" checked={relOpt.on} onChange={(e) => setRelOpt((o) => ({ ...o, on: !!e.checked }))} /><span>The hospital&apos;s <strong>manual approval was completed</strong>. Release this report to reception after submitting. <span className="text-xs text-gray-500">(This only records who confirmed it and when; approval itself happens outside the software.)</span></span></label>
+                {relOpt.on && <InputText value={relOpt.note} onChange={(e) => setRelOpt((o) => ({ ...o, note: e.target.value }))} placeholder="Optional note (e.g. reference of the paper approval)" className="w-full" maxLength={300} />}
+              </div>
+            )}
             <p className="text-xs text-gray-500">After submitting, the result becomes read-only. {review.kind === "correction" ? "The earlier version is kept." : "A later change needs a correction with a reason."}</p>
+          </div>
+        )}
+      </Dialog>
+
+      <Dialog header="Approval done - release" visible={!!releaseDlg} onHide={() => setReleaseDlg(null)} style={{ width: "32rem" }}
+        footer={<div className="flex justify-end gap-2"><Button label="Cancel" text onClick={() => setReleaseDlg(null)} /><Button label="Approval was completed - release" icon="pi pi-check" disabled={busy} data-testid="banner-confirm" onClick={async () => { const d = releaseDlg; setReleaseDlg(null); setBusy(true); try { await runRelease({ resultVersion: reportRow.resultVersion, stage: reportRow.stage, note: d.note.trim() }); } finally { setBusy(false); } }} /></div>}>
+        {releaseDlg && reportRow && (
+          <div className="space-y-3 text-sm">
+            <p>Confirm that the hospital&apos;s manual approval of <strong>{view?.line?.name}</strong> (result version {reportRow.resultVersion}) has been completed.</p>
+            <p className="text-xs text-gray-500">This records only who confirmed it and when. It is not a signature. The PDF is then generated and published to reception automatically.</p>
+            <InputText value={releaseDlg.note} onChange={(e) => setReleaseDlg({ note: e.target.value })} placeholder="Optional note (e.g. reference of the paper approval)" className="w-full" maxLength={300} autoFocus />
           </div>
         )}
       </Dialog>

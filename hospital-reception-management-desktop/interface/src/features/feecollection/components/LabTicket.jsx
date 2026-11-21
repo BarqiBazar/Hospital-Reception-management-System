@@ -3,6 +3,7 @@ import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { submissionSummary } from "@/utils/submissionSummary";
 import { testLabel } from "@/utils/testLabel";
+import { tokenReferralLines } from "@/features/lm/utils/referredBy";
 import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, PatientBlock, scale } from "@/components/common/thermalSlip";
 
 const th = { fontWeight: 800, textTransform: "uppercase", padding: "2px 4px", border: "1px solid #000" };
@@ -50,6 +51,10 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
       <QrRow value={t.patient_ref} s={s}>
         <PatientBlock t={t} settings={settings} s={s} />
       </QrRow>
+
+      {/* Who referred the patient: the referring doctor's name and, for an outside referral, the hospital's name. Full width (below the
+          QR row) so a long hospital name is never squeezed beside the code. Printed from the same lines as the raw receipt printer. */}
+      {tokenReferralLines(t.referredBy).map((l) => <KV key={l.label} label={l.label} value={l.value} s={s} />)}
 
       {/* Tests with the price charged for each (snapshot taken when billed). No results. */}
       <div style={{ fontSize: s.xs, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", margin: "5px 0 2px" }}>

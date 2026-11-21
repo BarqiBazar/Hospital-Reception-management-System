@@ -215,7 +215,9 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
   const worklist = async ({ hospitalId, stage, orderNumber, patientRef, limit = 100 }) => {
     const lim = Math.min(Math.max(1, Number(limit) || 100), MAX_ROWS);
     const STAGES = ["awaiting_approval", "approved", "generated", "published", "viewed", "confirmed"];
-    if (stage !== undefined && stage !== "" && stage !== "all" && !STAGES.includes(stage)) throw new LmError("LMS_BAD_QUERY", "Unknown report stage.", 400);
+    // "approved_all" = every report whose manual approval has been recorded, whatever its later step (the screen's "Approved" tab).
+    const APPROVED_ALL = ["approved", "generated", "published", "viewed", "confirmed"];
+    if (stage !== undefined && stage !== "" && stage !== "all" && stage !== "approved_all" && !STAGES.includes(stage)) throw new LmError("LMS_BAD_QUERY", "Unknown report stage.", 400);
     const heads = [];
     if (orderNumber || patientRef) {
       const found = await orders.list({ hospitalId, orderNumber: orderNumber || undefined, patientRef: patientRef ? String(patientRef).toUpperCase() : undefined, limit: 50 });
@@ -244,7 +246,8 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       const report = await getReportHead(hospitalId, h.result.hmsTransactionId, h.result.lineNo);
       const r = row(order, line, h.result, report);
       if (r.stage === "no_result") continue;
-      if (stage && stage !== "all" && r.stage !== stage) continue;
+      if (stage === "approved_all") { if (!APPROVED_ALL.includes(r.stage)) continue; }
+      else if (stage && stage !== "all" && r.stage !== stage) continue;
       out.push(r);
       if (out.length >= lim) break;
     }

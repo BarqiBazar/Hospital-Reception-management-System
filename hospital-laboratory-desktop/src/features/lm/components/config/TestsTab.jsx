@@ -6,14 +6,15 @@ import { InputTextarea } from "primereact/inputtextarea";
 import { Dropdown } from "primereact/dropdown";
 import { MultiSelect } from "primereact/multiselect";
 import { InputSwitch } from "primereact/inputswitch";
+import { Checkbox } from "primereact/checkbox";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../../api/lmApi";
 import { FormRenderer } from "../FormRenderer";
-import { fieldsOf, isNumericType, typeLabel } from "../../utils/templateHelpers";
-import { buildTestBody, fromUiFieldConfigs, toUiFieldConfig, toUiFieldConfigs } from "../../utils/testConfigHelpers";
+import { fieldsOf, isNumericType, parseOptions, typeLabel } from "../../utils/templateHelpers";
+import { OPTION_SHORTCUTS, applyOptionShortcut, buildTestBody, fromUiFieldConfigs, toUiFieldConfig, toUiFieldConfigs } from "../../utils/testConfigHelpers";
 import { flattenTree } from "../../utils/categoryTree";
 
 const GENDERS = [{ label: "Any gender", value: "any" }, { label: "Male", value: "male" }, { label: "Female", value: "female" }];
@@ -40,7 +41,33 @@ const FieldSettings = ({ field, ui, onChange }) => {
         {field.type === "text" && <div><label className="block text-xs text-gray-500">Maximum length</label><InputText value={ui.maxLength} onChange={(e) => set({ maxLength: e.target.value })} className="w-full" inputMode="numeric" /></div>}
       </div>
       {(field.type === "dropdown" || field.type === "multiselect") && (
-        <div><label className="block text-xs text-gray-500">Options (one per line)</label><InputTextarea value={ui.optionsText} onChange={(e) => set({ optionsText: e.target.value })} rows={4} className="w-full" /></div>
+        <div>
+          <div className="flex flex-wrap items-center gap-1 mb-1">
+            <label className="block text-xs text-gray-500 mr-1" htmlFor={`opts-${field.code}`}>Options (one per line; the technician chooses from these)</label>
+            <span className="text-xs text-gray-400">Quick fill:</span>
+            {OPTION_SHORTCUTS.map((s) => <Button key={s.key} label={s.label} size="small" text type="button" className="py-0 px-1 text-xs" onClick={() => set({ optionsText: applyOptionShortcut(s.key) })} data-testid={`shortcut-${field.code}-${s.key}`} />)}
+          </div>
+          <InputTextarea id={`opts-${field.code}`} value={ui.optionsText} onChange={(e) => set({ optionsText: e.target.value })} rows={4} className="w-full" />
+        </div>
+      )}
+      {field.type === "dropdown" && (
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="flex items-center gap-2">
+            <Checkbox inputId={`custom-${field.code}`} checked={!!ui.allowCustom} onChange={(e) => set({ allowCustom: !!e.checked })} />
+            <label htmlFor={`custom-${field.code}`} className="text-sm">Also allow a typed result (&quot;Other&quot;)</label>
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500">Pre-selected default (optional)</label>
+            <Dropdown value={ui.defaultValue || null} options={parseOptions(ui.optionsText)} onChange={(e) => set({ defaultValue: e.value || "" })} showClear placeholder="No default" className="w-56" aria-label={`Default for ${field.label || field.code}`} />
+          </div>
+          <span className="text-xs text-gray-500">A default is offered when a new result is started; the technician must confirm it before submitting.</span>
+        </div>
+      )}
+      {field.type === "posneg" && (
+        <div>
+          <label className="block text-xs text-gray-500">Pre-selected default (optional)</label>
+          <Dropdown value={ui.defaultValue || null} options={[{ label: "Positive", value: "positive" }, { label: "Negative", value: "negative" }]} onChange={(e) => set({ defaultValue: e.value || "" })} showClear placeholder="No default" className="w-56" aria-label={`Default for ${field.label || field.code}`} />
+        </div>
       )}
       <div><label className="block text-xs text-gray-500">Reference note (free text, optional)</label><InputText value={ui.referenceText} onChange={(e) => set({ referenceText: e.target.value })} className="w-full" /></div>
       <div>

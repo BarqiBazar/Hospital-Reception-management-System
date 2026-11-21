@@ -192,6 +192,27 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
     });
   });
 
+  /**
+   * Register a sample and, when the caller may (`canAdvance`), mark it RECEIVED and PROCESSING straight away: the technician registers a
+   * sample at the bench, so the three steps are one action on screen. Nothing is merged underneath: this is `register` followed by the
+   * ordinary `receive` and `start`, each with its own recovery journal, history entry and audit entry. If a later step cannot be done the
+   * sample simply stays at the last good status (it already exists, its barcode may be on a tube) and `note` says what was not done;
+   * it is never an error after registration. Returns { sample, progress, advanced, note }.
+   */
+  const registerAndStart = async ({ hospitalId, user, txId, body, canAdvance }) => {
+    let sample = await register({ hospitalId, user, txId, body });
+    const out = { sample, progress: sample.status, advanced: false, note: null };
+    if (!canAdvance) { out.note = "Registered. Your account cannot mark it received and processing; someone with that permission must."; return out; }
+    try {
+      await step({ hospitalId, user, sampleId: sample.sampleId, action: "receive" });
+      sample = await step({ hospitalId, user, sampleId: sample.sampleId, action: "start" });
+      return { sample, progress: sample.status, advanced: true, note: null };
+    } catch (e) {
+      const latest = await get(hospitalId, sample.sampleId).catch(() => null);
+      return { sample: latest || sample, progress: (latest || sample).status, advanced: false, note: `Registered, but it could not be marked received and processing: ${e && e.message ? e.message : "unknown error"}` };
+    }
+  };
+
   /** Idempotent: records on the rejected sample that `sampleId` replaces part of it. */
   const linkReplacement = async (hospitalId, user, rejectedId, sampleId, nowIso) => {
     if (!rejectedId) return;
@@ -368,7 +389,7 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
     };
   };
 
-  return { register, receive: (a) => step({ ...a, action: "receive" }), start: (a) => step({ ...a, action: "start" }), complete: (a) => step({ ...a, action: "complete" }), reject, get, byBarcode, list, orderDetail, labelData, listForOrder, refreshOrder, computeLine, recoverRegistration, recoverTransition, auditFor, SAMPLE_ID_RE };
+  return { register, registerAndStart, receive: (a) => step({ ...a, action: "receive" }), start: (a) => step({ ...a, action: "start" }), complete: (a) => step({ ...a, action: "complete" }), reject, get, byBarcode, list, orderDetail, labelData, listForOrder, refreshOrder, computeLine, recoverRegistration, recoverTransition, auditFor, SAMPLE_ID_RE };
 };
 
 module.exports = { createSampleService, SAMPLE_ID_RE, dayKey };

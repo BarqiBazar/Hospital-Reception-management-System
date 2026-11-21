@@ -21,6 +21,21 @@ export const commonTypes = (lines, samples) => {
   return [...sets[0]].filter((t) => sets.every((s) => s.has(t)));
 };
 
+/**
+ * The tests to tick by default when an order opens: every test that still needs a sample and shares a sample type with the ones already
+ * chosen (starting from the first such test), so a single order of one kind needs no ticking at all and Register is one click. Tests that
+ * need a different sample type are left unticked (the technician registers them separately). Returns line numbers.
+ */
+export const defaultPick = (lines, samples, canRegister = true) => {
+  if (!canRegister) return [];
+  const chosen = [];
+  for (const l of lines) {
+    if (!isSelectable(l, samples)) continue;
+    if (commonTypes([...chosen, l], samples).length) chosen.push(l);
+  }
+  return chosen.map((l) => l.lineNo);
+};
+
 /** A line the technician may tick for a new sample. */
 export const isSelectable = (line, samples) => missingTypes(line, samples).length > 0;
 

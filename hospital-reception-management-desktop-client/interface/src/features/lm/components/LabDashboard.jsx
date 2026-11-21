@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { Button } from "primereact/button";
 import { Tag } from "primereact/tag";
 import { lmApi, errorText } from "../api/lmApi";
 import { dashboardLabels, barWidth, formatTime, recoveryStatus } from "../utils/dashboardHelpers";
 
-const Tile = ({ label, value, hint, tone }) => (
-  <div className={`rounded border p-3 ${tone === "alert" && value > 0 ? "border-amber-300 bg-amber-50" : "border-gray-200 bg-white"}`}>
+/** A count tile. With `to` it is a link: one click goes to the screen where that work is done (no hunting through the menu). */
+const Tile = ({ label, value, hint, tone, to, go }) => {
+  const cls = `rounded border p-3 text-left w-full ${tone === "alert" && value > 0 ? "border-amber-300 bg-amber-50" : "border-gray-200 bg-white"}${to ? " hover:shadow cursor-pointer" : ""}`;
+  const body = (<>
     <div className="text-2xl font-semibold text-gray-800">{value}</div>
     <div className="text-sm text-gray-700">{label}</div>
     {hint ? <div className="text-xs text-gray-500 mt-1">{hint}</div> : null}
-  </div>
-);
+    {to ? <div className="text-xs text-blue-700 mt-1"><i className="pi pi-arrow-right mr-1" />Open</div> : null}
+  </>);
+  return to ? <button type="button" className={cls} onClick={() => go(to)} data-testid={`tile-link-${to}`}>{body}</button> : <div className={cls}>{body}</div>;
+};
 
 const PeriodTable = ({ title, rows }) => (
   <div className="rounded border border-gray-200 bg-white p-3">
@@ -39,6 +45,7 @@ export const LabDashboard = () => {
   const [scope, setScope] = useState("technician");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const navigate = useNavigate();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -47,6 +54,7 @@ export const LabDashboard = () => {
     finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);
+  useLiveRefresh("lm-reports", load);
 
   if (error && !data) return <div className="p-3 rounded bg-red-50 text-red-700 text-sm">{error}</div>;
   if (!data) return <div className="text-sm text-gray-500">Loading…</div>;
@@ -73,14 +81,14 @@ export const LabDashboard = () => {
       <section>
         <h3 className="text-sm font-semibold text-gray-600 mb-2">Needs action now</h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <Tile tone="alert" label="Waiting for manual approval record" value={queues.needsAction.toApprove} hint="Pathologist approves outside the software" />
-          <Tile tone="alert" label="Approved, PDF not made" value={queues.needsAction.toGenerate} />
-          <Tile tone="alert" label="PDF made, not published" value={queues.needsAction.toPublish} />
-          <Tile label="Published, reception not confirmed" value={queues.needsAction.waitingForReception} />
-          <Tile tone="alert" label="Corrections open" value={queues.results.openCorrections} />
-          <Tile label="Result drafts" value={queues.results.drafts} />
-          <Tile label="Samples collected, not received" value={queues.samples.collected} />
-          <Tile label="Samples received or in process" value={queues.samples.received + queues.samples.processing} />
+          <Tile tone="alert" label="Waiting for manual approval record" value={queues.needsAction.toApprove} hint="Pathologist approves outside the software" to="/lms/reports" go={navigate} />
+          <Tile tone="alert" label="Approved, PDF not made" value={queues.needsAction.toGenerate} to="/lms/reports?tab=approved" go={navigate} />
+          <Tile tone="alert" label="PDF made, not published" value={queues.needsAction.toPublish} to="/lms/reports?tab=approved" go={navigate} />
+          <Tile label="Published, reception not confirmed" value={queues.needsAction.waitingForReception} to="/lms/reports?tab=approved" go={navigate} />
+          <Tile tone="alert" label="Corrections open" value={queues.results.openCorrections} to="/lms/results" go={navigate} />
+          <Tile label="Result drafts" value={queues.results.drafts} to="/lms/results" go={navigate} />
+          <Tile label="Samples collected, not received" value={queues.samples.collected} to="/lms/samples" go={navigate} />
+          <Tile label="Samples received or in process" value={queues.samples.received + queues.samples.processing} to="/lms/results" go={navigate} />
         </div>
         {queues.capped ? <div className="text-xs text-gray-500 mt-1">Report queues show the first 500 items.</div> : null}
       </section>

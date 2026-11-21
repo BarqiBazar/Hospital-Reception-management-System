@@ -10,7 +10,9 @@ import { lmApi, errorText } from "../api/lmApi";
 import { orderedByText, orderedByTitle } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 import { printLabel } from "../utils/labelHtml";
-import { ACTION_LABEL, commonTypes, isSelectable, linesNeedingReplacement, sampleActions } from "../utils/sampleHelpers";
+import { ACTION_LABEL, commonTypes, defaultPick, isSelectable, linesNeedingReplacement, sampleActions } from "../utils/sampleHelpers";
+import { RESULT_STATUS, lineAction } from "../utils/resultHelpers";
+import { ResultEntryDialog } from "./ResultEntryDialog";
 import { CONFIG_STATUS, LINE_STATUS, SAMPLE_STATUS } from "../utils/templateHelpers";
 
 const fmt = (iso) => { if (!iso) return ""; const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(); };
@@ -26,6 +28,8 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState([]);              // selected line numbers
+  const [results, setResults] = useState({});             // lineNo -> { resultStatus, ready, currentVersion }: for the Enter result button of each test
+  const [openResult, setOpenResult] = useState(null);    // lineNo whose result form is open on top of this dialog
   const [typeCode, setTypeCode] = useState("");
   const [replace, setReplace] = useState(null);          // { sampleId } when registering a replacement
   const [reject, setReject] = useState(null);            // { sample, reasonCode, note }
@@ -45,6 +49,18 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
   useEffect(() => { if (types.length === 1) setTypeCode(types[0]); else if (!types.includes(typeCode)) setTypeCode(""); }, [types]);   // eslint-disable-line react-hooks/exhaustive-deps
   const typeName = (code) => { for (const l of lines) { const r = l.test?.sampleRequirements.find((q) => q.sampleTypeCode === code); if (r) return r.sampleTypeName; } return code; };
 
+  // The result state of each test, so the technician can go straight to result entry from here (no search on the Results page).
+  const loadResults = useCallback(async (orderNumber) => {
+    if (!orderNumber) return;
+    try {
+      const found = (await lmApi.results.search({ orderNumber })).find((o) => o.transactionId === txId);
+      setResults(Object.fromEntries(((found && found.lines) || []).map((l) => [l.lineNo, l])));
+    } catch (e) { setResults({}); }
+  }, [txId]);
+  useEffect(() => { if (detail && detail.order) loadResults(detail.order.hmsOrderNumber); }, [detail, loadResults]);
+  // Every test that still needs a sample (and shares a sample type) is ticked when the order opens: a normal order is registered with ONE click.
+  useEffect(() => { if (detail && !replace) setPicked(defaultPick(detail.lines, detail.samples, detail.canRegister && can.create)); }, [detail]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   const afterChange = async () => { await load(); onChanged && onChanged(); };
   const doPrint = async (sampleId) => {
     try { await printLabel(await lmApi.sampleLabel(sampleId)); } catch (e) { showGlobalToast({ severity: "error", summary: "Label", detail: errorText(e, "Could not print the label."), life: 6000 }); }
@@ -54,8 +70,10 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
     setBusy(true);
     try {
       const body = { sampleTypeCode: typeCode, lineNos: picked, ...(replace ? { replacesSampleId: replace.sampleId } : {}) };
-      const s = await lmApi.registerSample(txId, body);
-      showGlobalToast({ severity: "success", summary: "Sample registered", detail: `${s.sampleId} (${s.lines.map((l) => l.testCode).join(", ")})`, life: 4000 });
+      // Register = received + processing in one action (when this account may), so result entry is open straight away.
+      const out = can.edit ? await lmApi.registerSampleAndStart(txId, body) : { sample: await lmApi.registerSample(txId, body), advanced: false, note: null };
+      const s = out.sample;
+      showGlobalToast({ severity: out.note ? "warn" : "success", summary: out.advanced ? "Sample registered and processing" : "Sample registered", detail: out.note || `${s.sampleId} (${s.lines.map((l) => l.testCode).join(", ")})`, life: out.note ? 9000 : 4000 });
       setPicked([]); setTypeCode(""); setReplace(null);
       await afterChange();
       if (andPrint) await doPrint(s.sampleId);
@@ -106,7 +124,7 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
           <div>
             <h4 className="font-semibold mb-2">Assigned tests</h4>
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-gray-500"><th className="w-8" /><th>Test</th><th>Configuration</th><th>Needs sample</th><th>Progress</th><th>Samples</th></tr></thead>
+              <thead><tr className="text-left text-xs text-gray-500"><th className="w-8" /><th>Test</th><th>Configuration</th><th>Needs sample</th><th>Progress</th><th>Samples</th><th /></tr></thead>
               <tbody>
                 {lines.map((l) => {
                   const selectable = detail.canRegister && can.create && isSelectable(l, samples);
@@ -119,6 +137,12 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
                       <td className="text-xs">{l.test ? l.test.sampleRequirements.map((r) => r.sampleTypeName).join(" + ") : "-"}</td>
                       <td><Tag value={st.label} severity={st.severity} />{l.needsRecollection && <Tag className="ml-1" value="Recollect" severity="danger" />}</td>
                       <td className="font-mono text-xs">{(l.sampleIds || []).join(", ")}</td>
+                      <td className="text-right">{(() => {
+                        const r = results[l.lineNo]; if (!r) return null;
+                        const act = lineAction(r, can); const rs = RESULT_STATUS[r.resultStatus] || RESULT_STATUS.none;
+                        if (!act.enabled && r.resultStatus === "none") return <span className="text-xs text-gray-500" title={act.why}>{act.why ? "Needs a received sample" : ""}</span>;
+                        return <span className="whitespace-nowrap">{r.resultStatus !== "none" && <Tag value={rs.label} severity={rs.severity} className="mr-2" />}<Button label={act.label} icon="pi pi-pencil" size="small" disabled={!act.enabled || order.status === "cancelled" && r.resultStatus === "none"} onClick={() => setOpenResult(l.lineNo)} data-testid={`enter-result-${l.lineNo}`} /></span>;
+                      })()}</td>
                     </tr>
                   );
                 })}
@@ -130,13 +154,13 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
           {can.create && detail.canRegister && (
             <div className="border rounded p-3 space-y-2 bg-gray-50">
               <h4 className="font-semibold">{replace ? `Register a replacement for ${replace.sampleId}` : "Register a sample"}</h4>
-              <p className="text-xs text-gray-500">Tick the tests this sample serves. One sample can serve several tests of this order.</p>
+              <p className="text-xs text-gray-500">The tests are ticked for you; untick any that go in a different tube. {can.edit ? "The sample is marked received and processing as soon as it is registered, so you can enter the result straight away." : "One sample can serve several tests of this order."}</p>
               <div className="flex flex-wrap items-end gap-3">
                 <div className="min-w-[14rem]">
                   <label className="block text-xs text-gray-500">Sample type</label>
                   <Dropdown value={typeCode} options={types.map((t) => ({ label: typeName(t), value: t }))} onChange={(e) => setTypeCode(e.value)} disabled={!picked.length} placeholder={picked.length ? (types.length ? "Choose" : "No common sample type") : "Tick tests first"} className="w-full" />
                 </div>
-                <Button label="Register" icon="pi pi-plus" onClick={() => register(false)} disabled={busy || !picked.length || !typeCode} />
+                <Button label="Register" icon="pi pi-plus" onClick={() => register(false)} disabled={busy || !picked.length || !typeCode} data-testid="register-sample" />
                 <Button label="Register and print label" icon="pi pi-print" onClick={() => register(true)} disabled={busy || !picked.length || !typeCode} />
                 {replace && <Button label="Cancel replacement" text onClick={() => { setReplace(null); setPicked([]); setTypeCode(""); }} />}
               </div>
@@ -172,6 +196,8 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
           </div>
         </div>
       )}
+
+      {openResult !== null && <ResultEntryDialog txId={txId} lineNo={openResult} can={can} onHide={() => { setOpenResult(null); load(); }} onChanged={() => { onChanged && onChanged(); if (detail && detail.order) loadResults(detail.order.hmsOrderNumber); }} />}
 
       <Dialog header={`Reject ${reject?.sample?.sampleId || ""}`} visible={!!reject} onHide={() => setReject(null)} style={{ width: "28rem" }}
         footer={<div className="flex justify-end gap-2"><Button label="Cancel" text onClick={() => setReject(null)} /><Button label="Reject sample" severity="danger" icon="pi pi-times" onClick={doReject} disabled={!reject?.reasonCode || busy} /></div>}>

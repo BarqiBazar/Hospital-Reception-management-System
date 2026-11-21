@@ -26,6 +26,9 @@ const addResultRoutes = (router, { results }) => {
   // ---- search ----
   router.get("/results/desks", view, asyncHandler(async (req, res) => res.status(200).json({ desks: await results.desks({ hospitalId: req.lm.hospitalId }) })));
 
+  // Work that is ready for result entry (no typing): orders with a received sample and a test whose result is not yet submitted.
+  router.get("/results/waiting", view, asyncHandler(async (req, res) => res.status(200).json({ orders: await results.waiting({ hospitalId: req.lm.hospitalId }) })));
+
   router.get("/results/search", view, asyncHandler(async (req, res) => {
     const q = req.query;
     res.status(200).json({ orders: await results.search({ hospitalId: req.lm.hospitalId, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), token: str(q.token, 40), desk: str(q.desk, 120), month: str(q.month, 20) }) });

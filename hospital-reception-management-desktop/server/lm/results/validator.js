@@ -18,6 +18,7 @@ const { pickRange } = require("../config/referenceRanges");
 const INT_RE = /^[+-]?\d+$/;
 const DEC_RE = /^[+-]?\d+(\.\d+)?$/;
 const NUMERIC_TYPES = ["numeric", "decimal", "percentage"];
+const MAX_CUSTOM = 100;   // a typed value for a dropdown that allows one (same limit as a listed option)
 
 const isEmpty = (v) => v === undefined || v === null || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);
 const decimalsOf = (s) => (s.split(".")[1] || "").length;
@@ -131,7 +132,12 @@ const evaluate = ({ fields, fieldConfig = {}, values, patient = {} }) => {
     if (f.type === "text") {
       if (cfg.maxLength !== undefined && v.length > cfg.maxLength) err(`Use at most ${cfg.maxLength} characters.`);
     } else if (f.type === "dropdown") {
-      if (!(cfg.options || []).includes(v)) err("Choose one of the listed options.");
+      if ((cfg.options || []).includes(v)) { /* a listed option */ }
+      else if (cfg.allowCustom) {
+        // The test allows a typed result ("Other"): kept exactly as typed, but bounded and free of control characters.
+        if (v.length > MAX_CUSTOM) err(`Use at most ${MAX_CUSTOM} characters.`);
+        else if (/[\u0000-\u001f\u007f]/.test(v)) err("The value contains characters that are not allowed.");
+      } else err("Choose one of the listed options.");
     } else if (f.type === "multiselect") {
       const opts = cfg.options || [];
       if (!v.every((x) => opts.includes(x))) err("Choose only listed options.");

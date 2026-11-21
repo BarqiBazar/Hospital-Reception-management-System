@@ -14,6 +14,8 @@ export const toUiFieldConfig = (cfg = {}) => ({
   max: cfg.validation?.max === undefined ? "" : String(cfg.validation.max),
   maxLength: cfg.maxLength === undefined ? "" : String(cfg.maxLength),
   optionsText: optionsText(cfg.options),
+  allowCustom: !!cfg.allowCustom,
+  defaultValue: cfg.defaultValue || "",
   referenceText: cfg.referenceText || "",
   ranges: (cfg.referenceRanges || []).map((r) => ({
     gender: r.gender || "any",
@@ -35,10 +37,31 @@ export const fromUiFieldConfig = (field, ui = {}) => {
   }
   if (field.type === "text") { const m = numOrUndef(ui.maxLength); if (m !== undefined) out.maxLength = m; }
   if (field.type === "dropdown" || field.type === "multiselect") { const opts = parseOptions(ui.optionsText); if (opts.length) out.options = opts; }
+  if (field.type === "dropdown") {
+    if (ui.allowCustom) out.allowCustom = true;
+    // A default that is no longer one of the options (the list was edited) is dropped here instead of failing on the server.
+    const def = `${ui.defaultValue || ""}`.trim().toLowerCase();
+    const match = def ? (out.options || []).find((o) => o.toLowerCase() === def) : undefined;
+    if (match) out.defaultValue = match;
+  }
+  if (field.type === "posneg" && (ui.defaultValue === "positive" || ui.defaultValue === "negative")) out.defaultValue = ui.defaultValue;
   const ranges = (ui.ranges || []).map(compactRange);
   if (ranges.length) out.referenceRanges = ranges;
   return out;
 };
+
+/**
+ * Shortcuts for the options box: each fills the list in one click and can be edited afterwards. They are conveniences for the Super
+ * Admin, never applied on their own and never a result value: a test only has the options its editor saved.
+ */
+export const OPTION_SHORTCUTS = [
+  { key: "grades", label: "Negative, Trace, 1+ to 4+", options: ["Negative", "Trace", "1+", "2+", "3+", "4+"] },
+  { key: "present", label: "Absent / Present", options: ["Absent", "Present"] },
+  { key: "amount", label: "Nil, Few, Moderate, Plenty", options: ["Nil", "Few", "Moderate", "Plenty"] },
+  { key: "detected", label: "Not detected / Detected", options: ["Not detected", "Detected"] },
+];
+/** The options text after a shortcut: it REPLACES the list (the Super Admin sees the result and can edit or undo it). */
+export const applyOptionShortcut = (key) => optionsText((OPTION_SHORTCUTS.find((s) => s.key === key) || { options: [] }).options);
 
 export const toUiFieldConfigs = (fieldConfig = {}) => Object.fromEntries(Object.entries(fieldConfig).map(([code, cfg]) => [code, toUiFieldConfig(cfg)]));
 

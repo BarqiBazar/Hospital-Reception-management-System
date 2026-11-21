@@ -431,6 +431,25 @@ const createResultService = ({ store, audit, orders, tests, templates, samples, 
     return summarize(found, await resultsOfOrders(hospitalId, found));
   };
 
+  /**
+   * Work that is READY for result entry, without typing a search: orders (newest first, among the latest 200) that have a sample, each with
+   * only the tests whose samples are received (or further) and whose result is not yet submitted (none / draft / correction in progress).
+   * Same row shape as `search`, so the screen shows both the same way. Read-only.
+   */
+  const waiting = async ({ hospitalId, limit = 100 }) => {
+    const lim = Math.min(Math.max(1, Number(limit) || 100), 100);
+    const recent = await orders.list({ hospitalId, limit: 200 });
+    const candidates = recent.filter((o) => o.hospitalId === hospitalId && o.status === "in_progress");
+    const rows = summarize(candidates, await resultsOfOrders(hospitalId, candidates));
+    const out = [];
+    for (const row of rows) {
+      const lines = row.lines.filter((l) => l.ready && ["none", "draft", "correcting"].includes(l.resultStatus));
+      if (lines.length) out.push({ ...row, lines });
+      if (out.length >= lim) break;
+    }
+    return out;
+  };
+
   /** Desks that have orders (for the token search), with how many orders each. */
   const desks = async ({ hospitalId }) => {
     const rows = await store.query("ordersByDesk", { startkey: [hospitalId], endkey: [hospitalId, {}], group_level: 3 });
@@ -444,7 +463,7 @@ const createResultService = ({ store, audit, orders, tests, templates, samples, 
     return [...map.values()].sort((a, b) => a.deskId.localeCompare(b.deskId)).map((d) => ({ deskId: d.deskId, name: d.name || (d.deskId === "default" ? "Default (no desk)" : d.deskId), orders: d.orders }));
   };
 
-  return { getResult, getVersion, check, saveDraft, submit, startCorrection, discardCorrection, submitCorrection, search, desks, readiness, normalize, headId, verId, recoverSubmission, auditFor };
+  return { getResult, getVersion, check, saveDraft, submit, startCorrection, discardCorrection, submitCorrection, search, waiting, desks, readiness, normalize, headId, verId, recoverSubmission, auditFor };
 };
 
 module.exports = { createResultService, READY_STATUSES, MONTH_RE };

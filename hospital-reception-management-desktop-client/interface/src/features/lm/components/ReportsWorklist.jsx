@@ -1,15 +1,16 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { useSearchParams } from "react-router-dom";
 import { orderedByName, orderedByTitle } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
 import { InputText } from "primereact/inputtext";
-import { SelectButton } from "primereact/selectbutton";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../api/lmApi";
-import { STAGES, WORK_FILTERS, approvalText, downloadBlob, nextStep, pdfName } from "../utils/reportHelpers";
+import { STAGES, WORK_TABS, approvalText, downloadBlob, nextStep, pdfName } from "../utils/reportHelpers";
+import { releaseReport, releaseSummary } from "../utils/releaseReport";
 import { PdfViewerDialog } from "./PdfViewerDialog";
 import { fmtTime } from "../utils/resultHelpers";
 import { designName, rowKey } from "../utils/reportDesignHelpers";
@@ -25,7 +26,9 @@ import { ReportDesignDialog } from "./ReportDesignDialog";
  */
 export const ReportsWorklist = ({ can }) => {
   const { showGlobalToast } = useContext(GlobalToastContext);
-  const [stage, setStage] = useState("awaiting_approval");
+  const [params] = useSearchParams();                   // the Dashboard links open the page on the right tab (?tab=approved)
+  const [tab, setTab] = useState(params.get("tab") === "approved" ? "approved" : "waiting");   // "waiting" | "approved": the two tabs of this page
+  const [counts, setCounts] = useState(null);           // { waiting, approved } (not shown while a search is active)
   const [orderNumber, setOrderNumber] = useState("");
   const [patientRef, setPatientRef] = useState("");
   const [rows, setRows] = useState(null);
@@ -38,11 +41,17 @@ export const ReportsWorklist = ({ can }) => {
   const [choosing, setChoosing] = useState(null);       // the row whose design is being chosen
   const [viewer, setViewer] = useState(null);           // { blob, row, reportNo }: the report shown in the app
 
+  const searching = !!(orderNumber.trim() || patientRef.trim());
   const load = useCallback(async () => {
-    try { setRows(await lmApi.reports.worklist(orderNumber || patientRef ? { stage: "all", orderNumber: orderNumber.trim(), patientRef: patientRef.trim() } : { stage })); }
-    catch (e) { setRows([]); showGlobalToast({ severity: "warn", summary: "Reports", detail: errorText(e), life: 6000 }); }
-  }, [stage, orderNumber, patientRef, showGlobalToast]);
-  useEffect(() => { load(); }, [stage]);   // eslint-disable-line react-hooks/exhaustive-deps
+    try {
+      if (searching) { setRows(await lmApi.reports.worklist({ stage: "all", orderNumber: orderNumber.trim(), patientRef: patientRef.trim() })); setCounts(null); return; }
+      // Both tabs are fetched so the tab labels carry live counts; the page shows the active one.
+      const [waiting, approved] = await Promise.all(WORK_TABS.map((t) => lmApi.reports.worklist({ stage: t.stage })));
+      setCounts({ waiting: waiting.length, approved: approved.length });
+      setRows(tab === "waiting" ? waiting : approved);
+    } catch (e) { setRows([]); showGlobalToast({ severity: "warn", summary: "Reports", detail: errorText(e), life: 6000 }); }
+  }, [tab, searching, orderNumber, patientRef, showGlobalToast]);
+  useEffect(() => { load(); }, [tab]);   // eslint-disable-line react-hooks/exhaustive-deps
   useLiveRefresh("lm-reports", () => load());
   useEffect(() => { (async () => { try { setDesigns(await lmApi.reports.designs()); } catch (e) { setDesigns(null); } })(); }, []);
 
@@ -67,15 +76,22 @@ export const ReportsWorklist = ({ can }) => {
     try { await lmApi.reports.setOrderDesign(row.transactionId, id); } catch (e) { /* no permission to save: the choice applies to this screen and the next PDF only */ }
   };
 
+  // "Approval done - release": record the approval, generate the PDF and publish it, from one confirmation. Each step is the ordinary call
+  // (own lock, journal and audit entry); the chain stops at the first failure and says what is left.
+  const release = async (row, note) => {
+    setBusy(`release:${row.transactionId}:${row.lineNo}`);
+    try {
+      const r = await releaseReport({ api: lmApi.reports, txId: row.transactionId, lineNo: row.lineNo, resultVersion: row.resultVersion, stage: row.stage, note, design: choice[rowKey(row)] });
+      const m = releaseSummary(r, r.error ? errorText(r.error) : "");
+      showGlobalToast({ severity: m.severity, summary: m.summary, detail: m.detail, life: r.ok ? 3500 : 12000 });
+    } finally { setBusy(""); await load(); }
+  };
+
   const step = (row) => {
     const n = nextStep(row, can);
     if (!n) return null;
-    const run = {
-      approve: () => setApproving({ row, note: "" }),
-      generate: () => act("generate", row, () => lmApi.reports.generate(row.transactionId, row.lineNo, choice[rowKey(row)]), "Report generated"),
-      publish: () => act("publish", row, () => lmApi.reports.publish(row.transactionId, row.lineNo), "Published to reception"),
-    }[n.key];
-    return <Button label={n.label} icon={n.icon} size="small" onClick={run} disabled={!!busy} />;
+    const run = n.key === "release" ? () => setApproving({ row, note: "" }) : () => release(row, undefined);
+    return <Button label={n.label} icon={n.icon} size="small" onClick={run} disabled={!!busy} data-testid={`step-${n.key}`} />;
   };
 
   const preview = async (row, reportNo) => {
@@ -92,10 +108,22 @@ export const ReportsWorklist = ({ can }) => {
     <div className="p-4 space-y-4">
       <div>
         <h2 className="text-xl font-semibold flex items-center gap-2"><i className="pi pi-file-pdf" style={{ color: "#2563eb" }} />Laboratory Reports</h2>
-        <p className="text-sm text-gray-500">Record that the manual approval was completed, generate the PDF and publish it to reception. Approval itself happens outside this software.</p>
+        <p className="text-sm text-gray-500">One click after the manual approval: it is recorded, the PDF is made and published to reception. Approval itself happens outside this software.</p>
       </div>
       <div className="border rounded p-3 space-y-3">
-        <SelectButton value={stage} options={WORK_FILTERS} onChange={(e) => { if (e.value) { setOrderNumber(""); setPatientRef(""); setStage(e.value); } }} />
+        <div role="tablist" aria-label="Report tabs" className="flex gap-2" data-testid="report-tabs">
+          {WORK_TABS.map((t) => {
+            const on = !searching && tab === t.value;
+            return (
+              <button key={t.value} type="button" role="tab" aria-selected={on} data-testid={`tab-${t.value}`}
+                onClick={() => { setOrderNumber(""); setPatientRef(""); setTab(t.value); if (tab === t.value) load(); }}
+                className={`px-4 py-2 rounded-lg border text-sm font-semibold ${on ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"}`}>
+                {t.label}{counts ? <span className={`ml-2 px-2 py-0.5 rounded-full text-xs ${on ? "bg-white text-blue-700" : "bg-gray-100 text-gray-700"}`}>{counts[t.value]}</span> : null}
+              </button>
+            );
+          })}
+          {searching && <span className="self-center text-xs text-gray-500">Search results from both tabs</span>}
+        </div>
         <div className="flex flex-wrap gap-2 items-center">
           <InputText value={orderNumber} onChange={(e) => { setOrderNumber(e.target.value); setPatientRef(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="HMS order number" className="w-56 font-mono" />
           <InputText value={patientRef} onChange={(e) => { setPatientRef(e.target.value); setOrderNumber(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="Patient ID" className="w-48 font-mono" />
@@ -104,7 +132,7 @@ export const ReportsWorklist = ({ can }) => {
         </div>
       </div>
 
-      {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">Nothing here.</div>}
+      {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">{searching ? "Nothing found." : tab === "waiting" ? "Nothing is waiting for approval." : "No approved reports yet."}</div>}
       {rows && rows.length > 0 && (
         <table className="w-full text-sm border rounded">
           <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Order</th><th>Patient</th><th>Ordered by</th><th>Referred by</th><th>Test</th><th>Result</th><th>Report</th><th /></tr></thead>
@@ -127,7 +155,7 @@ export const ReportsWorklist = ({ can }) => {
                   </td>
                   <td className="text-right p-2 space-x-1 whitespace-nowrap">
                     {step(r)}
-                    {designs && designs.designs.length > 0 && <Button label="Choose Report Design" icon="pi pi-palette" size="small" text onClick={() => openChooser(r)} tooltip={choice[rowKey(r)] ? `Selected: ${designName(designs.designs, choice[rowKey(r)])}` : "Preview this report in another layout"} />}
+                    {designs && designs.designs.length > 0 && r.stage !== "published" && r.stage !== "viewed" && r.stage !== "confirmed" && <Button icon="pi pi-palette" size="small" text aria-label="Choose report design" onClick={() => openChooser(r)} tooltip={choice[rowKey(r)] ? `Selected: ${designName(designs.designs, choice[rowKey(r)])}` : "Preview this report in another layout"} />}
                     {r.reportNo > 0 && <Button label="Preview" icon="pi pi-eye" size="small" text onClick={() => preview(r)} />}
                     {r.reportNo > 0 && <Button icon="pi pi-download" size="small" text tooltip="Download PDF" onClick={() => save(r)} />}
                     {can.approveReports && r.canRevoke && <Button label="Revoke approval" size="small" text severity="danger" onClick={() => setRevoking({ row: r, reason: "" })} />}
@@ -145,13 +173,13 @@ export const ReportsWorklist = ({ can }) => {
         <ReportDesignDialog row={choosing} designs={designs} selected={choice[rowKey(choosing)]} onSelect={(id) => pickDesign(choosing, id)} onHide={() => setChoosing(null)} />
       )}
 
-      <Dialog header="Record manual approval" visible={!!approving} onHide={() => setApproving(null)} style={{ width: "32rem" }}
-        footer={<div className="flex justify-end gap-2"><Button label="Cancel" text onClick={() => setApproving(null)} /><Button label="Approval was completed" icon="pi pi-check" disabled={!!busy} onClick={async () => { const a = approving; setApproving(null); await act("approve", a.row, () => lmApi.reports.approve(a.row.transactionId, a.row.lineNo, a.row.resultVersion, a.note.trim() || undefined), "Manual approval recorded"); }} /></div>}>
+      <Dialog header="Approval done - release" visible={!!approving} onHide={() => setApproving(null)} style={{ width: "32rem" }}
+        footer={<div className="flex justify-end gap-2"><Button label="Cancel" text onClick={() => setApproving(null)} /><Button label="Approval was completed - release" icon="pi pi-check" disabled={!!busy} data-testid="confirm-release" onClick={async () => { const a = approving; setApproving(null); await release(a.row, a.note.trim() || undefined); }} /></div>}>
         {approving && (
           <div className="space-y-3 text-sm">
             <p>Confirm that the hospital's manual approval of <strong>{approving.row.testName}</strong> (order {approving.row.orderNumber}, result version {approving.row.resultVersion}) has been completed.</p>
-            <p className="text-xs text-gray-500">This records only who confirmed it and when. It is not a signature and holds no pathologist information. The PDF can be generated only after this.</p>
-            <InputText value={approving.note} onChange={(e) => setApproving({ ...approving, note: e.target.value })} placeholder="Optional note (e.g. reference of the paper approval)" className="w-full" maxLength={300} />
+            <p className="text-xs text-gray-500">This records only who confirmed it and when. It is not a signature and holds no pathologist information. The PDF is then generated and published to reception automatically.</p>
+            <InputText value={approving.note} onChange={(e) => setApproving({ ...approving, note: e.target.value })} placeholder="Optional note (e.g. reference of the paper approval)" className="w-full" maxLength={300} autoFocus />
           </div>
         )}
       </Dialog>

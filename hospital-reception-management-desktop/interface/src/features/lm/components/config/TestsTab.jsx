@@ -14,8 +14,8 @@ import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../../api/lmApi";
 import { FormRenderer } from "../FormRenderer";
-import { fieldsOf, isNumericType, typeLabel } from "../../utils/templateHelpers";
-import { buildTestBody, fromUiFieldConfigs, toUiFieldConfig, toUiFieldConfigs } from "../../utils/testConfigHelpers";
+import { fieldsOf, isNumericType, parseOptions, typeLabel } from "../../utils/templateHelpers";
+import { OPTION_SHORTCUTS, applyOptionShortcut, buildTestBody, fromUiFieldConfigs, toUiFieldConfig, toUiFieldConfigs } from "../../utils/testConfigHelpers";
 import { parseFieldPrice, pricingSummary, toUiMinPercent, toUiPrices, validateFieldPrices } from "../../utils/fieldPricingHelpers";
 import { flattenTree } from "../../utils/categoryTree";
 import { SearchInput } from "../SearchInput";
@@ -53,7 +53,33 @@ const FieldSettings = ({ field, ui, onChange, price = "", priceError = "", onPri
         {field.type === "text" && <div><label className="block text-xs text-gray-500">Maximum length</label><InputText value={ui.maxLength} onChange={(e) => set({ maxLength: e.target.value })} className="w-full" inputMode="numeric" /></div>}
       </div>
       {(field.type === "dropdown" || field.type === "multiselect") && (
-        <div><label className="block text-xs text-gray-500">Options (one per line)</label><InputTextarea value={ui.optionsText} onChange={(e) => set({ optionsText: e.target.value })} rows={4} className="w-full" /></div>
+        <div>
+          <div className="flex flex-wrap items-center gap-1 mb-1">
+            <label className="block text-xs text-gray-500 mr-1" htmlFor={`opts-${field.code}`}>Options (one per line; the technician chooses from these)</label>
+            <span className="text-xs text-gray-400">Quick fill:</span>
+            {OPTION_SHORTCUTS.map((s) => <Button key={s.key} label={s.label} size="small" text type="button" className="py-0 px-1 text-xs" onClick={() => set({ optionsText: applyOptionShortcut(s.key) })} data-testid={`shortcut-${field.code}-${s.key}`} />)}
+          </div>
+          <InputTextarea id={`opts-${field.code}`} value={ui.optionsText} onChange={(e) => set({ optionsText: e.target.value })} rows={4} className="w-full" />
+        </div>
+      )}
+      {field.type === "dropdown" && (
+        <div className="flex flex-wrap items-end gap-4">
+          <div className="flex items-center gap-2">
+            <Checkbox inputId={`custom-${field.code}`} checked={!!ui.allowCustom} onChange={(e) => set({ allowCustom: !!e.checked })} />
+            <label htmlFor={`custom-${field.code}`} className="text-sm">Also allow a typed result (&quot;Other&quot;)</label>
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500">Pre-selected default (optional)</label>
+            <Dropdown value={ui.defaultValue || null} options={parseOptions(ui.optionsText)} onChange={(e) => set({ defaultValue: e.value || "" })} showClear placeholder="No default" className="w-56" aria-label={`Default for ${field.label || field.code}`} />
+          </div>
+          <span className="text-xs text-gray-500">A default is offered when a new result is started; the technician must confirm it before submitting.</span>
+        </div>
+      )}
+      {field.type === "posneg" && (
+        <div>
+          <label className="block text-xs text-gray-500">Pre-selected default (optional)</label>
+          <Dropdown value={ui.defaultValue || null} options={[{ label: "Positive", value: "positive" }, { label: "Negative", value: "negative" }]} onChange={(e) => set({ defaultValue: e.value || "" })} showClear placeholder="No default" className="w-56" aria-label={`Default for ${field.label || field.code}`} />
+        </div>
       )}
       <div><label className="block text-xs text-gray-500">Reference note (free text, optional)</label><InputText value={ui.referenceText} onChange={(e) => set({ referenceText: e.target.value })} className="w-full" /></div>
       <div>
@@ -154,6 +180,21 @@ export const TestsTab = () => {
       await load();
     } catch (e) { setBulk(null); showGlobalToast({ severity: "error", summary: "Price all tests by field", detail: errorText(e), life: 7000 }); }
   };
+  // "Suggested result dropdowns": test-specific options for findings still typed as text; a dry run first, then the Super Admin confirms.
+  const [opts, setOpts] = useState(null);                      // { plan, running } while the dialog is open
+  const startOpts = async () => {
+    try { setOpts({ plan: await lmApi.config.applyResultOptions(true), running: false }); }
+    catch (e) { showGlobalToast({ severity: "error", summary: "Suggested result dropdowns", detail: errorText(e), life: 6000 }); }
+  };
+  const runOpts = async () => {
+    setOpts((o) => ({ ...o, running: true }));
+    try {
+      const r = await lmApi.config.applyResultOptions(false);
+      setOpts(null);
+      showGlobalToast({ severity: "success", summary: "Result dropdowns added", detail: `${r.changed.length} test(s) now offer dropdown options (new versions; earlier results are unchanged).`, life: 6000 });
+      await load();
+    } catch (e) { setOpts(null); showGlobalToast({ severity: "error", summary: "Suggested result dropdowns", detail: errorText(e), life: 7000 }); }
+  };
   const patch = (p) => setForm((f) => ({ ...f, ...p }));
   // A different template means different fields: their settings AND prices start empty (a version change of the same template keeps both).
   const pickTemplate = (code) => { const h = lists.templates.find((t) => t.code === code); patch({ templateCode: code, templateVersion: h ? h.version : null, ui: {}, prices: {} }); };
@@ -202,6 +243,7 @@ export const TestsTab = () => {
         <p className="text-sm text-gray-500">Configure each test billed in Hospital Setup: category, sample type(s), result template and its field settings. Add a new billable test with its price in the form below (or pick one already in Hospital Setup). The price is stored in Hospital Setup, the number billing uses; change it any time with the pencil in the Price column. A test priced by its fields shows the SUM of its field prices instead (not editable: change the field prices in Edit). Visits already billed keep their old price.</p>
         <div className="flex gap-2">
           <Button label="Price all tests by field" icon="pi pi-list" outlined onClick={startBulk} tooltip="Give every test that has no field prices equal field prices that add up to its current price" data-testid="price-all-by-field" />
+          <Button label="Suggested result dropdowns" icon="pi pi-sliders-h" outlined onClick={startOpts} tooltip="Turn findings that are still typed (urine and stool microscopy, culture organism, ...) into dropdowns with test-specific options" data-testid="result-options" />
           <Button label="New test" icon="pi pi-plus" onClick={openNew} />
         </div>
       </div>
@@ -226,6 +268,24 @@ export const TestsTab = () => {
         <Column header="" style={{ width: "5rem" }} body={(t) => <Button icon="pi pi-pencil" text tooltip="Edit" onClick={() => openEdit(t)} />} />
       </DataTable>
       <PriceEditDialog item={priceItem} onHide={() => setPriceItem(null)} onSaved={load} />
+      <Dialog header="Suggested result dropdowns" visible={!!opts} onHide={() => !opts?.running && setOpts(null)} style={{ width: "40rem", maxWidth: "95vw" }} data-testid="result-options-dialog"
+        footer={<div className="flex justify-end gap-2"><Button label={opts?.plan?.changed?.length ? "Cancel" : "Close"} text onClick={() => setOpts(null)} disabled={opts?.running} />{opts?.plan?.changed?.length > 0 && <Button label={`Add dropdowns to ${opts.plan.changed.length} test${opts.plan.changed.length === 1 ? "" : "s"}`} icon="pi pi-check" onClick={runOpts} loading={opts.running} data-testid="result-options-confirm" />}</div>}>
+        {opts && (
+          <div className="space-y-3 text-sm">
+            {opts.plan.changed.length > 0
+              ? <p data-testid="result-options-text">These tests ask the technician to <strong>type</strong> findings that are normally chosen from a short list. The fields below will become <strong>dropdowns with test-specific options</strong>; each also lets the technician type a result that is not listed, and the technician can still add a comment. Each change is a <strong>new version</strong> of the template and the test: results already entered are not affected, and you can change or remove any option afterwards in the test editor.</p>
+              : <p data-testid="result-options-text">Nothing to do: no test is waiting for suggested options.</p>}
+            {opts.plan.changed.length > 0 && (
+              <ul className="space-y-1 max-h-72 overflow-y-auto border rounded p-2">
+                {opts.plan.changed.map((c) => <li key={c.code}><span className="font-mono text-xs bg-gray-100 rounded px-1 mr-1">{c.code}</span><strong>{c.name}</strong>: {c.fields.map((f) => `${f.label || f.field}${f.action === "default" ? " (pre-selected default)" : ""}`).join(", ")}</li>)}
+              </ul>
+            )}
+            {opts.plan.skipped.length > 0 && <p className="text-gray-600">Not changed: {[...new Set(opts.plan.skipped.map((s) => s.reason))].join("; ")}</p>}
+            <p className="text-xs text-gray-500">A field you have already set up is never overwritten, and each test is processed only once. Where a normally absent finding gets a default (for example &quot;Nil&quot;), the technician must confirm it before submitting.</p>
+          </div>
+        )}
+      </Dialog>
+
       <Dialog header="Price all tests by field" visible={!!bulk} onHide={() => !bulk?.running && setBulk(null)} style={{ width: "34rem", maxWidth: "95vw" }} data-testid="bulk-dialog"
         footer={<div className="flex justify-end gap-2"><Button label={bulk?.plan?.priced?.length ? "Cancel" : "Close"} text onClick={() => setBulk(null)} disabled={bulk?.running} />{bulk?.plan?.priced?.length > 0 && <Button label={`Price ${bulk.plan.priced.length} tests`} icon="pi pi-check" onClick={runBulk} loading={bulk.running} data-testid="bulk-confirm" />}</div>}>
         {bulk && (

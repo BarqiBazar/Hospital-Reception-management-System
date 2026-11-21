@@ -87,6 +87,9 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
   router.post("/tests", manage, asyncHandler(async (req, res) => res.status(201).json({ test: await tests.create({ ...ctx(req), body: bodyOf(req) }) })));
   // One-time: equal field prices (adding up to each test's current price) for every test that has none yet. Super Admin only; { dryRun } only reports.
   router.post("/tests/price-by-field", manage, asyncHandler(async (req, res) => res.status(200).json(await tests.priceAllByField({ ...ctx(req), dryRun: bodyOf(req).dryRun === true }))));
+  // One-time: suggested, test-specific dropdown options for findings still typed as free text (urine / stool microscopy, culture organism, ...).
+  // Super Admin only; { dryRun } only reports. Never changes a field the Administrator already set up.
+  router.post("/tests/result-options", manage, asyncHandler(async (req, res) => res.status(200).json(await tests.applyResultOptions({ ...ctx(req), dryRun: bodyOf(req).dryRun === true }))));
   router.put("/tests/:code", manage, asyncHandler(async (req, res) => res.status(200).json({ test: await tests.update({ ...ctx(req), code: code(req), body: bodyOf(req) }) })));
   router.post("/tests/:code/active", manage, asyncHandler(async (req, res) => res.status(200).json({ test: await tests.setActive({ ...ctx(req), code: code(req), active: bodyOf(req).active }) })));
 

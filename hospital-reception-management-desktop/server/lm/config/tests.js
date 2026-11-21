@@ -23,11 +23,13 @@ const { validateReferenceRanges } = require("./referenceRanges");
 const { fieldsOf } = require("./templates");
 const { parsePercent } = require("../../utils/labCharge");
 const { splitEqually } = require("./fieldPriceSplit");
+const { PRESETS, PRESET_VERSION, planResultOptions } = require("./resultPresets");
 
 const TYPE = "lms_test";
 const VERSION_TYPE = "lms_test_version";
 const NUMERIC_TYPES = ["numeric", "decimal", "percentage"];
 const MAX_SAMPLE_REQUIREMENTS = 5;
+const RESULT_OPTIONS_MARKER = "lms:cfg:resultoptions";      // which tests the suggested-options helper has already processed (shared configuration)
 
 const norm = (s) => String(s || "").trim().toLowerCase();
 
@@ -82,6 +84,29 @@ const validateFieldConfig = (tplField, raw, { complete }) => {
     if (clean.length) out.options = clean;
   } else if (cfg.options !== undefined && !(Array.isArray(cfg.options) && cfg.options.length === 0)) {
     throw bad(`${at}.options`, "Options apply to dropdown and multi-select fields only.");
+  }
+
+  // Quick-entry settings (optional; a key is stored only when it is on, so re-saving an older test changes nothing).
+  //  allowCustom   dropdown only: the technician may also TYPE a result that is not in the list (stored exactly as typed).
+  //  defaultValue  dropdown (one of the options) or positive/negative: pre-selected when a NEW result is started. It is never
+  //                stored until the technician saves, and the result review lists every default that was left unchanged.
+  if (cfg.allowCustom !== undefined && cfg.allowCustom !== null) {
+    const on = bool(cfg.allowCustom, `${at}.allowCustom`, false);
+    if (on && tplField.type !== "dropdown") throw bad(`${at}.allowCustom`, "Allowing a typed value applies to dropdown fields only.");
+    if (on) out.allowCustom = true;
+  }
+  if (cfg.defaultValue !== undefined && cfg.defaultValue !== null && cfg.defaultValue !== "") {
+    const dv = str(cfg.defaultValue, `${at}.defaultValue`, { max: 100 });
+    if (tplField.type === "dropdown") {
+      const match = (out.options || []).find((o) => norm(o) === norm(dv));
+      if (!match) throw bad(`${at}.defaultValue`, "The default must be one of the options.");
+      out.defaultValue = match;
+    } else if (tplField.type === "posneg") {
+      if (dv !== "positive" && dv !== "negative") throw bad(`${at}.defaultValue`, "The default must be positive or negative.");
+      out.defaultValue = dv;
+    } else {
+      throw bad(`${at}.defaultValue`, "A default applies to dropdown and positive/negative fields only.");
+    }
   }
 
   const ranges = validateReferenceRanges(cfg.referenceRanges, `${at}.referenceRanges`, { numeric });
@@ -333,13 +358,81 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
     return { dryRun: !!dryRun, priced, skipped };
   };
 
+  /**
+   * One-time helper for the Super Admin: suggested, test-specific dropdown options for findings that are still typed as free text
+   * (see resultPresets.js). Turns a text field without options into a dropdown that also allows a typed result, as a NEW template
+   * version and a new version of each affected test; never touches a field the Administrator has already set up; each test is
+   * processed once (marker `lms:cfg:resultoptions`), so later edits are kept. `dryRun` only reports.
+   * Returns { dryRun, changed:[{ code, name, fields:[{field,label,action}] }], templates:[{ code, fields, fromVersion, toVersion }], skipped:[{test,field?,reason}] }.
+   */
+  const applyResultOptions = async ({ hospitalId, user, dryRun = false }) => {
+    const all = await list(hospitalId);
+    const byCode = new Map(all.map((t) => [t.code, t]));
+    const marker = await store.get(RESULT_OPTIONS_MARKER);
+    const applied = marker && marker.hospitalId === hospitalId && isObj(marker.applied) ? marker.applied : {};
+    const templateHeads = new Map();
+    for (const code of new Set(PRESETS.map((p) => (byCode.get(p.test) || {}).templateCode).filter(Boolean))) {
+      const tpl = await templates.get(hospitalId, code);
+      if (tpl) templateHeads.set(code, tpl);
+    }
+    const plan = planResultOptions({ tests: byCode, templateHeads, applied });
+    const skipped = [...plan.skipped];
+    const tplResult = [];
+    const newVersionOf = new Map();
+    const failedTemplates = new Set();
+
+    if (!dryRun) {
+      for (const tp of plan.templates) {
+        const def = JSON.parse(JSON.stringify(tp.head.definition));
+        for (const f of fieldsOf(def)) if (tp.fields.includes(f.code)) f.type = "dropdown";
+        try {
+          const updated = await templates.update({ hospitalId, user, code: tp.code, body: { definition: def, expectedVersion: tp.head.version } });
+          newVersionOf.set(tp.code, updated.version);
+          tplResult.push({ code: tp.code, fields: tp.fields, fromVersion: tp.head.version, toVersion: updated.version });
+        } catch (e) { failedTemplates.add(tp.code); skipped.push({ test: `template ${tp.code}`, reason: `could not be saved: ${e.message}` }); }
+      }
+    } else {
+      for (const tp of plan.templates) tplResult.push({ code: tp.code, fields: tp.fields, fromVersion: tp.head.version, toVersion: tp.head.version + 1 });
+    }
+
+    const changed = [];
+    const processed = {};
+    for (const tp of plan.tests) {
+      if (tp.convert.length && failedTemplates.has(tp.templateCode)) { skipped.push({ test: tp.code, reason: "Its template could not be updated." }); continue; }
+      if (tp.items.length) {
+        if (!dryRun) {
+          const body = { fieldConfig: tp.fieldConfig, expectedVersion: tp.expectedVersion };
+          if (tp.convert.length) body.templateVersion = newVersionOf.get(tp.templateCode);
+          try { await update({ hospitalId, user, code: tp.code, body }); }
+          catch (e) { skipped.push({ test: tp.code, reason: `could not be saved: ${e.message}` }); continue; }
+        }
+        changed.push({ code: tp.code, name: tp.name, fields: tp.items });
+      }
+      processed[tp.code] = PRESET_VERSION;
+    }
+
+    if (!dryRun) {
+      if (Object.keys(processed).length) {
+        const nowIso = now().toISOString();
+        if (!marker) {
+          try { await store.create({ ...head({ id: RESULT_OPTIONS_MARKER, type: "lms_config", hospitalId, nowIso, user }), applied: processed }); }
+          catch (e) { if (!(e instanceof LmError && e.code === "LMS_DUPLICATE")) throw e; }
+        } else {
+          await store.update(RESULT_OPTIONS_MARKER, (d) => { d.applied = { ...(isObj(d.applied) ? d.applied : {}), ...processed }; return touch(d, { nowIso, user }); });
+        }
+      }
+      await audit.record({ hospitalId, user, action: "tests.result-options", target: { type: TYPE, id: "*", ref: "suggested result options" }, detail: { tests: changed.length, templates: tplResult.length, skipped: skipped.length } });
+    }
+    return { dryRun: !!dryRun, changed, templates: tplResult, skipped };
+  };
+
   const setActive = async ({ hospitalId, user, code: rawCode, active }) => {
     const flag = bool(active, "active", undefined);
     if (flag === undefined) throw bad("active", "active is required.");
     return update({ hospitalId, user, code: rawCode, body: { active: flag } });
   };
 
-  return { list, get, getVersion, create, update, priceAllByField, setActive, resolveForLine, countActiveInCategory, countActiveUsingTemplate, countActiveUsingSampleType, validateFieldConfig, NUMERIC_TYPES };
+  return { list, get, getVersion, create, update, priceAllByField, applyResultOptions, setActive, resolveForLine, countActiveInCategory, countActiveUsingTemplate, countActiveUsingSampleType, validateFieldConfig, NUMERIC_TYPES };
 };
 
 module.exports = { createTestService, validateFieldConfig };

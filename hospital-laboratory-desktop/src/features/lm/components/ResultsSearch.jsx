@@ -5,6 +5,7 @@ import { Dropdown } from "primereact/dropdown";
 import { SelectButton } from "primereact/selectbutton";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { lmApi, errorText } from "../api/lmApi";
 import { ResultEntryDialog } from "./ResultEntryDialog";
 import { LINE_STATUS } from "../utils/templateHelpers";
@@ -31,6 +32,10 @@ export const ResultsSearch = ({ can }) => {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(null);                  // { txId, lineNo }
   const [last, setLast] = useState(null);
+  const [waiting, setWaiting] = useState(null);            // work that is ready for result entry (no search needed)
+  const loadWaiting = async () => { try { setWaiting(await lmApi.results.waiting()); } catch (e) { setWaiting([]); } };
+  useEffect(() => { loadWaiting(); }, []);                 // eslint-disable-line react-hooks/exhaustive-deps
+  useLiveRefresh("lm-reports", () => { loadWaiting(); });  // a sample registered or a result submitted anywhere updates the list by itself
 
   useEffect(() => { lmApi.results.desks().then(setDesks).catch(() => {}); }, []);
 
@@ -57,7 +62,7 @@ export const ResultsSearch = ({ can }) => {
     <div className="p-4 space-y-4">
       <div>
         <h2 className="text-xl font-semibold flex items-center gap-2"><i className="pi pi-pencil" style={{ color: "#2563eb" }} />Result Entry</h2>
-        <p className="text-sm text-gray-500">Find the order, then press Enter result on a test. The correct form opens automatically.</p>
+        <p className="text-sm text-gray-500">Pick a test from the list below, or search for an order. Press Enter result: the correct form opens automatically.</p>
       </div>
 
       <div className="border rounded p-3 space-y-3">
@@ -78,7 +83,14 @@ export const ResultsSearch = ({ can }) => {
       </div>
 
       {orders && orders.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">No order found.</div>}
-      {(orders || []).map((o) => (
+      {orders === null && (
+        <div className="flex items-center justify-between" data-testid="waiting-heading">
+          <h3 className="font-semibold">Ready for result entry{waiting ? <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-700">{waiting.reduce((n, o) => n + o.lines.length, 0)} test{waiting.reduce((n, o) => n + o.lines.length, 0) === 1 ? "" : "s"}</span> : null}</h3>
+          <Button label="Refresh" icon="pi pi-refresh" text size="small" onClick={loadWaiting} />
+        </div>
+      )}
+      {orders === null && waiting && waiting.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">Nothing is waiting for a result. Register a sample from Lab Orders or Samples and it appears here.</div>}
+      {(orders === null ? (waiting || []) : orders).map((o) => (
         <div key={o.transactionId} className="border rounded">
           <div className="flex flex-wrap items-start justify-between gap-2 p-3 bg-gray-50 rounded-t">
             <div>
@@ -110,7 +122,7 @@ export const ResultsSearch = ({ can }) => {
         </div>
       ))}
 
-      {open && <ResultEntryDialog txId={open.txId} lineNo={open.lineNo} can={can} onHide={() => { setOpen(null); search(); }} onChanged={() => {}} />}
+      {open && <ResultEntryDialog txId={open.txId} lineNo={open.lineNo} can={can} onHide={() => { setOpen(null); if (orders !== null) search(); loadWaiting(); }} onChanged={() => { loadWaiting(); }} />}
     </div>
   );
 };

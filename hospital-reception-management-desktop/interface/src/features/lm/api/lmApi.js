@@ -34,6 +34,8 @@ export const lmApi = {
 
     // ---- samples ----
     registerSample: async (transactionId, body) => (await apiClient.post(`lms/orders/${enc(transactionId)}/samples`, body)).data.sample,
+    /** Register AND mark received + processing in one action (the technician registers at the bench). Returns { sample, progress, advanced, note }; `note` says what was not done. */
+    registerSampleAndStart: async (transactionId, body) => (await apiClient.post(`lms/orders/${enc(transactionId)}/samples`, { ...body, startNow: true })).data,
     listSamples: async ({ status, patientRef, orderNumber, limit } = {}) => {
         const params = {};
         if (status) params.status = status;
@@ -49,6 +51,8 @@ export const lmApi = {
     // ---- results (Phase 4): search, open, draft, submit, corrections. A submitted result is read-only. ----
     results: {
         desks: async () => (await apiClient.get("lms/results/desks")).data.desks || [],
+        /** Work ready for result entry, without typing a search (same row shape as search). */
+        waiting: async () => (await apiClient.get("lms/results/waiting")).data.orders || [],
         search: async (q) => {
             const params = {};
             for (const k of ["orderNumber", "patientRef", "token", "desk", "month"]) if (q && q[k]) params[k] = q[k];
@@ -114,6 +118,8 @@ export const lmApi = {
         reportDesignSample: async (id) => (await apiClient.get(`lms/config/report/designs/${enc(id)}/sample`, { responseType: "blob" })).data,
         /** One-time helper: equal field prices (adding up to each test's current price) for every test that has none yet. `dryRun` only reports. */
         priceAllByField: async (dryRun = false) => (await apiClient.post("lms/config/tests/price-by-field", { dryRun })).data,
+        /** Suggested, test-specific dropdown options for findings still typed as free text (Super Admin; dryRun only reports). */
+        applyResultOptions: async (dryRun = false) => (await apiClient.post("lms/config/tests/result-options", { dryRun })).data,
         // Field prices and the minimum percentage are saved WITH the test (config.update("tests", code, { fieldPrices, minPricePercent })):
         // there are no separate attribute records or endpoints any more.
         catalogue: async () => (await apiClient.get("lms/config/catalogue")).data,

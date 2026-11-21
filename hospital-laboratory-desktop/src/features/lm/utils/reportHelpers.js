@@ -12,18 +12,28 @@ export const STAGES = {
   superseded: { label: "Replaced by a correction", severity: "danger" },
 };
 
-export const WORK_FILTERS = [
-  { label: "Awaiting approval", value: "awaiting_approval" }, { label: "Approved", value: "approved" }, { label: "Generated", value: "generated" },
-  { label: "Published", value: "published" }, { label: "Viewed", value: "viewed" }, { label: "Confirmed", value: "confirmed" }, { label: "All", value: "all" },
+/**
+ * The technician's Reports page has TWO tabs. A report moves from the first to the second once its manual approval is recorded and then
+ * stays there (generated, published, viewed and confirmed are shown by the row's status tag, not by more tabs). `stage` is what the
+ * server's worklist is asked for (`approved_all` = approved, generated, published, viewed or confirmed).
+ */
+export const WORK_TABS = [
+  { label: "Waiting approval", value: "waiting", stage: "awaiting_approval" },
+  { label: "Approved", value: "approved", stage: "approved_all" },
 ];
+/** Which tab a report belongs to. */
+export const tabOfStage = (stage) => (stage === "awaiting_approval" ? "waiting" : "approved");
 export const DESK_FILTERS = [{ label: "To confirm", value: "pending" }, { label: "Published", value: "published" }, { label: "Viewed", value: "viewed" }, { label: "Confirmed", value: "confirmed" }, { label: "All", value: "" }];
 
-/** The next laboratory step for a worklist row, or null. Mirrors the server's can* flags (the server decides). */
+/**
+ * The ONE main button of a worklist row, or null. Mirrors the server's can* flags (the server decides).
+ *   release  a submitted result: confirm the manual approval was completed, then the approval is recorded, the PDF generated and published
+ *   finish   a report left half-way (approved or generated, e.g. after an error): run the remaining steps
+ */
 export const nextStep = (row, can = {}) => {
   if (!can.approveReports) return null;
-  if (row.canApprove) return { key: "approve", label: "Record manual approval", icon: "pi pi-check-circle" };
-  if (row.canGenerate) return { key: "generate", label: "Generate PDF", icon: "pi pi-file-pdf" };
-  if (row.canPublish) return { key: "publish", label: "Publish to reception", icon: "pi pi-send" };
+  if (row.canApprove) return { key: "release", label: "Approval done - release", icon: "pi pi-check-circle" };
+  if (row.canGenerate || row.canPublish) return { key: "finish", label: "Finish release", icon: "pi pi-send" };
   return null;
 };
 

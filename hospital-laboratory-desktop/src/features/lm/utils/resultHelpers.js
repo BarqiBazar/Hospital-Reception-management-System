@@ -64,6 +64,42 @@ export const changedFields = (before, after, labels = {}) => {
     .map((code) => ({ code, label: labels[code] || code, from: a[code] === undefined ? "(empty)" : [].concat(a[code]).join(", "), to: b[code] === undefined ? "(empty)" : [].concat(b[code]).join(", ") }));
 };
 
+// ---- quick entry: defaults, typed "Other" values and moving between fields --------------------------------------------------
+
+const hasValue = (v) => v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && v.length === 0);
+
+/**
+ * The pre-selected values for a NEW result: only fields of THIS form (the ordered attributes) whose test settings carry a
+ * `defaultValue`. Nothing is invented here: a default exists only because the Super Admin configured it for that test.
+ */
+export const defaultsFor = (fields = [], fieldConfig = {}) => {
+  const out = {};
+  for (const f of fields) { const d = fieldConfig?.[f.code]?.defaultValue; if (typeof d === "string" && d) out[f.code] = d; }
+  return out;
+};
+
+/** True while a field still shows its configured default (so the screen can say "pre-selected"). */
+export const isDefaultValue = (cfg, value) => !!cfg && typeof cfg.defaultValue === "string" && cfg.defaultValue !== "" && value === cfg.defaultValue;
+
+/** Fields that still hold their pre-selected default, for the review before submitting ("confirm you observed these"). */
+export const unchangedDefaults = (fields = [], fieldConfig = {}, values = {}, labels = {}) => fields
+  .filter((f) => isDefaultValue(fieldConfig?.[f.code], values?.[f.code]))
+  .map((f) => ({ code: f.code, label: labels[f.code] || fieldConfig?.[f.code]?.label || f.label || f.code, value: values[f.code] }));
+
+/** True when a dropdown value is not one of the listed options (a typed "Other" result). */
+export const isCustomValue = (cfg, value) => hasValue(value) && typeof value === "string" && !((cfg?.options) || []).includes(value);
+
+/** The code of the field to move to from `code`: the next one (or the previous one with `back`), or null at either end. */
+export const adjacentFieldCode = (codes = [], code, back = false) => {
+  const i = codes.indexOf(code);
+  if (i < 0) return null;
+  const j = back ? i - 1 : i + 1;
+  return j >= 0 && j < codes.length ? codes[j] : null;
+};
+
+/** The first field (in form order) that is still empty: where the cursor starts. null when everything is filled. */
+export const firstEmptyFieldCode = (fields = [], values = {}) => (fields.find((f) => !hasValue(values?.[f.code])) || {}).code || null;
+
 /** What the main button of a line should say, and whether it can be pressed. */
 export const lineAction = (line, can = {}) => {
   const s = line.resultStatus;
