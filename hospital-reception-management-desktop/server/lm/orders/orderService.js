@@ -18,6 +18,7 @@
 const crypto = require("crypto");
 const { LmError } = require("../common/errors");
 const { logError } = require("../../utils/logger");
+const { referralOf } = require("../../utils/referral");
 const { NOOP } = require("../recovery/recoveryService");
 const { isTemporary } = require("../recovery/retryPolicy");
 
@@ -118,6 +119,9 @@ const buildOrder = (tx, nowIso, account = null) => ({
   walkIn: !tx.patient_id || tx.patient_id === "walk-in",
   tests: cleanTests(tx),
   orderedBy: orderedByOf(tx, account),
+  // Who referred the patient (internal doctor / external hospital and doctor / self), as recorded at the desk. null = not recorded.
+  // Deliberately NOT part of fingerprintOf: adding it there would re-hash every existing order and flag them all as changed.
+  referredBy: referralOf(tx),
   status: tx.status === "void" || tx.status === "delete" ? STATUS.CANCELLED : STATUS.RECEIVED,
   reviewRequired: null,
   sourceFingerprint: fingerprintOf(tx),

@@ -46,6 +46,14 @@ const num = (value, field) => {
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+const MAX_PRICE = 10000000;
+/** A price entered by the Super Admin (PKR): a number from 0 to 10,000,000, rounded to two decimals. */
+const money = (value, field) => {
+  if (typeof value !== "number" || !Number.isFinite(value)) throw bad(field, "Enter the price as a number (PKR).");
+  if (value < 0 || value > MAX_PRICE) throw bad(field, `The price must be between 0 and ${MAX_PRICE.toLocaleString("en-US")}.`);
+  return Math.round(value * 100) / 100;
+};
+
 /** The document header every configuration document shares. */
 const head = ({ id, type, hospitalId, nowIso, user }) => ({
   _id: id, type, schemaVersion: 1, hospitalId,
@@ -61,4 +69,4 @@ const touch = (doc, { nowIso, user }) => {
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-module.exports = { CODE_RE, bad, normalizeCode, str, bool, int, num, isObj, head, touch, sameJson };
+module.exports = { CODE_RE, MAX_PRICE, bad, normalizeCode, str, bool, int, num, money, isObj, head, touch, sameJson };

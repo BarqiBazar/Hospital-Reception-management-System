@@ -10,7 +10,7 @@ import { pkr } from "../utils/priceListHelpers";
 /**
  * Read-only view of the laboratory catalogue as a hierarchy: Group -> Subgroup -> Test -> Attributes with prices. Search by test or
  * attribute name or code, narrow by group and subgroup, expand or collapse. Nothing is edited here: whole-test prices are edited in
- * Hospital Setup (Base Prices) and attributes in Laboratory -> Configuration -> Attributes & prices.
+ * Hospital Setup (Base Prices) and the price of each field (its "attribute") in Laboratory -> Configuration -> Tests -> Edit test.
  */
 export const LabCatalogueTree = () => {
   const [rows, setRows] = useState(null);
@@ -49,7 +49,7 @@ export const LabCatalogueTree = () => {
         <span className="font-medium">{t.name}</span>
         {t.code && <span className="text-xs font-mono text-gray-500">{t.code}</span>}
         {!t.active && <Tag value="Inactive" severity="warning" />}
-        {t.pricing === "attributes" ? <Tag value={`${t.attributes.length} attributes`} severity="info" /> : <Tag value="Whole test" severity="secondary" />}
+        {t.pricing === "attributes" ? <Tag value={`${t.attributes.length} priced fields`} severity="info" /> : <Tag value="Whole test" severity="secondary" />}
         <span className="ml-auto font-mono text-sm font-semibold">{pkr(t.pricing === "attributes" ? t.attributes.reduce((s, a) => s + (Number(a.price) || 0), 0) : t.price)}</span>
       </div>
       {t.pricing === "attributes" && t.attributes.map((a) => (
@@ -63,11 +63,11 @@ export const LabCatalogueTree = () => {
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-500">Laboratory groups, subgroups, tests and attributes as reception sees them. For an attribute-priced test the amount shown is the total of all its active attributes; reception is billed only for the attributes ticked.</p>
+      <p className="text-sm text-gray-500">Laboratory groups, subgroups, tests and priced fields as reception sees them. For a test billed by field the amount shown is the total of all its priced fields; reception is billed only for the fields ticked (all start ticked).</p>
       <div className="flex flex-wrap items-center gap-2">
         <span className="relative flex-1 min-w-[14rem]">
           <i className="pi pi-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
-          <InputText value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search test or attribute" aria-label="Search test or attribute" className="w-full" style={{ paddingLeft: "2.25rem" }} />
+          <InputText value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search test or field" aria-label="Search test or field" className="w-full" style={{ paddingLeft: "2.25rem" }} />
         </span>
         <Dropdown value={group} options={[{ label: "All groups", value: "" }, ...groupNames(rows).map((g) => ({ label: g, value: g }))]} onChange={(e) => { setGroup(e.value); setSubgroup(""); }} className="w-52" placeholder="All groups" aria-label="Filter by group" />
         <Dropdown value={subgroup} options={[{ label: "All subgroups", value: "" }, ...subgroupNames(rows, group).map((g) => ({ label: g, value: g }))]} onChange={(e) => setSubgroup(e.value)} className="w-52" placeholder="All subgroups" aria-label="Filter by subgroup" disabled={!subgroupNames(rows, group).length} />

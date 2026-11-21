@@ -11,6 +11,7 @@ import { OrderDetailDialog } from "./OrderDetailDialog";
 import { PaymentTag } from "./PaymentSummary";
 import { pkr } from "../utils/priceListHelpers";
 import { orderedByName, orderedByRole, accountCodeOf, orderedByTitle } from "../utils/orderedBy";
+import { referredByText, referredByTitle } from "../utils/referredBy";
 
 const STATUS_OPTIONS = [
   { label: "All orders", value: "" },
@@ -115,6 +116,7 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
         <Column header="Patient" body={patientBody} />
         <Column header="Assigned tests" body={testsBody} />
         <Column header="Ordered by" body={orderedByBody} style={{ width: "12rem" }} />
+        <Column header="Referred by" body={(o) => <span title={referredByTitle(o.referredBy)}>{referredByText(o.referredBy)}</span>} style={{ width: "13rem" }} />
         <Column header="Ordered" body={(o) => fmt(o.orderedAt)} style={{ width: "13rem" }} />
         <Column header="Payment" style={{ width: "13rem" }} body={(o) => (
           <div className="flex flex-col gap-1"><PaymentTag payment={o.payment} />

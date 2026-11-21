@@ -11,6 +11,12 @@ export const rowsOrFallback = (catalogueRows, settingsTests) => {
   return (settingsTests || []).map((t) => ({ id: t.id, name: t.name, code: "", price: Number(t.price) || 0, group: UNGROUPED, subgroup: "", selectable: true, configured: false }));
 };
 
+/**
+ * The ids of EVERY orderable field of a field-priced row. This is the default when the receptionist picks the test: all of its
+ * priced fields start ticked and she unticks what the doctor did not advise. [] for a test priced as a whole.
+ */
+export const allAttributeIds = (row) => (row && row.pricing === "attributes" && Array.isArray(row.attributes) ? row.attributes.map((a) => a.id) : []);
+
 /** Search by name or code, then optional group / subgroup filter. */
 export const filterRows = (rows, { query = "", group = "", subgroup = "" } = {}) => {
   const q = String(query).trim().toLowerCase();

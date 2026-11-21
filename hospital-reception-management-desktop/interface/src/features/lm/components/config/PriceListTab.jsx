@@ -6,7 +6,7 @@ import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../../api/lmApi";
 import { flattenTree } from "../../utils/categoryTree";
-import { STATUS_FILTERS, buildPriceTree, hasPrice, joinTests, missingPrice, pkr, unconfigured } from "../../utils/priceListHelpers";
+import { STATUS_FILTERS, buildPriceTree, hasPrice, joinTests, missingPrice, pkr, rowHasPrice, unconfigured } from "../../utils/priceListHelpers";
 import { PriceEditDialog } from "./PriceEditDialog";
 
 /**
@@ -44,16 +44,17 @@ export const PriceListTab = ({ refreshKey }) => {
       <td className="py-1 pl-2 font-mono text-xs">{t.code}</td>
       <td>{t.name}{!t.active && <Tag value="Inactive" severity="warning" className="ml-2" />}</td>
       <td className="text-right font-mono">
-        {t.price === null ? <Tag value="Hospital Setup test missing" severity="danger" /> : hasPrice(t.price) ? pkr(t.price) : <Tag value="No price set" severity="danger" />}
+        {t.price === null ? <Tag value="Hospital Setup test missing" severity="danger" /> : rowHasPrice(t) ? pkr(t.price) : <Tag value="No price set" severity="danger" />}
+        {t.fieldPriced && <Tag value="Billed by field" severity="info" className="ml-1" tooltip="The total is the sum of the field prices. Change them in Tests > Edit test." />}
         {t.demoPrice && <Tag value="DEMO" severity="warning" className="ml-1" />}
       </td>
-      <td className="w-10 text-right">{t.priceItem && <Button icon="pi pi-pencil" text size="small" tooltip="Edit price" onClick={() => setPriceItem(t.priceItem)} />}</td>
+      <td className="w-10 text-right">{t.priceItem && !t.fieldPriced && <Button icon="pi pi-pencil" text size="small" tooltip="Edit price" onClick={() => setPriceItem(t.priceItem)} />}</td>
     </tr>
   );
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-gray-500">Every category and subcategory with its tests and prices (PKR). Prices are read from Hospital Setup, the same prices billing uses. Totals add up the active, priced tests below them; a category itself has no price.</p>
+      <p className="text-sm text-gray-500">Every category and subcategory with its tests and prices (PKR). A test priced by its fields shows the sum of its field prices (not editable here); any other test shows its Hospital Setup price. Totals add up the active, priced tests below them; a category itself has no price.</p>
       <div className="flex flex-wrap items-center gap-2">
         <SearchInput value={query} onChange={setQuery} placeholder="Search test name or code" width="16rem" />
         <Dropdown value={categoryCode} options={catOptions} onChange={(e) => setCategoryCode(e.value)} className="w-64" />

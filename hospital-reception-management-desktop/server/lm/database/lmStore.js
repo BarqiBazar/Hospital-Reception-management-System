@@ -59,7 +59,17 @@ const assertLmDoc = (doc) => {
   for (const f of FORBIDDEN_FIELDS) {
     if (Object.prototype.hasOwnProperty.call(doc, f)) throw new LmError("LMS_DOC_FIELD", `LM documents must not use the HMS field "${f}"`, 500);
   }
-  const money = PRICED_TYPES.has(doc.type) ? null : findMoneyKey(doc);
+  // The ONE other place a price may live: `fieldPrices` ({ <field code>: PKR }) on a laboratory test HEAD document (never on its
+  // immutable versions, never on a template). It is what makes a test field an orderable "attribute". Checked strictly.
+  let checked = doc;
+  if (Object.prototype.hasOwnProperty.call(doc, "fieldPrices")) {
+    const fp = doc.fieldPrices;
+    const wellFormed = fp && typeof fp === "object" && !Array.isArray(fp) && Object.values(fp).every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
+    if (doc.type !== "lms_test" || !wellFormed) throw new LmError("LMS_DOC_PRICE", `"fieldPrices" is allowed only as a map of numbers on a laboratory test document (not on "${doc.type}")`, 500);
+    const { fieldPrices, ...rest } = doc;
+    checked = rest;
+  }
+  const money = PRICED_TYPES.has(doc.type) ? null : findMoneyKey(checked);
   if (money) throw new LmError("LMS_DOC_PRICE", `LM documents must not store prices ("${money}"): prices are read from HMS Hospital Setup`, 500);
 };
 

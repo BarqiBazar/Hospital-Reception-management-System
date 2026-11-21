@@ -177,6 +177,14 @@ const validatePackage = (pkg) => {
     const v = byId.get(testVerId(t.code, 1));
     if (!v) err(`Test ${t.code}: version document 1 is missing.`); else if (v.templateCode !== t.templateCode || JSON.stringify(v.fieldConfig) !== JSON.stringify(t.fieldConfig) || v.name !== t.name || v.categoryCode !== t.categoryCode) err(`Test ${t.code}: version 1 differs from the test.`);
     if (t.minPricePercent !== undefined && !(typeof t.minPricePercent === "number" && t.minPricePercent >= 0 && t.minPricePercent <= 100)) err(`Test ${t.code}: minimum price percentage ${t.minPricePercent} is not between 0 and 100.`);
+    // Field prices (what makes a template field orderable): numbers >= 0 on fields the template really has. Never on the version document.
+    if (t.fieldPrices !== undefined) {
+      if (!isObj(t.fieldPrices)) err(`Test ${t.code}: field prices must be a map of field code to price.`);
+      else for (const [k, p] of Object.entries(t.fieldPrices)) {
+        if (!fields.has(k)) err(`Test ${t.code}: a field price for ${k}, which template ${t.templateCode} does not have.`);
+        if (!(typeof p === "number" && Number.isFinite(p) && p >= 0)) err(`Test ${t.code}: invalid field price for ${k}.`);
+      }
+    }
     if (!t.hmsTestName) err(`Test ${t.code}: has no Hospital Setup test name.`);
     const n = norm(t.hmsTestName); if (names.has(n)) err(`Test ${t.code}: another test uses the same Hospital Setup item "${t.hmsTestName}".`); names.add(n);
     if (!(pkg.catalogue || []).some((i) => norm(i.name) === n)) err(`Test ${t.code}: the catalogue has no item "${t.hmsTestName}".`);

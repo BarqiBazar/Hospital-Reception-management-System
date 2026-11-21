@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { InputText } from "primereact/inputtext";
 import { Dropdown } from "primereact/dropdown";
-import { buildGroups, filterRows, groupNames, subgroupNames, UNGROUPED } from "../utils/registrationCatalogue";
+import { allAttributeIds, buildGroups, filterRows, groupNames, subgroupNames, UNGROUPED } from "../utils/registrationCatalogue";
 import { chargeForRow } from "../utils/labCharge";
 import { AttributeChargeSummary } from "./AttributeChargeSummary";
 import "./LabTestPicker.css";
@@ -14,8 +14,10 @@ import "./LabTestPicker.css";
  * props: rows (catalogue rows), selected (array of test names), onToggle(name), priceCell(row, amount) -> node, maxHeight,
  *   selectedAttrs ({ [test name]: [attribute id] }), onSetAttrs(name, ids)
  *
- * A test priced by attribute (`row.pricing === "attributes"`) is not toggled as a whole: it expands to checkboxes, one per attribute
- * with its own price, and counts as selected while at least one attribute is ticked. `amount` is then the sum of the ticked attributes.
+ * A test billed by field (`row.pricing === "attributes"`: each priced template field is an attribute) starts with EVERY field ticked
+ * when it is picked; its list of fields (chevron) has one checkbox per field with its own price to untick what the doctor did not
+ * advise. The test counts as selected while at least one field is ticked. `amount` is then the sum of the ticked fields (or the
+ * Administrator's minimum for the test when that is higher).
  *
  * Styling lives in LabTestPicker.css (`ltp-` classes). The search field positions its own icons: PrimeReact 10 no longer ships the
  * old `.p-input-icon-left` wrapper styles, which is why the icon used to sit on top of the placeholder.
@@ -55,36 +57,50 @@ export const LabTestPicker = ({ rows, selected = [], onToggle, priceCell, maxHei
   const toggleTestOpen = (name) => setOpenTests((c) => { const n = new Set(c); if (n.has(name)) n.delete(name); else n.add(name); return n; });
   const domId = (key) => `ltp-${key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
-  /** A test priced by attribute: header row (expand) + one checkbox per attribute with its own price. */
+  /**
+   * A test billed by field (each priced template field is an "attribute"): picking the test ticks EVERY field, the receptionist unticks
+   * the ones the doctor did not advise, and the price follows the ticked fields. The row is a toggle for the whole test; a separate
+   * chevron button opens the list of fields (a button cannot contain another button).
+   */
   const attrTestRow = (t, inSub) => {
+    const allIds = allAttributeIds(t);
     const ids = selectedAttrs[t.name] || []; const chosen = new Set(ids);
     const on = ids.length > 0; const off = t.selectable === false;
     const open = searching || openTests.has(t.name);
-    // What the patient pays for this test: the ticked attributes, or the Administrator's minimum for the test when that is higher.
+    // What the patient pays for this test: the ticked fields, or the Administrator's minimum for the test when that is higher.
     const charge = chargeForRow(t, ids);
     const sum = charge.finalPrice;
+    const full = chargeForRow(t, allIds).finalPrice;       // the price with every field ticked (what picking the test will cost)
     const domKey = domId(`t:${t.name}`);
     const setIds = (next) => onSetAttrs && onSetAttrs(t.name, next);
+    const showFields = () => setOpenTests((c) => (c.has(t.name) ? c : new Set(c).add(t.name)));
+    const toggleWhole = () => { if (on) setIds([]); else { setIds(allIds); showFields(); } };
+    const toggleFields = () => { const opening = !openTests.has(t.name); toggleTestOpen(t.name); if (opening) setTimeout(() => { const el = document.getElementById(domKey); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, 260); };
     return (
       <div key={t.id || t.name}>
-        <button type="button" disabled={off && !on} onClick={() => { const opening = !openTests.has(t.name); toggleTestOpen(t.name); if (opening) setTimeout(() => { const el = document.getElementById(domKey); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, 260); }} aria-expanded={open} aria-controls={domKey}
-          className={`ltp-row ltp-row-attrs${inSub ? " in-sub" : ""}${on ? " is-on" : ""}`} title={t.name}>
-          <i className={`pi pi-chevron-right ltp-chevron${open ? " is-open" : ""}`} aria-hidden="true" />
-          <span className="ltp-name">
-            <span className="ltp-name-text">{t.name}</span>
-            <span className="ltp-meta">
-              {t.code ? <span className="ltp-code">{t.code}</span> : null}
-              <span className="ltp-code">{on ? `${ids.length} of ${t.attributes.length} attributes` : `${t.attributes.length} attributes`}</span>
-              {Number(t.minPercent) > 0 ? <span className="ltp-code" title="Minimum price set by the Administrator">min {t.minPercent}%</span> : null}
-              {off ? <span className="ltp-inactive">Inactive</span> : null}
+        <div className={`ltp-row-wrap${on ? " is-on" : ""}`}>
+          <button type="button" disabled={off && !on} onClick={toggleWhole} aria-pressed={on}
+            className={`ltp-row ltp-row-attrs${inSub ? " in-sub" : ""}${on ? " is-on" : ""}`} title={t.name}>
+            <span className="ltp-check" aria-hidden="true">{on && <i className="pi pi-check" />}</span>
+            <span className="ltp-name">
+              <span className="ltp-name-text">{t.name}</span>
+              <span className="ltp-meta">
+                {t.code ? <span className="ltp-code">{t.code}</span> : null}
+                <span className="ltp-code">{on ? `${ids.length} of ${t.attributes.length} fields` : `${t.attributes.length} fields`}</span>
+                {Number(t.minPercent) > 0 ? <span className="ltp-code" title="Minimum price set by the Administrator">min {t.minPercent}%</span> : null}
+                {off ? <span className="ltp-inactive">Inactive</span> : null}
+              </span>
             </span>
-          </span>
-          <span className="ltp-price">{on ? (priceCell ? priceCell(t, sum) : money(sum)) : <span className="ltp-hint">Choose attributes</span>}</span>
-        </button>
+            <span className="ltp-price">{on ? (priceCell ? priceCell(t, sum) : money(sum)) : <span className="ltp-hint">{priceCell ? priceCell(t, full) : money(full)}</span>}</span>
+          </button>
+          <button type="button" className="ltp-expand" onClick={toggleFields} aria-expanded={open} aria-controls={domKey} aria-label={`${open ? "Hide" : "Show"} the fields of ${t.name}`} title={open ? "Hide the fields" : "Show the fields"}>
+            <i className={`pi pi-chevron-right ltp-chevron${open ? " is-open" : ""}`} aria-hidden="true" />
+          </button>
+        </div>
         <Collapse open={open} id={domKey}>
           <div className={`ltp-attrs${inSub ? " in-sub" : ""}`}>
             <div className="ltp-attr-actions">
-              <button type="button" className="ltp-link" onClick={() => setIds(t.attributes.map((a) => a.id))} disabled={ids.length === t.attributes.length}>Select all</button>
+              <button type="button" className="ltp-link" onClick={() => setIds(allIds)} disabled={ids.length === t.attributes.length}>Select all</button>
               <button type="button" className="ltp-link" onClick={() => setIds([])} disabled={!on}>Clear</button>
             </div>
             {t.attributes.map((a) => (

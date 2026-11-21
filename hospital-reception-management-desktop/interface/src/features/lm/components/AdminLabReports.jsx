@@ -7,13 +7,14 @@ import { Dialog } from "primereact/dialog";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { orderedByName, orderedByTitle } from "../utils/orderedBy";
+import { REFERRAL_FILTER_TYPES, referredByText, referredByTitle } from "../utils/referredBy";
 import { lmApi, errorText } from "../api/lmApi";
 import { ADMIN_STATUS_LABEL, ADMIN_STATUS_OPTIONS, countByStatus, downloadBlob, pdfName } from "../utils/reportHelpers";
 import { PdfViewerDialog } from "./PdfViewerDialog";
 import { fmtTime } from "../utils/resultHelpers";
 
 const SEVERITY = { pending: "secondary", processing: "info", pending_approval: "warning", approved: "success", delivered: "success", cancelled: "danger" };
-const EMPTY = { patientName: "", patientRef: "", token: "", orderNumber: "", test: "", from: "", to: "", status: "" };
+const EMPTY = { patientName: "", patientRef: "", token: "", orderNumber: "", test: "", from: "", to: "", status: "", referredBy: "", referralType: "" };
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString("en-PK", { day: "2-digit", month: "2-digit", year: "numeric" }) : "-");
 
 /** The attributes ordered on one test line, as small chips (a whole-test line shows "whole test"). */
@@ -83,11 +84,13 @@ export const AdminLabReports = () => {
           <InputText value={f.token} onChange={set("token")} placeholder="Token" className="w-24 font-mono" aria-label="Token" />
           <InputText value={f.orderNumber} onChange={set("orderNumber")} placeholder="Lab order number" className="w-44 font-mono" aria-label="Lab order number" />
           <InputText value={f.test} onChange={set("test")} placeholder="Test name" className="w-40" aria-label="Test name" />
+          <InputText value={f.referredBy} onChange={set("referredBy")} placeholder="Referred by (doctor or hospital)" className="w-80" aria-label="Referred by doctor or hospital name" />
         </div>
         <div className="flex flex-wrap gap-2 items-center">
           <label className="text-xs text-gray-500" htmlFor="alr-from">From</label><input id="alr-from" type="date" value={f.from} onChange={set("from")} className="p-inputtext p-component" />
           <label className="text-xs text-gray-500" htmlFor="alr-to">To</label><input id="alr-to" type="date" value={f.to} onChange={set("to")} className="p-inputtext p-component" />
           <Dropdown value={f.status} options={ADMIN_STATUS_OPTIONS} onChange={set("status")} className="w-72" aria-label="Report status" />
+          <Dropdown value={f.referralType} options={REFERRAL_FILTER_TYPES} optionLabel="label" optionValue="value" onChange={set("referralType")} className="w-48" aria-label="Referral source" />
           <Button label="Search" icon="pi pi-search" onClick={search} />
           <Button label="Clear" icon="pi pi-times" text onClick={reset} />
         </div>
@@ -108,7 +111,7 @@ export const AdminLabReports = () => {
       {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">No reports match.</div>}
       {rows && rows.length > 0 && (
         <div className="overflow-x-auto"><table className="w-full text-sm border rounded" data-testid="admin-reports-table">
-          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Patient</th><th>Order / Token</th><th>Ordered</th><th>Ordered by</th><th>Test / attributes</th><th>Status</th><th>Approval</th><th /></tr></thead>
+          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Patient</th><th>Order / Token</th><th>Ordered</th><th>Ordered by</th><th>Referred by</th><th>Test / attributes</th><th>Status</th><th>Approval</th><th /></tr></thead>
           <tbody>
             {rows.map((r) => {
               const key = `${r.transactionId}:${r.lineNo}`;
@@ -118,6 +121,7 @@ export const AdminLabReports = () => {
                   <td className="font-mono">{r.orderNumber}<div className="text-xs text-gray-500">token {r.token ?? "-"}</div></td>
                   <td>{day(r.orderedAt)}</td>
                   <td title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</td>
+                  <td title={referredByTitle(r.referredBy)} data-testid="row-referred-by">{referredByText(r.referredBy)}</td>
                   <td>{r.testName}{r.group ? <div className="text-xs text-gray-500">{[r.group, r.subgroup].filter(Boolean).join(" › ")}</div> : null}<AttributeChips attributes={r.attributes} /></td>
                   <td><Tag value={ADMIN_STATUS_LABEL[r.status] || r.statusLabel} severity={SEVERITY[r.status] || "info"} />{r.confirmedAt ? <div className="text-xs text-gray-500 mt-1">receipt confirmed {fmtTime(r.confirmedAt)}</div> : null}</td>
                   <td className="text-xs">{r.approvalStatus}</td>
@@ -155,6 +159,7 @@ const ReportDetail = ({ data }) => {
         <KV k="Patient" v={p.name || "Walk-in"} /><KV k="Patient ID" v={p.patientRef} />
         <KV k="Age / gender" v={[basis.age !== undefined && basis.age !== null && basis.age !== "" ? `${basis.age} y` : p.age ? `${p.age} y` : "", basis.gender || p.gender].filter(Boolean).join(" / ")} /><KV k="Father / husband" v={p.fatherHusbandName} />
         <KV k="Order no." v={order.orderNumber} /><KV k="Token" v={order.token} /><KV k="Desk" v={order.deskName} /><KV k="Ordered" v={fmtTime(order.orderedAt)} />
+        <KV k="Referred by" v={referredByText(order.referredBy)} />
       </section>
       <section aria-label="Test and status" className="flex flex-wrap items-start gap-x-8 gap-y-2">
         <div><div className="text-xs text-gray-500">Test</div><div className="font-semibold">{line.testName}</div><div className="text-xs text-gray-500">{[line.group, line.subgroup].filter(Boolean).join(" › ")}</div></div>

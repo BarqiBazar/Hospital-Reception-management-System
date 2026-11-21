@@ -1655,3 +1655,16 @@ removed.)
 **Testing notes:** UI drivers here must be idempotent — a failed run leaves the edit saved, so re-typing
 the same value is a no-op and no Save button appears. Always restore in a `finally`. `win.reload()`
 raises the beforeunload prompt when edits are pending; attach `win.on("dialog", d => d.accept())` first.
+
+## Laboratory "Referred By" (2026-11-21)
+
+Added a **Referred By** section to the Laboratory registration form (`ReceptionRegistration.jsx`, laboratory desk only), saved as `referredBy`
+on the HMS transaction and copied to the LM order, and shown in the Admin Laboratory Reports, the patient record and the technician screens.
+
+- **Shape:** `{ type: "internal"|"external"|"self", doctorId, doctorName, specialization, hospitalName }`. No field = "not recorded" (old orders / old clients), never defaulted to self.
+- **Internal** = a doctor from this hospital's doctor list; the server re-reads the doctor record (tenant-scoped, `doctors/byUserIdAndId`) and snapshots name + specialty, refusing any other id.
+  **External** = typed text, two optional toggles (Hospital, Doctor), at least one required; nothing is created for the other hospital. **Self** = walk-in. The form opens on Self.
+- **Server:** `server/utils/referral.js` (`normalizeReferral`, `referralOf`); `createTransaction` validates it up front for `category.code === "laboratory"` only (before pricing/numbering, so a bad referral consumes nothing); `buildOrder` copies it; `reportService` adds it to the desk/admin rows and admin detail plus `referredBy` / `referralType` filters. The reception *published-report list* (`receptionRow`) keeps its pinned minimal keys and does NOT carry it.
+- **Deliberately unchanged:** `fingerprintOf` (adding the field would re-flag every existing order), the printed report PDF, the thermal receipt, billing.
+- **UI:** `interface/src/features/lm/utils/referredBy.js` (display + form helpers), `AdminLabReports`, `ReceptionReports`, `LabOrders`, `OrderDetailDialog`, `ReportsWorklist`, `PatientRecordPanel`, `TransactionsDataTable`, `PageSlip` (A4/A5 "Referred by" cell). Client mirrored with `npm run sync:client`; `hospital-laboratory-desktop/src` copies edited by hand.
+- **Tests:** `server/test/referralController.test.js` (12), `server/test/lm/referral.test.js` (10), `interface/test/referredBy.test.js` (9). Live (isolated app on port 18100): API 37/37, Electron UI 36/36.

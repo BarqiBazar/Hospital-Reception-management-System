@@ -6,17 +6,23 @@
  * sample type(s) it needs, the template it uses (pinned to a template VERSION) and, per template field, the
  * test-specific settings (label, unit, precision, options, validation limits, age/gender reference ranges).
  *
- * Prices are NOT stored here (or anywhere in LM): they are read from HMS Hospital Setup. Nothing medical is
- * preloaded: every value is entered by the Super Admin.
+ * Prices: the price of the WHOLE test is read from HMS Hospital Setup and is never stored in LM. The one exception is the
+ * per-field price map `fieldPrices` ({ <field code>: PKR }) on the test HEAD document: a template field that has a price here is an
+ * orderable "attribute" of this test (reception ticks it, billing sums it, the technician enters only the ticked fields). Like the
+ * Administrator's `minPricePercent` it is NOT versioned content: editing it never starts a new test version, it is never copied to
+ * `lms:testver:*` (so it cannot reach result entry or reports), and an omitted value in an update means "leave unchanged".
+ * Nothing medical is preloaded: every value is entered by the Super Admin.
  *
  * Versioning: every content change writes an immutable `lms:testver:<CODE>:<n>`, so submitted results (Phase 4)
  * can cite the exact configuration used. Activation requires a complete, valid configuration; a draft (inactive)
  * test may be incomplete.
  */
 const { LmError } = require("../common/errors");
-const { normalizeCode, str, bool, int, num, isObj, head, touch, bad, sameJson } = require("./common");
+const { normalizeCode, str, bool, int, num, money, isObj, head, touch, bad, sameJson } = require("./common");
 const { validateReferenceRanges } = require("./referenceRanges");
 const { fieldsOf } = require("./templates");
+const { parsePercent } = require("../../utils/labCharge");
+const { splitEqually } = require("./fieldPriceSplit");
 
 const TYPE = "lms_test";
 const VERSION_TYPE = "lms_test_version";
@@ -81,6 +87,36 @@ const validateFieldConfig = (tplField, raw, { complete }) => {
   const ranges = validateReferenceRanges(cfg.referenceRanges, `${at}.referenceRanges`, { numeric });
   if (ranges.length) out.referenceRanges = ranges;
   return out;
+};
+
+/**
+ * The pricing part of a create/update body, validated against the template fields the test will use.
+ *   `fieldPrices`      undefined = leave the stored map alone; null / {} = no field has a price; { CODE: 120, CODE2: "" } = set / clear.
+ *   `minPricePercent`  undefined = leave alone; otherwise 0..100 (two decimals).
+ * Returns { fieldPrices, minPricePercent } (each undefined when unchanged) and the map that will be in force afterwards.
+ * Throws when a priced field is not in the template (a price is never silently dropped).
+ */
+const cleanPricing = (body, stored, tplFields) => {
+  const known = new Set(tplFields.map((f) => f.code));
+  let fieldPrices;
+  if (body.fieldPrices !== undefined) {
+    const raw = body.fieldPrices === null ? {} : body.fieldPrices;
+    if (!isObj(raw)) throw bad("fieldPrices", "Field prices must be an object keyed by field code.");
+    fieldPrices = {};
+    for (const [code, v] of Object.entries(raw)) {
+      if (v === undefined || v === null || v === "") continue;                    // a blank price = the field is not orderable
+      fieldPrices[code] = money(v, `fieldPrices.${code}`);
+    }
+  }
+  const inForce = fieldPrices !== undefined ? fieldPrices : (isObj(stored.fieldPrices) ? stored.fieldPrices : {});
+  for (const code of Object.keys(inForce)) {
+    if (!known.has(code)) throw bad(`fieldPrices.${code}`, tplFields.length ? `Field ${code} has a price but is not in the chosen template version. Remove its price first.` : "Choose a result template before pricing its fields (or remove the field prices first).");
+  }
+  let minPricePercent;
+  if (body.minPricePercent !== undefined) {
+    try { minPricePercent = parsePercent(body.minPricePercent); } catch (e) { throw bad("minPricePercent", e.message); }
+  }
+  return { fieldPrices, minPricePercent, inForce };
 };
 
 const createTestService = ({ store, audit, categories, sampleTypes, templates, fetchCatalogue, now = () => new Date() }) => {
@@ -190,7 +226,7 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
       if (!content.sampleRequirements.length) throw bad("sampleRequirements", "An active test needs at least one sample type.");
       if (!templateCode) throw bad("templateCode", "An active test needs a result template.");
     }
-    return content;
+    return { content, tplFields };
   };
 
   const CONTENT_KEYS = ["name", "description", "container", "collectionInstructions", "processingMethod", "turnaroundHours", "categoryCode", "sampleRequirements", "templateCode", "templateVersion", "fieldConfig"];
@@ -218,11 +254,14 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
     const existing = (await list(hospitalId)).find((t) => t.hmsTestId === hmsTestId);
     if (existing) throw new LmError("LMS_ALREADY_MAPPED", `That Hospital Setup test is already configured as ${existing.code}.`, 409, { field: "hmsTestId" });
     const wantActive = bool(body.active, "active", false);
-    const content = await buildContent(hospitalId, {}, body, { wantActive });
+    const { content, tplFields } = await buildContent(hospitalId, {}, body, { wantActive });
+    const pricing = cleanPricing(body, {}, tplFields);
     const doc = {
       ...head({ id: idFor(code), type: TYPE, hospitalId, nowIso: now().toISOString(), user }),
       code, hmsTestId, hmsTestName: item.name, ...content, active: wantActive, version: 1,
     };
+    if (pricing.fieldPrices && Object.keys(pricing.fieldPrices).length) doc.fieldPrices = pricing.fieldPrices;
+    if (pricing.minPricePercent !== undefined) doc.minPricePercent = pricing.minPricePercent;
     if (body.source === "starter") doc.source = "starter";      // starter/demo data marker (never changed afterwards)
     try { await store.create(doc); } catch (e) {
       if (e instanceof LmError && e.code === "LMS_DUPLICATE") throw new LmError("LMS_CODE_EXISTS", `Test code ${code} already exists.`, 409, { field: "code" });
@@ -240,7 +279,8 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
     if (body.hmsTestId !== undefined && body.hmsTestId !== current.hmsTestId) throw bad("hmsTestId", "The Hospital Setup link cannot be changed. Deactivate this test and create a new one.");
     if (body.expectedVersion !== undefined && body.expectedVersion !== current.version) throw new LmError("LMS_VERSION_CONFLICT", "The test was changed by someone else. Reload it and try again.", 409);
     const wantActive = body.active !== undefined ? bool(body.active, "active", current.active) : current.active;
-    const content = await buildContent(hospitalId, current, body, { wantActive });
+    const { content, tplFields } = await buildContent(hospitalId, current, body, { wantActive });
+    const pricing = cleanPricing(body, current, tplFields);
     const item = await catalogueItem(hospitalId, current.hmsTestId);
     const changed = !sameJson(content, contentOf(current));
     let bumped = false;
@@ -248,14 +288,49 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
       if (body.expectedVersion !== undefined && d.version !== body.expectedVersion) throw new LmError("LMS_VERSION_CONFLICT", "The test was changed by someone else. Reload it and try again.", 409);
       for (const k of OPTIONAL_KEYS) delete d[k];             // an optional detail that was cleared must disappear
       Object.assign(d, content);
+      // Pricing is NOT versioned content: only an explicit value changes it, and it never bumps `version`.
+      if (pricing.fieldPrices !== undefined) { if (Object.keys(pricing.fieldPrices).length) d.fieldPrices = pricing.fieldPrices; else delete d.fieldPrices; }
+      if (pricing.minPricePercent !== undefined) d.minPricePercent = pricing.minPricePercent;
       d.active = wantActive;
       if (item) d.hmsTestName = item.name;
       if (changed) { d.version += 1; bumped = true; }
       return touch(d, { nowIso: now().toISOString(), user });
     });
     if (bumped) await writeVersion({ hospitalId, user, doc });
-    await audit.record({ hospitalId, user, action: "test.update", target: { type: TYPE, id: code, ref: doc.name }, detail: { version: doc.version, contentChanged: bumped, active: doc.active } });
+    await audit.record({ hospitalId, user, action: "test.update", target: { type: TYPE, id: code, ref: doc.name }, detail: { version: doc.version, contentChanged: bumped, active: doc.active, pricingChanged: pricing.fieldPrices !== undefined || pricing.minPricePercent !== undefined } });
     return doc;
+  };
+
+  /**
+   * One-time helper for the Super Admin: give every test that has NO field prices yet equal field prices that add up exactly to its current
+   * Hospital Setup price (fieldPriceSplit.js), so a hospital can start from "every test is priced by field" and then edit each price.
+   * Never changes a test that already has field prices, never touches the minimum percentage or the Hospital Setup price, starts no new
+   * test version. `dryRun` only reports. Returns { dryRun, priced:[{code,name,fields,total}], skipped:[{code,reason}] }.
+   */
+  const priceAllByField = async ({ hospitalId, user, dryRun = false }) => {
+    const [all, items] = await Promise.all([list(hospitalId), fetchCatalogue(hospitalId)]);
+    const priceOf = new Map((items || []).map((i) => [i.id, Number(i.price)]));
+    const plan = []; const skipped = [];
+    for (const t of all) {
+      if (isObj(t.fieldPrices) && Object.keys(t.fieldPrices).length) { skipped.push({ code: t.code, reason: "already priced by field" }); continue; }
+      if (!t.templateCode || !t.templateVersion) { skipped.push({ code: t.code, reason: "no result template" }); continue; }
+      const whole = priceOf.get(t.hmsTestId);
+      if (!(whole > 0)) { skipped.push({ code: t.code, reason: "no Hospital Setup price" }); continue; }
+      const tv = await templates.getVersion(hospitalId, t.templateCode, t.templateVersion);
+      const codes = tv ? fieldsOf(tv.definition).map((f) => f.code) : [];
+      if (!codes.length) { skipped.push({ code: t.code, reason: "the template has no fields" }); continue; }
+      plan.push({ code: t.code, name: t.name, fields: codes.length, total: whole, fieldPrices: splitEqually(whole, codes) });
+    }
+    const priced = [];
+    for (const p of plan) {
+      if (!dryRun) {
+        try { await update({ hospitalId, user, code: p.code, body: { fieldPrices: p.fieldPrices } }); }
+        catch (e) { skipped.push({ code: p.code, reason: `could not be saved: ${e.message}` }); continue; }
+      }
+      priced.push({ code: p.code, name: p.name, fields: p.fields, total: p.total });
+    }
+    if (!dryRun) await audit.record({ hospitalId, user, action: "tests.price-by-field", target: { type: TYPE, id: "*", ref: "all tests" }, detail: { priced: priced.length, skipped: skipped.length } });
+    return { dryRun: !!dryRun, priced, skipped };
   };
 
   const setActive = async ({ hospitalId, user, code: rawCode, active }) => {
@@ -264,7 +339,7 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
     return update({ hospitalId, user, code: rawCode, body: { active: flag } });
   };
 
-  return { list, get, getVersion, create, update, setActive, resolveForLine, countActiveInCategory, countActiveUsingTemplate, countActiveUsingSampleType, validateFieldConfig, NUMERIC_TYPES };
+  return { list, get, getVersion, create, update, priceAllByField, setActive, resolveForLine, countActiveInCategory, countActiveUsingTemplate, countActiveUsingSampleType, validateFieldConfig, NUMERIC_TYPES };
 };
 
 module.exports = { createTestService, validateFieldConfig };

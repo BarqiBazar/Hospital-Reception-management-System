@@ -3,6 +3,7 @@ import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Tag } from "primereact/tag";
 import { claimApi } from "@/features/healthcard/api/claimApi";
+import { referredByLine, referredByTitle } from "@/features/lm/utils/referredBy";
 
 /**
  * PatientRecordPanel — "who is this patient, and what have they been here for".
@@ -147,6 +148,7 @@ export const PatientRecordPanel = ({ patient, history, loading, bare = false, ex
                   : visits.slice(0, 60).map((v) => {
                     const amt = Number(v.grandTotal ?? v.fee?.total) || 0;
                     const who = v.doctor?.name ? `Dr. ${v.doctor.name}` : (v.emergencyLevel ? `Triage ${v.emergencyLevel}` : "");
+                    const referral = referredByLine(v.referredBy);
                     return (
                       <div key={v._id} className="px-3 py-2 flex items-center gap-2 border-t" style={{ borderColor: "#f1f5f9" }}>
                         <div className="min-w-0 flex-1">
@@ -154,6 +156,7 @@ export const PatientRecordPanel = ({ patient, history, loading, bare = false, ex
                             {v.category?.name || v.opd?.name || "Visit"}
                             {who ? <span className="text-gray-400 font-normal"> · {who}</span> : null}
                           </div>
+                          {referral ? <div className="text-[11px] text-gray-500 truncate" title={referredByTitle(v.referredBy)}>{referral}</div> : null}
                           <div className="text-[11px] text-gray-400">{fmtDate(v.createdAt)}{v.receiptNumber ? ` · ${v.receiptNumber}` : ""}</div>
                         </div>
                         <div className="text-xs font-semibold shrink-0" style={{ color: amt > 0 ? "#111827" : "#16a34a" }}>{amt > 0 ? pkr(amt) : "Free"}</div>
@@ -236,6 +239,7 @@ export const PatientRecordPanel = ({ patient, history, loading, bare = false, ex
                   {[v.doctor?.name ? `Dr. ${v.doctor.name}` : "", v.emergencyLevel ? `Triage ${v.emergencyLevel}` : "",
                     (v.fee?.tests || []).map((t) => t.name).join(", ")].filter(Boolean).join(" · ") || "—"}
                 </div>
+                {v.referredBy ? <div className="text-[11px] text-gray-500 truncate" title={referredByTitle(v.referredBy)}>{referredByLine(v.referredBy)}</div> : null}
               </div>
             )} />
           <Column header="Receipt" style={{ width: "10rem" }}

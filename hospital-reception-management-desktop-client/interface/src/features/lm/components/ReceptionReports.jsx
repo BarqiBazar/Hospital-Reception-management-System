@@ -7,6 +7,7 @@ import { Dialog } from "primereact/dialog";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { orderedByName, orderedByTitle } from "../utils/orderedBy";
+import { referredByText, referredByTitle } from "../utils/referredBy";
 import { lmApi, errorText } from "../api/lmApi";
 import { deskAction, downloadBlob, pdfName } from "../utils/reportHelpers";
 import { PdfViewerDialog } from "./PdfViewerDialog";
@@ -85,7 +86,7 @@ export const ReceptionReports = ({ can }) => {
       {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">No reports match.</div>}
       {rows && rows.length > 0 && (
         <div className="overflow-x-auto"><table className="w-full text-sm border rounded">
-          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Patient</th><th>Order / Token</th><th>Ordered by</th><th>Test</th><th>Group</th><th>Sample collected</th><th>Report date</th><th>Report status</th><th>Approval</th><th /></tr></thead>
+          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Patient</th><th>Order / Token</th><th>Ordered by</th><th>Referred by</th><th>Test</th><th>Group</th><th>Sample collected</th><th>Report date</th><th>Report status</th><th>Approval</th><th /></tr></thead>
           <tbody>
             {rows.map((r) => {
               const act = deskAction(r, can); const key = `${r.transactionId}:${r.lineNo}`;
@@ -94,6 +95,7 @@ export const ReceptionReports = ({ can }) => {
                   <td className="p-2">{r.patient?.name || "Walk-in"}<div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></td>
                   <td className="font-mono">{r.orderNumber}<div className="text-xs text-gray-500">token {r.token ?? "-"}</div></td>
                   <td title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</td>
+                  <td title={referredByTitle(r.referredBy)}>{referredByText(r.referredBy)}</td>
                   <td>{r.testName}
                     {r.attributes && r.attributes.length
                       ? <div className="flex flex-wrap gap-1 mt-1" data-testid="row-attributes">{r.attributes.map((a) => <span key={a.code} className="text-xs px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-100">{a.name}</span>)}</div>

@@ -7,8 +7,10 @@
 
 /** @param {(hospitalId:string)=>Promise<Array<{id:string,name:string,price:number}>>} fetchCatalogue */
 const { LmError } = require("../common/errors");
+const { sumPrices } = require("./fieldPriceSplit");
 
 const MAX_PRICE = 10000000;
+const hasFieldPrices = (t) => !!t.fieldPrices && typeof t.fieldPrices === "object" && Object.keys(t.fieldPrices).length > 0;
 
 /** Shared price check. A price of exactly 0 needs the caller to say so explicitly (`confirmZero: true`). */
 const checkPrice = (price, confirmZero) => {
@@ -36,6 +38,9 @@ const createCatalogueService = ({ fetchCatalogue, tests, updatePrice, addItem, a
     const rounded = checkPrice(price, confirmZero);
     if (typeof id !== "string" || !id || id.length > 200) throw new LmError("LMS_VALIDATION", "Choose a test.", 400, { field: "id" });
     if (!updatePrice) throw new LmError("LMS_UNAVAILABLE", "Price editing is not available.", 503);
+    // A test priced by its fields has no editable total: the total IS the sum of its field prices.
+    const def = tests ? (await tests.list(hospitalId)).find((t) => t.hmsTestId === id) : null;
+    if (def && hasFieldPrices(def)) throw new LmError("LMS_FIELD_PRICED", "This test is priced by its fields, so its total is the sum of the field prices. Change the field prices in Tests > Edit test.", 409, { field: "price" });
     const r = await updatePrice(hospitalId, id, rounded);
     if (audit) await audit.record({ hospitalId, user, action: "catalogue.price", target: { type: "hospital_setup_test", id, ref: r.name }, detail: { from: r.before, to: r.after } });
     return { id, name: r.name, price: r.after };
@@ -50,6 +55,8 @@ const createCatalogueService = ({ fetchCatalogue, tests, updatePrice, addItem, a
         id: i.id, name: i.name, price: i.price, demoPrice: !!i.demoPrice,                    // price: read from Hospital Setup, never stored
         status: !t ? "needs_configuration" : t.active ? "configured" : "configured_inactive",
         testCode: t ? t.code : null,
+        // A test priced by its fields: its total is the SUM of the field prices (read-only on every screen); the map itself is not exposed here.
+        ...(t && hasFieldPrices(t) ? { fieldPriced: true, fieldSum: sumPrices(t.fieldPrices) } : {}),
       };
     });
     const ids = new Set(items.map((i) => i.id));

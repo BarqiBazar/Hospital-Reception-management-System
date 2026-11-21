@@ -34,6 +34,7 @@ const { sha256 } = require("../files/fileStore");
 const { NOOP } = require("../recovery/recoveryService");
 const { isSuperAdmin } = require("../authorization/access");
 const { isTemporary } = require("../recovery/retryPolicy");
+const { referralOf, TYPES: REFERRAL_TYPES } = require("../../utils/referral");
 
 const PUBLISHED = ["published", "viewed", "confirmed"];
 const MAX_ROWS = 200;
@@ -186,7 +187,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const d = describe(order, result, report);
     return {
       transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName || null,
-      orderedBy: creatorOf(order),
+      orderedBy: creatorOf(order), referredBy: referralOf(order),
       patient: order.patient ? { name: order.patient.name, patientRef: order.patient.patientRef } : null,
       lineNo: line.lineNo, testName: line.name, orderStatus: order.status,
       resultStatus: result ? result.status : "none", resultVersion: result ? result.currentVersion : 0,
@@ -697,8 +698,12 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
   /** The attributes ordered on a test line ([{code,name}], never a price); null for a whole-test line. */
   const attributesOf = (line) => (Array.isArray(line.attributes) && line.attributes.length ? line.attributes.map((a) => ({ code: a.code, name: a.name })) : null);
 
-  const deskSearch = async ({ hospitalId, user, orderNumber, patientRef, patientName, token, test, from, to, status, limit = 100 }) => {
+  const deskSearch = async ({ hospitalId, user, orderNumber, patientRef, patientName, token, test, from, to, status, referredBy, referralType, limit = 100 }) => {
     const lim = Math.min(Math.max(1, Number(limit) || 100), MAX_ROWS);
+    // Referral filters: a kind (internal / external / self / none = no referral recorded) and/or text that appears in the doctor or hospital name.
+    const refType = referralType ? String(referralType).trim().toLowerCase() : "";
+    if (refType && refType !== "all" && ![...REFERRAL_TYPES, "none"].includes(refType)) throw new LmError("LMS_BAD_QUERY", "Unknown referral type.", 400);
+    const refQ = referredBy ? String(referredBy).trim().toLowerCase() : "";
     if (status !== undefined && status !== "" && status !== "all" && !DESK_STATUSES.includes(status)) throw new LmError("LMS_BAD_QUERY", "Unknown report status.", 400);
     const fromMs = from ? Date.parse(from) : null; const toMs = to ? Date.parse(to) + 86400000 : null;   // `to` is a whole day, inclusive
     if ((from && Number.isNaN(fromMs)) || (to && Number.isNaN(toMs))) throw new LmError("LMS_BAD_QUERY", "Invalid date.", 400);
@@ -717,6 +722,11 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       if (toMs !== null && orderedMs >= toMs) continue;
       if (nameQ && !String((order.patient && order.patient.name) || "").toLowerCase().includes(nameQ)) continue;
       if (token && String(order.hmsTokenNumber) !== String(token).trim()) continue;
+      if (refType || refQ) {
+        const ref = referralOf(order);
+        if (refType && refType !== "all" && (refType === "none" ? ref !== null : !ref || ref.type !== refType)) continue;
+        if (refQ && !(ref && [ref.doctorName, ref.hospitalName].some((x) => x && x.toLowerCase().includes(refQ)))) continue;
+      }
       for (const line of order.tests) {
         if (testQ && !String(line.name).toLowerCase().includes(testQ)) continue;
         const result = await getResultHead(hospitalId, order.hmsTransactionId, line.lineNo);
@@ -740,7 +750,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
           reportDate = (result && result.submittedAt) || null;
         }
         out.push({
-          transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, orderedAt: order.orderedAt, orderedBy: creatorOf(order),
+          transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, orderedAt: order.orderedAt, orderedBy: creatorOf(order), referredBy: referralOf(order),
           patient: order.patient ? { name: order.patient.name, patientRef: order.patient.patientRef } : null,
           lineNo: line.lineNo, testName: line.name, group: chain[0] ? chain[0].name : "", subgroup: chain.length > 1 ? chain.slice(1).map((c) => c.name).join(" > ") : "",
           attributes: attributesOf(line),
@@ -787,7 +797,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const chain = []; const byCode = new Map(cats.map((c) => [c.code, c])); const seen = new Set();
     for (let cur = def && def.categoryCode ? byCode.get(def.categoryCode) : null; cur && !seen.has(cur.code); cur = cur.parentCode ? byCode.get(cur.parentCode) : null) { seen.add(cur.code); chain.unshift(cur); }
     return {
-      order: { transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName || null, orderedAt: order.orderedAt, orderedBy: creatorOf(order), orderStatus: order.status, patient: order.patient || null },
+      order: { transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName || null, orderedAt: order.orderedAt, orderedBy: creatorOf(order), referredBy: referralOf(order), orderStatus: order.status, patient: order.patient || null },
       line: { lineNo: line.lineNo, testName: line.name, group: chain[0] ? chain[0].name : "", subgroup: chain.length > 1 ? chain.slice(1).map((c) => c.name).join(" > ") : "", attributes: attributesOf(line) },
       status: { key: st.key, label: DESK_LABELS[st.key], approval: st.approval, final: st.final, canDownload: st.canDownload, stage: d.stage },
       approval: report && !d.outdated && report.status !== "revoked" ? report.approval || null : null,

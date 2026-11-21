@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { orderedByName, orderedByTitle } from "../utils/orderedBy";
+import { referredByText, referredByTitle } from "../utils/referredBy";
 import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
 import { InputText } from "primereact/inputtext";
@@ -106,7 +107,7 @@ export const ReportsWorklist = ({ can }) => {
       {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">Nothing here.</div>}
       {rows && rows.length > 0 && (
         <table className="w-full text-sm border rounded">
-          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Order</th><th>Patient</th><th>Ordered by</th><th>Test</th><th>Result</th><th>Report</th><th /></tr></thead>
+          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Order</th><th>Patient</th><th>Ordered by</th><th>Referred by</th><th>Test</th><th>Result</th><th>Report</th><th /></tr></thead>
           <tbody>
             {rows.map((r) => {
               const st = STAGES[r.stage] || { label: r.stage, severity: "info" };
@@ -115,6 +116,7 @@ export const ReportsWorklist = ({ can }) => {
                   <td className="p-2 font-mono">{r.orderNumber}<div className="text-xs text-gray-500">token {r.token ?? "-"}</div></td>
                   <td>{r.patient?.name || "Walk-in"}<div className="text-xs text-gray-500">{r.patient?.patientRef || ""}</div></td>
                   <td title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</td>
+                  <td title={referredByTitle(r.referredBy)}>{referredByText(r.referredBy)}</td>
                   <td>{r.testName}</td>
                   <td>v{r.resultVersion}{r.correctionOpen ? <div className="text-xs text-amber-700">correction open</div> : null}</td>
                   <td>

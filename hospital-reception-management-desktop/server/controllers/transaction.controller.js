@@ -16,6 +16,7 @@ const eventBus = require("../utils/eventBus");
 const rollup = require("../utils/rollup");
 const { appendAudit } = require("../utils/audit");
 const { syncOrderSafe, inactiveTestsSafe, attributePricingSafe } = require("../lm");
+const { normalizeReferral, ReferralError } = require("../utils/referral");
 
 /**
  * RAISE THE CLAIM for a visit a card scheme owes for (or that the patient fronted against an inactive
@@ -98,6 +99,9 @@ const createTransaction = async (req, res) => {
     category = null, // { id, name, code, billingType } snapshot
     opd = null, // { id, name } snapshot
     doctor = null, // { id, name, specialization } snapshot
+    // Laboratory only: who referred the patient — { type: internal|external|self, doctorId | hospitalName, doctorName }.
+    // Validated and snapshotted by utils/referral; ignored on every other desk. Never affects pricing.
+    referredBy = null,
     fee = {}, // { base, tests[], discount, total }
     // The AMOUNT is never read from the request — the server prices the visit from its own settings
     // (see computeBill / settle). The desk may only say HOW the patient handed over their share:
@@ -173,6 +177,25 @@ const createTransaction = async (req, res) => {
     // Desk code first (that is how assignments are expressed now), OPD id for legacy assignments.
     if (!isOpdAllowed(req.user, opd?.id, category?.code)) {
       return res.status(403).json({ message: "You are not assigned to this OPD desk. Choose one of your assigned OPDs." });
+    }
+
+    // ---- Laboratory "Referred by". Checked up front, before anything is priced or numbered, so a bad referral
+    // never consumes a receipt number. An internal referral is matched against THIS hospital's doctor records (the
+    // name on the order comes from that record); an external one is the desk's own text and creates nothing.
+    let referral = null;
+    if (category?.code === "laboratory") {
+      try {
+        referral = await normalizeReferral(referredBy, {
+          findDoctor: async (doctorId) => {
+            const { dbDoctors } = require("../db/config");
+            const r = await dbDoctors.query("doctors/byUserIdAndId", { key: [adminId, doctorId], include_docs: true });
+            return r.rows.length ? r.rows[0].doc : null;
+          },
+        });
+      } catch (e) {
+        if (e instanceof ReferralError) return res.status(400).json({ message: e.message, code: e.code });
+        throw e;
+      }
     }
 
     // ---- Resolve patient snapshot (walk-in supported). Snapshot the fields the Out-Door Patient
@@ -311,6 +334,8 @@ const createTransaction = async (req, res) => {
       category,
       opd,
       doctor,
+      // Laboratory referral (internal doctor / external hospital and doctor / self). Absent = not recorded.
+      ...(referral ? { referredBy: referral } : {}),
       // `programme` is what a card scheme OWES the hospital; `collected` is money actually taken at
       // the desk. A mixed bill (scheme-covered tests + one charged exception) keeps both, so reports
       // never have to guess from a single payment method.

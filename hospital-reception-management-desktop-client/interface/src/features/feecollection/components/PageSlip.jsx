@@ -3,6 +3,7 @@ import { AJK_HEALTH_LOGO, AJK_STATE_LOGO } from "@/assets/ajkLogos";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { submissionSummary } from "@/utils/submissionSummary";
 import { testLabel } from "@/utils/testLabel";
+import { referredByText } from "@/features/lm/utils/referredBy";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 
 /**
@@ -211,7 +212,9 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
                 {row2("Total charges", m(pay.totalCharges), "Discount", m(pay.discount))}
                 {row2("Net payable", m(pay.netPayable), "Amount paid", m(pay.amountPaid))}
                 {row2("Remaining", m(pay.outstanding), "Payment status", PAYMENT_LABELS[pay.status] || pay.status)}
-                {row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referring doctor", t.doctor?.name || "")}
+                {t.referredBy
+                  ? row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referred by", referredByText(t.referredBy))
+                  : row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referring doctor", t.doctor?.name || "")}
               </tbody></table>
             );
           })()}

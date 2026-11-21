@@ -3,7 +3,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPriceTree, filterTests, hasPrice, joinTests, missingPrice, parsePrice, pathOf, pkr, unconfigured } from "../src/features/lm/utils/priceListHelpers.js";
+import { buildPriceTree, filterTests, hasPrice, joinTests, missingPrice, parsePrice, pathOf, pkr, rowHasPrice, unconfigured } from "../src/features/lm/utils/priceListHelpers.js";
 
 const CATS = [
   { code: "HEM", name: "Hematology", parentCode: "", active: true },
@@ -65,6 +65,24 @@ test("a changed price flows into the tree; filters hide empty categories", () =>
   assert.equal(buildPriceTree(CATS, changed).nodes.find((n) => n.code === "HEM").total, 1000);
   const t = buildPriceTree(CATS, rows, { query: "lft" });
   assert.deepEqual(t.nodes.map((n) => n.code), ["BIO"]);
+});
+
+test("a test priced BY FIELD: its total is the exact sum of its field prices, whatever the old Hospital Setup price was", () => {
+  const priced = joinTests([
+    { code: "CBC", name: "CBC", hmsTestId: "a", categoryCode: "HEM", active: true, fieldPrices: { HGB: 66.67, RBC: 66.67, WBC: 66.66 } },       // Hospital Setup price 800 is stale
+    { code: "PT", name: "PT", hmsTestId: "c", categoryCode: "HEM-COAG", active: true, fieldPrices: { A: 0, B: 0 } },                           // deliberately free
+    { code: "LFT", name: "LFT", hmsTestId: "d", categoryCode: "BIO", active: true },
+  ], CAT);
+  const cbc = priced.find((r) => r.code === "CBC"); const pt = priced.find((r) => r.code === "PT"); const lft = priced.find((r) => r.code === "LFT");
+  assert.deepEqual([cbc.fieldPriced, cbc.fieldSum, cbc.price, cbc.wholePrice], [true, 200, 200, 800]);
+  assert.deepEqual([pt.fieldPriced, pt.price, rowHasPrice(pt)], [true, 0, true], "all-zero field prices are a price (free on purpose), never 'No price set'");
+  assert.deepEqual([lft.fieldPriced, lft.fieldSum, lft.price], [false, null, 1200], "an unpriced-by-field test keeps its Hospital Setup price");
+  assert.deepEqual(missingPrice(priced).map((t) => t.code), []);                                    // PT has Hospital Setup price 0 but is priced by field
+  assert.deepEqual(filterTests(priced, CATS, { status: "noprice" }), []);
+  const tree = buildPriceTree(CATS, priced);
+  assert.equal(tree.nodes.find((n) => n.code === "HEM").ownTotal, 200, "the Price-list total uses the field sum, not 800");
+  // a field-priced test whose Hospital Setup item is missing still has no price to show
+  assert.equal(joinTests([{ code: "X", hmsTestId: "zz", fieldPrices: { A: 5 } }], CAT)[0].price, null);
 });
 
 test("category paths and unconfigured Hospital Setup items", () => {

@@ -23,11 +23,10 @@ let s; let server; let base;
 
 before(async () => {
   s = await setup();
-  // tx-2: Test Alpha ordered for ONE attribute (WBC -> field D); Test Beta as a whole test. Alpha has a second attribute that is NOT ordered.
-  await s.attributes.create({ ...ctx, testCode: "TA", body: { code: "WBC", name: "WBC count", price: 50, fieldCodes: ["D"] } });
-  await s.attributes.create({ ...ctx, testCode: "TA", body: { code: "HB", name: "Hemoglobin", price: 100, fieldCodes: ["N"] } });
+  // tx-2: Test Alpha ordered for ONE priced field (D "Dec"); Test Beta as a whole test. Alpha has a second priced field (N) that is NOT ordered.
+  await s.tests.update({ ...ctx, code: "TA", body: { fieldPrices: { D: 50, N: 100 } } });
   await s.orders.syncFromTransaction(tx({ _id: "tx-2", orderNumber: "R-2002", tokenNumber: 11, patient_name: "Ayesha Khan", patient_ref: "P-0042", fee: { tests: [
-    { id: "alpha", name: "Test Alpha", price: 50, attributes: [{ id: "TA:WBC", code: "WBC", name: "WBC count", price: 50 }] },
+    { id: "alpha", name: "Test Alpha", price: 50, attributes: [{ id: "TA:D", code: "D", name: "Dec", price: 50 }] },
     { id: "beta", name: "Test Beta", price: 2 }] } }));
   const app = express();
   app.use(express.json());
@@ -70,7 +69,7 @@ test("search: every test line with its ordered attributes (names only), status a
   const all = (await call("GET", "/reports/admin/search", "superadmin")).json.rows.filter((r) => r.orderNumber === "R-2002");
   assert.equal(all.length, 2);
   const alpha = all.find((r) => r.testName === "Test Alpha"); const beta = all.find((r) => r.testName === "Test Beta");
-  assert.deepEqual(alpha.attributes, [{ code: "WBC", name: "WBC count" }]);
+  assert.deepEqual(alpha.attributes, [{ code: "D", name: "Dec" }]);
   assert.equal(JSON.stringify(alpha).includes("price"), false, "no price reaches the report list");
   assert.equal(beta.attributes, null);
   assert.equal(alpha.status, "pending");
@@ -94,9 +93,9 @@ test("detail: only the ORDERED attribute's result field, with its unit, referenc
   const r = await call("GET", "/reports/admin/tx-2/1", "superadmin");
   assert.equal(r.status, 200);
   assert.equal(r.json.order.patient.name, "Ayesha Khan"); assert.equal(r.json.order.token, 11); assert.equal(r.json.order.orderNumber, "R-2002");
-  assert.deepEqual(r.json.line.attributes, [{ code: "WBC", name: "WBC count" }]);
+  assert.deepEqual(r.json.line.attributes, [{ code: "D", name: "Dec" }]);
   const rows = r.json.result.rows.filter((x) => x.label);
-  assert.deepEqual(rows.map((x) => x.label), ["Dec"]);                       // N, DD (the HB attribute's and unrelated fields) are absent
+  assert.deepEqual(rows.map((x) => x.label), ["Dec"]);                       // N (priced but not ordered) and DD (unrelated) are absent
   assert.equal(rows[0].value, "3.5"); assert.equal(rows[0].unit, "u"); assert.ok(rows[0].range, "the configured reference range is shown");
   assert.equal(r.json.status.key, "pending_approval");
   assert.equal(JSON.stringify(r.json).includes("price"), false);

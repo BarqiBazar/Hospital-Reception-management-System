@@ -9,6 +9,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../api/lmApi";
 import { OrderDetailDialog } from "./OrderDetailDialog";
 import { orderedByName, orderedByRole, accountCodeOf, orderedByTitle } from "../utils/orderedBy";
+import { referredByText, referredByTitle } from "../utils/referredBy";
 
 const STATUS_OPTIONS = [
   { label: "All orders", value: "" },
@@ -116,6 +117,7 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
         <Column header="Patient" body={patientBody} />
         <Column header="Assigned tests" body={testsBody} />
         <Column header="Ordered by" body={orderedByBody} style={{ width: "12rem" }} />
+        <Column header="Referred by" body={(o) => <span title={referredByTitle(o.referredBy)}>{referredByText(o.referredBy)}</span>} style={{ width: "13rem" }} />
         <Column header="Ordered" body={(o) => fmt(o.orderedAt)} style={{ width: "13rem" }} />
         <Column header="Status" body={statusBody} style={{ width: "11rem" }} />
       </DataTable>

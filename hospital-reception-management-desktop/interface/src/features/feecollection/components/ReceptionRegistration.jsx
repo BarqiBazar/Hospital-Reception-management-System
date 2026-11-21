@@ -31,6 +31,8 @@ import { LabTestPicker } from "@/features/lm/components/LabTestPicker";
 import { AttributeChargeSummary } from "@/features/lm/components/AttributeChargeSummary";
 import { chargeForRow, chargeOfLine, snapshotOf } from "@/features/lm/utils/labCharge";
 import { lmApi } from "@/features/lm/api/lmApi";
+import { useDoctor } from "@/features/doctors/hooks/useDoctor";
+import { REFERRAL_TYPES, EMPTY_REFERRAL, referralMissing, buildReferralPayload, previewReferral } from "@/features/lm/utils/referredBy";
 import { rowsOrFallback } from "@/features/lm/utils/registrationCatalogue";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { PatientRecordPanel } from "./PatientRecordPanel";
@@ -68,6 +70,8 @@ const emptyForm = {
   // What the desk found on the card today: "" (not answered yet) | "active" | "inactive".
   cardStatus: "",
   specialtyName: "", doctorName: "", level: "", tests: [], attrs: {},   // attrs: { [test name]: [attribute id] } for tests priced by attribute
+  // Laboratory "Referred By": walk-in / self until the desk says otherwise (see features/lm/utils/referredBy).
+  ...EMPTY_REFERRAL,
   // How the patient hands over their share, and the slip/transfer reference for a non-cash one.
   tender: "cash", paymentRef: "",
   // Emergency extras (arrival time is the token's save time — no manual picker)
@@ -173,6 +177,16 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const [catalogueTick, setCatalogueTick] = useState(0);        // bumped when the shared laboratory configuration changes (here or on another computer)
   useLiveRefresh("lm-config", () => setCatalogueTick((t) => t + 1));
   const [testSearch, setTestSearch] = useState("");
+  // The hospital's own doctors, for "Referred By -> Internal Hospital". Only the Laboratory desk needs them.
+  const { getAllDoctors } = useDoctor();
+  const [refDoctors, setRefDoctors] = useState([]);
+  useEffect(() => {
+    if (!isLaboratory) return undefined;
+    let alive = true;
+    getAllDoctors(0, 500, "name", 1, "").then((d) => { if (alive) setRefDoctors((d?.doctors || []).filter((x) => x.status !== "inactive")); }).catch(() => {});
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLaboratory]);
   // The laboratory catalogue (groups, subgroups, codes, active state) is read live from Laboratory Configuration; reloaded whenever the
   // Hospital Setup test list changes. If it cannot be loaded the picker falls back to the flat Hospital Setup list.
   useEffect(() => {
@@ -336,7 +350,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     const { [name]: _dropped, ...restAttrs } = form.attrs || {};
     set({ tests: has ? form.tests.filter((x) => x !== name) : [...(form.tests || []), name], attrs: has ? restAttrs : (form.attrs || {}) });
   };
-  // Tick / untick attributes of a test: the test is part of the order while at least one of its attributes is ticked.
+  // Tick / untick the fields (attributes) of a test: the test is part of the order while at least one of its fields is ticked. The picker
+  // ticks ALL of them when the test is picked (allAttributeIds), so by default the whole test is billed and fields are unticked as needed.
   const setAttrs = (name, ids) => {
     const has = (form.tests || []).includes(name);
     const tests = ids.length ? (has ? form.tests : [...(form.tests || []), name]) : (form.tests || []).filter((x) => x !== name);
@@ -405,7 +420,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   if (needsCardStatus && !form.cardStatus) missing.push("whether the card is active");
   if (isSpecialist && !form.specialtyName) missing.push("a specialty");
   if (isLaboratory && selectedTests.length === 0) missing.push("at least one test");
-  if (isLaboratory && selectedTests.some((t) => pickerRows.find((r) => r.name === t.name)?.pricing === "attributes" && !(t.attributeIds || []).length)) missing.push("at least one attribute for each attribute-priced test");
+  if (isLaboratory) missing.push(...referralMissing(form));
+  if (isLaboratory && selectedTests.some((t) => pickerRows.find((r) => r.name === t.name)?.pricing === "attributes" && !(t.attributeIds || []).length)) missing.push("at least one field for each test billed by field");
   if (isEmergency && !form.level) missing.push("triage level");
   if (!phoneOk) missing.push("a valid phone (or clear it)");
   const canSubmit = !patientBusy && !feeBusy && missing.length === 0;
@@ -431,6 +447,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     setExisting(p);
     setForm((f) => ({
       ...f,
+      ...EMPTY_REFERRAL,   // a referral belongs to ONE visit: a newly picked patient starts as walk-in / self
       name: p.name || "", father: p.fatherHusbandName || "", cnic: p.cnic || "", gender: p.gender || "",
       age: p.age ?? null, dob: p.dob ? new Date(p.dob) : null, phone: p.phone || "",
       district: p.location?.district || "",
@@ -526,6 +543,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       category: buildCategory(),
       opd: deskOpd ? { id: deskOpd._id, name: deskOpd.name } : null,
       doctor: isSpecialist && form.doctorName.trim() ? { name: form.doctorName.trim() } : null,
+      // Laboratory only: who referred the patient. The server re-checks it (an internal doctor must be on this hospital's list).
+      ...(isLaboratory ? { referredBy: buildReferralPayload(form) } : {}),
       fee: {
         base: isLaboratory ? 0 : baseAmount,
         tests: isLaboratory ? selectedTests : [],
@@ -727,6 +746,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     patient_ref: existing?.patient_id || "", tokenNumber: null,
     category: buildCategory(), opd: { name: deskOpd?.name || desk.opdName },
     doctor: isSpecialist && pForm.doctorName ? { name: pForm.doctorName } : null,
+    ...(isLaboratory ? { referredBy: previewReferral(pForm, refDoctors) } : {}),
     emergencyLevel: isEmergency ? pForm.level : null,
     fee: { base: isLaboratory ? 0 : baseAmount, tests: isLaboratory ? selectedTests : [], discount: feeDiscount, total: fee },
     paymentMethod, paymentStatus,
@@ -736,7 +756,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     } : {}),
     grandTotal: fee, createdAt: new Date().toISOString(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [pForm, ageMode, needsCard, existing, deskOpd, desk, isSpecialist, isEmergency, isLaboratory, fee, baseAmount, feeDiscount, paymentMethod, paymentStatus, testsTotal]);
+  }), [pForm, ageMode, needsCard, existing, deskOpd, desk, isSpecialist, isEmergency, isLaboratory, fee, baseAmount, feeDiscount, paymentMethod, paymentStatus, testsTotal, refDoctors]);
   const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
   const submitLabel = (searchOnly ? "Collect & Print " : (existing ? "Update & Print " : "Register & Print "))
     + (isEmergency ? "Sheet" : isLaboratory ? "Lab Receipt" : "Ticket");
@@ -1333,6 +1353,55 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                 </div>
               )}
 
+              {/* LABORATORY — REFERRED BY. Optional: it opens on Walk-in / Self. An Internal referral is one of this
+                  hospital's own doctors; an External one is typed by the desk (the other hospital needs no account here
+                  and nothing is created for it). Saved with the visit and the laboratory order; never affects the bill. */}
+              {isLaboratory && (
+                <div className={`flex flex-col gap-1.5 ${fFull}`}>
+                  <label className={label}>Referred By</label>
+                  <SelectButton value={form.refType} options={REFERRAL_TYPES} optionLabel="label" optionValue="value" allowEmpty={false} aria-label="Referral source"
+                    onChange={(e) => e.value && set({ refType: e.value })}
+                    pt={{ root: { className: "flex w-full" }, button: { className: "flex-1 justify-center py-2.5 px-1 text-sm whitespace-nowrap" } }} />
+                  {form.refType === "internal" && (
+                    <Dropdown value={form.refDoctorId || null} options={refDoctors} optionValue="_id" optionLabel="name" filter filterPlaceholder="Search doctor"
+                      onChange={(e) => set({ refDoctorId: e.value || "" })} placeholder="Select the referring doctor" className="w-full" style={bigInput} aria-label="Referring doctor"
+                      emptyMessage="No doctors are set up for this hospital. Use External Hospital or Walk-in / Self."
+                      emptyFilterMessage="No doctor matches"
+                      itemTemplate={(d) => <span>{d.name}{d.specialization ? <span className="text-gray-500"> — {d.specialization}</span> : null}</span>}
+                      valueTemplate={(d, props) => (d ? <span>{d.name}{d.specialization ? <span className="text-gray-500"> — {d.specialization}</span> : null}</span> : <span>{props.placeholder}</span>)} />
+                  )}
+                  {form.refType === "external" && (
+                    <>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs text-gray-500">Referred from (choose one or both):</span>
+                        <SelectButton multiple aria-label="External referral details"
+                          value={[...(form.refHospitalOn ? ["hospital"] : []), ...(form.refDoctorOn ? ["doctor"] : [])]}
+                          options={[{ label: "Hospital", value: "hospital" }, { label: "Doctor", value: "doctor" }]} optionLabel="label" optionValue="value"
+                          onChange={(e) => {
+                            const v = e.value || [];
+                            const hospitalOn = v.includes("hospital"); const doctorOn = v.includes("doctor");
+                            // Switching a part off drops what was typed under it, so nothing hidden is ever saved.
+                            set({ refHospitalOn: hospitalOn, refDoctorOn: doctorOn, ...(hospitalOn ? {} : { refHospital: "" }), ...(doctorOn ? {} : { refDoctorName: "" }) });
+                          }}
+                          pt={{ button: { className: "py-1.5 px-4 text-sm" } }} />
+                      </div>
+                      {(form.refHospitalOn || form.refDoctorOn) && (
+                        <div className="grid grid-cols-2 gap-3">
+                          {form.refHospitalOn && (
+                            <InputText value={form.refHospital} onChange={(e) => set({ refHospital: e.target.value })} maxLength={150} autoFocus
+                              placeholder="Referring hospital name" aria-label="Referring hospital name" className="w-full" style={bigInput} />
+                          )}
+                          {form.refDoctorOn && (
+                            <InputText value={form.refDoctorName} onChange={(e) => set({ refDoctorName: e.target.value })} maxLength={120} autoFocus={!form.refHospitalOn}
+                              placeholder="Referring doctor name" aria-label="Referring doctor name" className="w-full" style={bigInput} />
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
               {isEmergency && (
                 <>
                   {/* Both hold several side-by-side options, so they get two grid cells. */}
@@ -1615,7 +1684,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                   {selectedTests.length > 0 && (
                     <div className="rounded-lg border overflow-hidden mt-2" style={{ borderColor: "#cbd5e1" }}>
                       <table className="w-full text-sm">
-                        <thead><tr className="text-left text-xs text-gray-500" style={{ background: "#f8fafc" }}><th className="px-3 py-1">Selected test / attribute</th><th>Group</th><th>Subgroup</th><th className="text-right">Price</th><th /></tr></thead>
+                        <thead><tr className="text-left text-xs text-gray-500" style={{ background: "#f8fafc" }}><th className="px-3 py-1">Selected test / field</th><th>Group</th><th>Subgroup</th><th className="text-right">Price</th><th /></tr></thead>
                         <tbody>
                           {selectedTests.map((x) => {
                             const meta = pickerRows.find((r) => r.name === x.name) || {};
@@ -1628,7 +1697,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                               <tr key={a.id} style={{ background: "#fafcff" }}>
                                 <td className="pl-8 py-0.5 text-xs text-gray-600" colSpan={3}>↳ {a.name}</td>
                                 <td className="text-right text-xs text-gray-600">{pkr(a.price)}</td>
-                                <td className="text-right pr-2"><button type="button" title="Remove attribute" aria-label={`Remove ${a.name} from ${x.name}`} onClick={() => setAttrs(x.name, x.attributeIds.filter((id) => id !== a.id))}><i className="pi pi-times text-xs text-gray-400" /></button></td>
+                                <td className="text-right pr-2"><button type="button" title="Untick this field" aria-label={`Remove ${a.name} from ${x.name}`} onClick={() => setAttrs(x.name, x.attributeIds.filter((id) => id !== a.id))}><i className="pi pi-times text-xs text-gray-400" /></button></td>
                               </tr>))}
                             {x.pricing && (
                               <tr style={{ background: "#fafcff" }}><td colSpan={5} className="px-3 pb-2"><AttributeChargeSummary charge={chargeOfLine(x)} showAttributes={false} /></td></tr>

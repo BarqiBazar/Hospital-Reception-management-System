@@ -7,11 +7,16 @@ const { chargeFor, testPrices, parsePercent, percentOf } = require("../../utils/
 const { createRegistrationCatalogue } = require("../../lm/catalogue/registrationCatalogue");
 
 const fails = (fn, code) => assert.rejects(fn, (e) => e.code === code, `expected ${code}`);
-const mkAttr = (s, test, code, price, fieldCodes = ["N"]) => s.attributes.create({ ...ctx, testCode: test, body: { code, name: `Attr ${code}`, price, fieldCodes } });
+/** Set the field prices of a test (one update of the test, as the Tests screen does it). */
+const price = (s, code, fieldPrices) => s.tests.update({ ...ctx, code, body: { fieldPrices } });
 
-/** A CBC-like test: ten attributes whose active prices add up to exactly 1,000. */
+/** A CBC-like test: ten priced fields whose prices add up to exactly 1,000. A field IS an attribute (code = field code). */
 const TEN = [["A1", 150], ["A2", 150], ["A3", 100], ["A4", 100], ["A5", 100], ["A6", 100], ["A7", 100], ["A8", 100], ["A9", 50], ["A10", 50]];
-const ten = async (s, testCode = "TA") => { for (const [c, p] of TEN) await mkAttr(s, testCode, c, p); };
+const TEN_TEMPLATE = { sections: [{ code: "S", title: "Ten", fields: TEN.map(([code]) => ({ code, label: `Attr ${code}`, type: "text", required: false })) }] };
+const ten = async (s, testCode = "TA", prices = TEN) => {
+  if (!(await s.templates.get(H, "TEN"))) await s.templates.create({ ...ctx, body: { code: "TEN", name: "Ten fields", definition: TEN_TEMPLATE } });
+  await s.tests.update({ ...ctx, code: testCode, body: { templateCode: "TEN", fieldConfig: {}, fieldPrices: Object.fromEntries(prices) } });
+};
 const attrs = (prices) => prices.map((p, i) => ({ id: `T:${i}`, price: p }));
 
 test("the worked example: full price 1,000 at 40% gives minimum 400; selections of 250/400/600/1,000 charge 400/400/600/1,000", () => {
@@ -62,19 +67,19 @@ test("nothing chosen is never charged; unknown attributes are reported; duplicat
 test("admin can set and update the percentage; summary shows full price, percentage and minimum price", async () => {
   const s = await setup();
   try {
-    await ten(s);
+    await ten(s); const v0 = (await s.tests.get(H, "TA")).version;
     const before = await s.attributes.pricingSummary(H, "TA");
     assert.deepEqual([before.minPricePercent, before.fullPrice, before.minPrice, before.activeAttributes], [0, 1000, 0, 10]);
     const at40 = await s.attributes.setMinPercent({ ...ctx, testCode: "TA", percent: 40 });
     assert.deepEqual([at40.minPricePercent, at40.fullPrice, at40.minPrice], [40, 1000, 400]);
     const at50 = await s.attributes.setMinPercent({ ...ctx, testCode: "TA", percent: "50" });
     assert.deepEqual([at50.minPricePercent, at50.minPrice], [50, 500]);
-    // an inactive attribute leaves the full price (and so the minimum)
-    await s.attributes.update({ ...ctx, testCode: "TA", code: "A1", body: { active: false } });
+    // a field whose price is cleared leaves the full price (and so the minimum)
+    await price(s, "TA", Object.fromEntries(TEN.filter(([c]) => c !== "A1")));
     const after = await s.attributes.pricingSummary(H, "TA");
     assert.deepEqual([after.fullPrice, after.minPrice, after.activeAttributes], [850, 425, 9]);
-    // changing the percentage is not a laboratory content change: no new test version
-    assert.equal((await s.tests.get(H, "TA")).version, 1);
+    // changing the percentage or a price is not a laboratory content change: no new test version
+    assert.equal((await s.tests.get(H, "TA")).version, v0);
   } finally { await s.cleanup(); }
 });
 
@@ -123,10 +128,10 @@ test("the minimum is worked out PER TEST, never against the combined price of th
   const s = await setup();
   try {
     await ten(s, "TA"); await s.attributes.setMinPercent({ ...ctx, testCode: "TA", percent: 40 });         // Alpha: full 1,000, minimum 400
-    for (const [c, p] of [["B1", 100], ["B2", 100], ["B3", 100], ["B4", 100]]) await mkAttr(s, "TB", c, p);   // Beta: full 400
+    await ten(s, "TB", [["A1", 100], ["A2", 100], ["A3", 100], ["A4", 100]]);                                 // Beta: full 400
     await s.attributes.setMinPercent({ ...ctx, testCode: "TB", percent: 50 });                               // Beta minimum 200
     const pricing = await s.attributes.pricingByHmsTest(H);
-    const out = bill(pricing, ["Test Alpha", "Test Beta", "Test Gamma"], { "test alpha": ["TA:A1"], "test beta": ["TB:B1", "TB:B2", "TB:B3"] });
+    const out = bill(pricing, ["Test Alpha", "Test Beta", "Test Gamma"], { "test alpha": ["TA:A1"], "test beta": ["TB:A1", "TB:A2", "TB:A3"] });
     assert.equal(out.errors.length, 0);
     const [a, b, g] = out.fee.tests;
     assert.deepEqual([a.price, a.pricing.minimumApplied], [400, true]);       // 150 -> Alpha's own 400
@@ -145,7 +150,7 @@ test("changing prices or the percentage later never touches a bill already made;
     const first = bill(await s.attributes.pricingByHmsTest(H), ["Test Alpha"], { "test alpha": ["TA:A1"] });
     const stored = JSON.parse(JSON.stringify(first.fee));                         // what the transaction keeps
     await s.attributes.setMinPercent({ ...ctx, testCode: "TA", percent: 60 });
-    await s.attributes.update({ ...ctx, testCode: "TA", code: "A1", body: { price: 999 } });
+    await price(s, "TA", Object.fromEntries(TEN.map(([c, p]) => [c, c === "A1" ? 999 : p])));
     assert.deepEqual(stored, first.fee);                                          // a stored snapshot is plain data: nothing recomputes it
     assert.equal(stored.tests[0].price, 400); assert.equal(stored.tests[0].pricing.minPercent, 40); assert.equal(stored.tests[0].attributes[0].price, 150);
     const second = bill(await s.attributes.pricingByHmsTest(H), ["Test Alpha"], { "test alpha": ["TA:A1"] });

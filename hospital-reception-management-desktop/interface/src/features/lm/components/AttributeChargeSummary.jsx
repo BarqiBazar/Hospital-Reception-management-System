@@ -14,12 +14,12 @@ export const AttributeChargeSummary = ({ charge, attributes, showAttributes = tr
   return (
     <div className="acs" data-testid="charge-summary" role="group" aria-label="How the price of this test is calculated">
       {showAttributes && (
-        <ul className="acs-attrs" aria-label="Selected attributes">
+        <ul className="acs-attrs" aria-label="Selected fields">
           {lines.map((a) => <li key={a.id}><span>{a.name}</span><span className="acs-money">{pkr(a.price)}</span></li>)}
         </ul>
       )}
       <dl className="acs-sum">
-        <div><dt>Selected attributes total</dt><dd data-testid="acs-selected">{pkr(charge.selectedTotal)}</dd></div>
+        <div><dt>Selected fields total</dt><dd data-testid="acs-selected">{pkr(charge.selectedTotal)}</dd></div>
         <div><dt>Full test price</dt><dd data-testid="acs-full">{pkr(charge.fullPrice)}</dd></div>
         <div><dt>Minimum percentage</dt><dd data-testid="acs-percent">{charge.minPercent}%</dd></div>
         <div><dt>Minimum payable price</dt><dd data-testid="acs-min">{pkr(charge.minPrice)}</dd></div>
@@ -27,7 +27,7 @@ export const AttributeChargeSummary = ({ charge, attributes, showAttributes = tr
       </dl>
       {charge.minimumApplied && (
         <p className="acs-note" data-testid="acs-note" role="status">
-          The selected attributes cost less than the minimum, so the minimum price ({charge.minPercent}% of the full test price) is charged automatically.
+          The selected fields cost less than the minimum, so the minimum price ({charge.minPercent}% of the full test price) is charged automatically.
         </p>
       )}
     </div>

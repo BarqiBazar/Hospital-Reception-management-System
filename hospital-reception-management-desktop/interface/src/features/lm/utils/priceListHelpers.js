@@ -3,6 +3,7 @@
  * join, filter, total and format what the server returns. Currency is PKR.
  */
 import { flattenTree, descendantsOf } from "./categoryTree.js";
+import { testPrices } from "./labCharge.js";
 
 export const pkr = (n) => `PKR ${Number(n || 0).toLocaleString("en-PK", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 export const hasPrice = (price) => Number(price) > 0;
@@ -18,11 +19,25 @@ export const parsePrice = (text) => {
   return { ok: true, value, zero: value === 0 };
 };
 
-/** Tests joined with their Hospital Setup price: `price` is null when the Hospital Setup test is missing. */
+/**
+ * Tests joined with their Hospital Setup price: `price` is null when the Hospital Setup test is missing.
+ * A test priced BY FIELD (it has `fieldPrices`) has no price of its own: its total IS the sum of its field prices, so `price` is that sum
+ * (`fieldSum`, exact in paisa), `fieldPriced` is true and the Hospital Setup price stays available as `wholePrice` (it is not used for billing).
+ */
 export const joinTests = (tests, catalogue) => {
   const byId = new Map((catalogue || []).map((c) => [c.id, c]));
-  return (tests || []).map((t) => { const c = byId.get(t.hmsTestId); return { ...t, price: c ? Number(c.price) || 0 : null, demoPrice: !!(c && c.demoPrice), priceItem: c || null }; });
+  return (tests || []).map((t) => {
+    const c = byId.get(t.hmsTestId);
+    const fp = t.fieldPrices && typeof t.fieldPrices === "object" ? t.fieldPrices : {};
+    const fieldPriced = Object.keys(fp).length > 0;
+    const fieldSum = fieldPriced ? testPrices(Object.values(fp).map((price) => ({ price })), 0).fullPrice : null;
+    const whole = c ? Number(c.price) || 0 : null;
+    return { ...t, fieldPriced, fieldSum, wholePrice: whole, price: c ? (fieldPriced ? fieldSum : whole) : null, demoPrice: !fieldPriced && !!(c && c.demoPrice), priceItem: c || null };
+  });
 };
+
+/** Does this joined row have a price? A test priced by field always has one (even if every field is free: that is deliberate). */
+export const rowHasPrice = (t) => (t.fieldPriced ? t.price !== null : hasPrice(t.price));
 
 export const STATUS_FILTERS = [{ label: "All tests", value: "all" }, { label: "Active", value: "active" }, { label: "Draft / inactive", value: "inactive" }, { label: "No price set", value: "noprice" }];
 
@@ -31,7 +46,7 @@ const matches = (t, { query, status }) => {
   if (q && !`${t.code} ${t.name} ${t.hmsTestName || ""}`.toLowerCase().includes(q)) return false;
   if (status === "active") return !!t.active;
   if (status === "inactive") return !t.active;
-  if (status === "noprice") return !hasPrice(t.price);
+  if (status === "noprice") return !rowHasPrice(t);
   return true;
 };
 
@@ -58,7 +73,7 @@ export const buildPriceTree = (categories, rows, filters = {}) => {
   const flat = flattenTree(categories || []);
   const nodes = flat.map((c) => {
     const tests = shown.filter((t) => t.categoryCode === c.code).sort((a, b) => a.name.localeCompare(b.name));
-    const ownTotal = r2(tests.filter((t) => t.active && hasPrice(t.price)).reduce((s, t) => s + t.price, 0));
+    const ownTotal = r2(tests.filter((t) => t.active && rowHasPrice(t)).reduce((s, t) => s + (t.price || 0), 0));
     return { code: c.code, name: c.name, depth: c.depth, parentCode: c.parentCode || "", active: c.active, tests, ownTotal, ownCount: tests.length };
   });
   const byCode = new Map(nodes.map((n) => [n.code, n]));
@@ -73,7 +88,7 @@ export const buildPriceTree = (categories, rows, filters = {}) => {
 };
 
 /** Active tests that still have no price (price list warning). */
-export const missingPrice = (rows) => rows.filter((t) => t.active && !hasPrice(t.price));
+export const missingPrice = (rows) => rows.filter((t) => t.active && !rowHasPrice(t));
 
 /** Hospital Setup items that have no laboratory configuration yet (they can be billed but not processed). */
 export const unconfigured = (catalogue) => (catalogue || []).filter((c) => c.status === "needs_configuration");

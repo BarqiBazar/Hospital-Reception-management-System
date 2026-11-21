@@ -107,6 +107,23 @@ test("THE PACKAGE: the figures a hospital relies on are all there (units, refere
   assert.ok(PKG.catalogue.every((i) => i.price > 0));
 });
 
+test("EVERY test of the package is priced by field: equal shares that add up exactly to the test's catalogue price, on every field of its template", () => {
+  const { sumPrices } = require("../../lm/config/fieldPriceSplit");
+  const price = new Map(PKG.catalogue.map((c) => [c.name.trim().toLowerCase(), c.price]));
+  const tpl = new Map(PKG.docs.filter((d) => d.type === "lms_template").map((t) => [t.code, t]));
+  const tests = PKG.docs.filter((d) => d.type === "lms_test");
+  assert.equal(PKG.packageVersion, "3");
+  assert.equal(tests.length, 141);
+  for (const t of tests) {
+    const fields = tpl.get(t.templateCode).definition.sections.flatMap((s) => s.fields.map((f) => f.code));
+    assert.deepEqual(Object.keys(t.fieldPrices || {}), fields, `${t.code}: a price on every template field, in template order`);
+    assert.equal(sumPrices(t.fieldPrices), price.get(t.hmsTestName.trim().toLowerCase()), `${t.code}: the field prices add up to the catalogue price`);
+    const shares = Object.values(t.fieldPrices).map((v) => Math.round(v * 100));
+    assert.ok(Math.max(...shares) - Math.min(...shares) <= 1, `${t.code}: equal shares (at most one paisa apart)`);
+    assert.equal(PKG.docs.find((d) => d._id === `lms:testver:${t.code}:1`).fieldPrices, undefined, `${t.code}: the immutable version carries no price`);
+  }
+});
+
 test("validatePackage refuses a damaged package (nothing is ever written from it)", () => {
   const bad = (mutate, re) => { const p = clone(PKG); mutate(p); assert.match(validatePackage(p).join("\n"), re); };
   bad((p) => { p.docs[0].hospitalId = "x"; }, /must not carry hospitalId/);
@@ -119,6 +136,9 @@ test("validatePackage refuses a damaged package (nothing is ever written from it
   bad((p) => { p.docs = p.docs.filter((d) => !d._id.startsWith("lms:testver:CBC")); p.counts.documents = p.docs.length; }, /version document 1 is missing/);
   bad((p) => { p.docs.push({ ...p.docs.find((d) => d.type === "lms_category"), _id: "lms:cat:DUPE", code: "DUPE", price: 5 }); p.counts.documents = p.docs.length; }, /must not store prices/);
   bad((p) => { p.docs.push({ ...p.docs.find((d) => d.type === "lms_category"), _id: "lms:order:1", type: "lms_order" }); p.counts.documents = p.docs.length; }, /not allowed in a package/);
+  bad((p) => { p.docs.find((d) => d.type === "lms_test").fieldPrices.GHOST = 5; }, /field price for GHOST/);
+  bad((p) => { const t = p.docs.find((d) => d.type === "lms_test"); t.fieldPrices[Object.keys(t.fieldPrices)[0]] = -1; }, /invalid field price/);
+  bad((p) => { p.docs.find((d) => d._id === "lms:testver:CBC:1").fieldPrices = { HGB: 1 }; }, /"fieldPrices" is allowed only/);          // never on an immutable version
   bad((p) => { p.catalogue = p.catalogue.slice(1); }, /the catalogue has no item/);
   bad((p) => { p.catalogue[0].price = -1; }, /invalid price/);
   bad((p) => { p.docs.push({ _id: "lms:attr:CBC:X", type: "lms_attribute", testCode: "CBC", code: "X", name: "X", price: 10, active: true, deleted: false, fieldCodes: ["NOPE"], sortOrder: 10, schemaVersion: 1, source: "default", lmsCreatedBy: DEFAULT_ACTOR, lmsCreatedAt: p.packagedAt, lmsUpdatedAt: p.packagedAt }); p.counts.documents = p.docs.length; }, /field NOPE is not in template/);
@@ -215,9 +235,8 @@ test("THE HOSPITAL CUSTOMISES EVERYTHING through the normal screens; later resta
   assert.equal((await a.templates.update({ hospitalId: H, user: u, code: cbc.templateCode, body: { definition: def } })).version, 2);
   const cats = await a.categories.list(H); const cat = cats.find((c) => c.code === cbc.categoryCode);
   await a.categories.update({ hospitalId: H, user: u, code: cat.code, body: { name: "Renamed by the hospital" } });
-  const fieldCodes = Object.keys(cbc.fieldConfig).slice(0, 1);
-  await a.attributes.create({ hospitalId: H, user: u, testCode: "CBC", body: { code: "HB", name: "Hemoglobin", price: 150, fieldCodes } });
-  await a.attributes.create({ hospitalId: H, user: u, testCode: "CBC", body: { code: "WBC", name: "WBC", price: 250, fieldCodes } });
+  const [f1, f2] = Object.keys(cbc.fieldConfig);
+  await a.tests.update({ hospitalId: H, user: u, code: "CBC", body: { fieldPrices: { [f1]: 150, [f2]: 250 } } });
   assert.deepEqual((await a.attributes.setMinPercent({ hospitalId: H, user: u, testCode: "CBC", percent: 40 })).minPrice, 160);
   const item = withItemIds((await a.settings.read(H)).labTests).find((i) => i.name === "Urine R/E");
   const setup = await a.settings.read(H); setup.labTests = withItemIds(setup.labTests).map((i) => (i.id === item.id ? { ...i, price: 333 } : i)); setup.updatedAt = new Date().toISOString(); await a.settingsDb.put(setup);
@@ -325,12 +344,11 @@ test("EACH HOSPITAL HAS ITS OWN INDEPENDENT COPY: customising one never touches 
   const same = (await configDocs(h2)).map((d) => [d._id, d._rev].join("|")).sort();
   assert.deepEqual((await configDocs(h1)).map((d) => [d._id, d._rev].join("|")).sort(), same, "two new hospitals start from the identical package (identical revisions)");
   // hospital 1 changes a name, a price, a template, adds an attribute and a minimum price; hospital 2 changes something else
-  await h1.tests.update({ hospitalId: "superadmin", user: h1.user, code: "CBC", body: { name: "H1 only" } });
-  await h1.attributes.create({ hospitalId: "superadmin", user: h1.user, testCode: "CBC", body: { code: "A", name: "A", price: 10, fieldCodes: [Object.keys((await h1.tests.get("superadmin", "CBC")).fieldConfig)[0]] } });
+  await h1.tests.update({ hospitalId: "superadmin", user: h1.user, code: "CBC", body: { name: "H1 only", fieldPrices: { [Object.keys((await h1.tests.get("superadmin", "CBC")).fieldConfig)[0]]: 10 } } });
   await h1.attributes.setMinPercent({ hospitalId: "superadmin", user: h1.user, testCode: "CBC", percent: 55 });
   const s1 = await h1.settings.read("superadmin"); s1.labTests = withItemIds(s1.labTests).map((i) => (i.name === "Lipid Profile" ? { ...i, price: 1 } : i)); await h1.settingsDb.put(s1);
   await h2.categories.update({ hospitalId: "superadmin", user: h2.user, code: PKG.docs.find((d) => d.type === "lms_category").code, body: { name: "H2 only" } });
-  assert.equal((await h2.tests.get("superadmin", "CBC")).name, "CBC (Complete Blood Count)"); assert.equal((await h2.attributes.list("superadmin", "CBC")).length, 0);
+  assert.equal((await h2.tests.get("superadmin", "CBC")).name, "CBC (Complete Blood Count)"); assert.deepEqual((await h2.tests.get("superadmin", "CBC")).fieldPrices, PKG.docs.find((d) => d._id === "lms:test:CBC").fieldPrices, "hospital 2 still has the package's field prices: hospital 1's price edit did not reach it");
   assert.equal((await h2.attributes.pricingSummary("superadmin", "CBC")).minPricePercent, 0);
   assert.equal(withItemIds((await h2.settings.read("superadmin")).labTests).find((i) => i.name === "Lipid Profile").price, 900);
   assert.equal((await h1.categories.get("superadmin", PKG.docs.find((d) => d.type === "lms_category").code)).name !== "H2 only", true);
@@ -360,9 +378,11 @@ test("USERS AND DEVICES SHARE THE HOSPITAL'S CONFIGURATION: a second computer ge
   assert.equal(withItemIds((await b.settings.read("superadmin")).labTests).find((i) => i.name === "CBC (Complete Blood Count)").price, 1000, "B also has Hospital Setup's catalogue");
   // a user on B customises; the user on A sees it; nothing is duplicated
   await b.tests.update({ hospitalId: "superadmin", user: b.user, code: "CBC", body: { name: "Renamed on B" } });
-  await a.attributes.create({ hospitalId: "superadmin", user: a.user, testCode: "CBC", body: { code: "A1", name: "Attr from A", price: 120, fieldCodes: [Object.keys((await a.tests.get("superadmin", "CBC")).fieldConfig)[0]] } });
+  await sync(a, central, b);                      // (a field price lives on the test document: edits to it are made one after the other, as one Administrator does)
+  const firstField = Object.keys((await a.tests.get("superadmin", "CBC")).fieldConfig)[0];
+  await a.tests.update({ hospitalId: "superadmin", user: a.user, code: "CBC", body: { fieldPrices: { [firstField]: 120 } } });
   await sync(a, central, b);
-  for (const c of [a, b]) { assert.equal((await c.tests.get("superadmin", "CBC")).name, "Renamed on B"); assert.deepEqual((await c.attributes.list("superadmin", "CBC")).map((x) => x.name), ["Attr from A"]); assert.equal((await counts(c)).test, 141); }
+  for (const c of [a, b]) { assert.equal((await c.tests.get("superadmin", "CBC")).name, "Renamed on B"); assert.deepEqual((await c.tests.get("superadmin", "CBC")).fieldPrices, { [firstField]: 120 }); assert.equal((await counts(c)).test, 141); }
   const rep = await inspectSharedConfig(central); assert.deepEqual([rep.conflicts.length, rep.duplicates.length], [0, 0]);
   // B restarts: still nothing added
   assert.equal((await b.defaults.ensure({ hospitalId: "superadmin" })).status, "already-initialized");

@@ -32,6 +32,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useStaff } from "../../staff/hooks/useStaff";
 import { TransactionsReportBar } from "./TransactionsReportBar";
+import { referredByText, referredByTitle } from "@/features/lm/utils/referredBy";
 
 const money = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
 
@@ -640,6 +641,9 @@ export const TransactionsDataTable = () => {
                 <Tag value={DESK_LABEL[r.category?.code] || r.category?.name || "—"} severity={DESK_TONE[r.category?.code] || "info"} />
                 {r.category?.code === "specialist" && (r.category?.name || r.doctor?.name) ? (
                   <span className="text-xs text-gray-500">{r.category?.name}{r.doctor?.name ? ` · Dr. ${r.doctor.name}` : ""}</span>
+                ) : null}
+                {r.referredBy ? (
+                  <span className="text-xs text-gray-500" title={referredByTitle(r.referredBy)}>Referred by {referredByText(r.referredBy)}</span>
                 ) : null}
                 {r.category?.code === "emergency" && r.emergencyLevel ? (
                   <span className="text-xs text-gray-500">Level {r.emergencyLevel}</span>

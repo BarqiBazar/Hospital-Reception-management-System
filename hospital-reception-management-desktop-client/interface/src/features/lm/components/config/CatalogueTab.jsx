@@ -35,7 +35,9 @@ export const CatalogueTab = () => {
       </div>
       <DataTable value={data.catalogue} size="small" stripedRows loading={loading} emptyMessage="Hospital Setup has no laboratory tests yet." dataKey="id">
         <Column field="name" header="Test (Hospital Setup)" />
-        <Column header="Price (PKR)" style={{ width: "14rem" }} body={(c) => <span className="font-mono">{c.price}{c.demoPrice && <Tag value="DEMO PRICE" severity="warning" className="ml-2" tooltip="Starter demo price, not an official hospital price. Edit it with the pencil." />}<Button icon="pi pi-pencil" text size="small" className="ml-1" tooltip="Edit price" onClick={() => setPriceItem(c)} /></span>} />
+        <Column header="Price (PKR)" style={{ width: "14rem" }} body={(c) => c.fieldPriced
+          ? <span className="font-mono">{c.fieldSum}<Tag value="Billed by field" severity="info" className="ml-2" tooltip="The total is the sum of the field prices. Change them in Tests > Edit test." /></span>
+          : <span className="font-mono">{c.price}{c.demoPrice && <Tag value="DEMO PRICE" severity="warning" className="ml-2" tooltip="Starter demo price, not an official hospital price. Edit it with the pencil." />}<Button icon="pi pi-pencil" text size="small" className="ml-1" tooltip="Edit price" onClick={() => setPriceItem(c)} /></span>} />
         <Column header="Laboratory configuration" style={{ width: "14rem" }} body={(c) => <Tag value={STATUS[c.status].label} severity={STATUS[c.status].severity} />} />
         <Column header="Test code" style={{ width: "9rem" }} body={(c) => (c.testCode ? <span className="font-mono">{c.testCode}</span> : "-")} />
       </DataTable>

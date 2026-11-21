@@ -4,6 +4,8 @@
  * left out of the request, so nothing is ever invented on the Super Admin's behalf.
  */
 import { compactRange, isNumericType, numOrUndef, optionsText, parseOptions } from "./templateHelpers.js";
+import { fromUiPrices } from "./fieldPricingHelpers.js";
+import { parsePercent } from "./labCharge.js";
 
 /** Stored per-field settings -> editor state (everything a string, ranges as rows). */
 export const toUiFieldConfig = (cfg = {}) => ({
@@ -58,8 +60,12 @@ export const buildTestBody = (form, fields) => {
     sampleRequirements: (form.sampleTypeCodes || []).map((c) => ({ sampleTypeCode: c })),
     templateCode: form.templateCode || undefined,
     fieldConfig: fromUiFieldConfigs(fields, form.ui),
+    // Pricing (not versioned content): the price of every priced field of the template in use. A blank box = no price = not orderable.
+    fieldPrices: fromUiPrices(fields, form.prices),
     active: !!form.active,
   };
+  // The Administrator's minimum percentage: a blank box leaves the stored value alone (the server treats "omitted" as unchanged).
+  if (String(form.minPct ?? "").trim() !== "") body.minPricePercent = parsePercent(form.minPct);
   if (form.templateCode && form.templateVersion) body.templateVersion = form.templateVersion;
   if (form.isNew) { body.code = form.code; body.hmsTestId = form.hmsTestId; } else if (form.version) body.expectedVersion = form.version;
   return body;

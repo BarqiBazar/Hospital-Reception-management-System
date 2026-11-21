@@ -87,11 +87,11 @@ export const lmApi = {
         // reception: only published reports
         desk: async (q = {}) => { const params = {}; for (const k of ["stage", "orderNumber", "patientRef"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk", { params })).data.reports || []; },
         /** Reception: every test line of the matching orders with its real status (status only until the laboratory releases the report). */
-        deskSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk/search", { params })).data.rows || []; },
+        deskSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status", "referredBy", "referralType"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk/search", { params })).data.rows || []; },
         deskFile: async (tx, line) => (await apiClient.get(`lms/reports/desk/${enc(tx)}/${line}/file`, { responseType: "blob" })).data,
         confirm: async (tx, line) => (await apiClient.post(`lms/reports/desk/${enc(tx)}/${line}/confirm`, {})).data,
         // Administrator: the Laboratory Reports page (Super Admin only; every report, results with units and reference ranges)
-        adminSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/admin/search", { params })).data.rows || []; },
+        adminSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status", "referredBy", "referralType"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/admin/search", { params })).data.rows || []; },
         adminDetail: async (tx, line) => (await apiClient.get(`lms/reports/admin/${enc(tx)}/${line}`)).data,
         adminFile: async (tx, line) => (await apiClient.get(`lms/reports/admin/${enc(tx)}/${line}/file`, { responseType: "blob" })).data,
     },
@@ -112,15 +112,10 @@ export const lmApi = {
         reportDesigns: async () => (await apiClient.get("lms/config/report/designs")).data,
         saveReportDesigns: async (body) => (await apiClient.put("lms/config/report/designs", body)).data,
         reportDesignSample: async (id) => (await apiClient.get(`lms/config/report/designs/${enc(id)}/sample`, { responseType: "blob" })).data,
-        /** Test attributes (each with its own price). Without a test code: every attribute of the hospital. */
-        attributes: async (testCode) => (await apiClient.get("lms/config/attributes", { params: testCode ? { testCode } : {} })).data.attributes || [],
-        createAttribute: async (testCode, body) => (await apiClient.post(`lms/config/tests/${enc(testCode)}/attributes`, body)).data.attribute,
-        updateAttribute: async (testCode, code, body) => (await apiClient.put(`lms/config/tests/${enc(testCode)}/attributes/${enc(code)}`, body)).data.attribute,
-        deleteAttribute: async (testCode, code) => (await apiClient.delete(`lms/config/tests/${enc(testCode)}/attributes/${enc(code)}`)).data,
-        /** Minimum price of a test: { minPricePercent, fullPrice, minPrice, activeAttributes, rev } (Super Admin only). */
-        pricing: async (testCode) => (await apiClient.get(`lms/config/tests/${enc(testCode)}/pricing`)).data.pricing,
-        setMinPrice: async (testCode, minPricePercent, expectedRev) => (await apiClient.put(`lms/config/tests/${enc(testCode)}/min-price`, { minPricePercent, ...(expectedRev ? { expectedRev } : {}) })).data.pricing,
-        reorderAttributes: async (testCode, codes) => (await apiClient.put(`lms/config/tests/${enc(testCode)}/attributes-order`, { codes })).data.attributes,
+        /** One-time helper: equal field prices (adding up to each test's current price) for every test that has none yet. `dryRun` only reports. */
+        priceAllByField: async (dryRun = false) => (await apiClient.post("lms/config/tests/price-by-field", { dryRun })).data,
+        // Field prices and the minimum percentage are saved WITH the test (config.update("tests", code, { fieldPrices, minPricePercent })):
+        // there are no separate attribute records or endpoints any more.
         catalogue: async () => (await apiClient.get("lms/config/catalogue")).data,
         setPrice: async (id, price, confirmZero = false) => (await apiClient.put(`lms/config/catalogue/${enc(id)}/price`, { price, confirmZero })).data,
         /** Add a NEW billable test (name + price) to Hospital Setup. */

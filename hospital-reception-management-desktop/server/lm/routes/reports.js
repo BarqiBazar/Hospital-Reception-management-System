@@ -66,7 +66,7 @@ const addReportRoutes = (router, { reports }) => {
     const q = req.query;
     res.status(200).json({ rows: await reports.deskSearch({
       hospitalId: req.lm.hospitalId, user: req.user, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), patientName: str(q.patientName, 100),
-      token: str(q.token, 30), test: str(q.test, 100), from: str(q.from, 10), to: str(q.to, 10), status: str(q.status, 30), limit: Number(q.limit) || undefined,
+      token: str(q.token, 30), test: str(q.test, 100), from: str(q.from, 10), to: str(q.to, 10), status: str(q.status, 30), referredBy: str(q.referredBy, 150), referralType: str(q.referralType, 20), limit: Number(q.limit) || undefined,
     }) });
   }));
   router.get("/reports/admin/:id/:lineNo", adminView, asyncHandler(async (req, res) => res.status(200).json(await reports.adminDetail(base(req)))));
@@ -83,7 +83,7 @@ const addReportRoutes = (router, { reports }) => {
     const q = req.query;
     res.status(200).json({ rows: await reports.deskSearch({
       hospitalId: req.lm.hospitalId, user: req.user, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), patientName: str(q.patientName, 100),
-      token: str(q.token, 30), test: str(q.test, 100), from: str(q.from, 10), to: str(q.to, 10), status: str(q.status, 30), limit: Number(q.limit) || undefined,
+      token: str(q.token, 30), test: str(q.test, 100), from: str(q.from, 10), to: str(q.to, 10), status: str(q.status, 30), referredBy: str(q.referredBy, 150), referralType: str(q.referralType, 20), limit: Number(q.limit) || undefined,
     }) });
   }));
   router.get("/reports/desk/:id/:lineNo/file", deskView, asyncHandler(async (req, res) => sendPdf(res, await reports.downloadForReception(base(req)), disposition(req))));
