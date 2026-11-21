@@ -1,7 +1,7 @@
 {
  "format": "hms-laboratory-default-package",
  "formatVersion": 1,
- "packageVersion": "1",
+ "packageVersion": "2",
  "packagedAt": "2026-11-20T00:00:00.000Z",
  "about": "Default laboratory configuration shipped with HMS. Configuration only: no patient, order, result, billing or user data. Every hospital gets its own independent copy and may change everything.",
  "counts": {
@@ -18046,7 +18046,7 @@
         "code": "GRADE",
         "label": "AFB Grade",
         "type": "dropdown",
-        "required": true
+        "required": false
        },
        {
         "code": "COMMENTS",
@@ -20693,7 +20693,7 @@
         "code": "GRADE",
         "label": "AFB Grade",
         "type": "dropdown",
-        "required": true
+        "required": false
        },
        {
         "code": "COMMENTS",

@@ -153,6 +153,10 @@ test("buildPackage: neutral, reproducible, and refuses data it cannot flatten sa
   // a test pinned to an older template version cannot be flattened safely
   const pinned = docs.map((d) => (d._id === "lms:test:X" ? { ...d, templateVersion: 2 } : d));
   assert.throws(() => buildPackage({ docs: pinned, settings, hospitalId: A, packagedAt: at, packageVersion: "7" }), /pinned to template T1 version 2/);
+  // an edited test has an edit history in the source; the flattened version-1 document must not claim a previous version
+  const edited = docs.map((d) => (d._id === "lms:testver:X:5" ? { ...d, previousVersion: 4, reason: "typing mistake" } : d));
+  const flat = buildPackage({ docs: edited, settings, hospitalId: A, packagedAt: at, packageVersion: "7" }).package.docs.find((d) => d._id === "lms:testver:X:1");
+  assert.equal(flat.version, 1); assert.equal(flat.previousVersion, undefined); assert.equal(flat.reason, undefined);
   assert.throws(() => buildPackage({ docs, settings: { labTests: [] }, hospitalId: A, packagedAt: at, packageVersion: "7" }), /missing in the source and no fallback price/);
 });
 

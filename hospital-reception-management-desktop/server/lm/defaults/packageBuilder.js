@@ -87,7 +87,10 @@ const buildPackage = ({ docs, settings, hospitalId, packagedAt, packageVersion, 
     out.push(head);
     const src = mine.find((d) => d._id === testVerId(t.code, t.version));
     if (!src) throw new Error(`Test ${t.code} has no version document ${t.version} in the source.`);
-    out.push(neutral({ ...src, _id: testVerId(t.code, 1), version: 1, templateVersion: 1 }, packagedAt));
+    // The flattened document is version 1, so it must not carry the source's edit history (an edited test has previousVersion / reason).
+    const flat = neutral({ ...src, _id: testVerId(t.code, 1), version: 1, templateVersion: 1 }, packagedAt);
+    delete flat.previousVersion; delete flat.reason;
+    out.push(flat);
   }
 
   // Attributes (each with its own price). Deleted ones are history and are not shipped; scratch entries can be skipped by id.
