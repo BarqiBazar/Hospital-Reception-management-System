@@ -79,10 +79,10 @@ test("NOTHING IS INVENTED: empty boxes stay empty and are left out of the reques
 });
 
 test("what the Super Admin types is converted exactly: unit, decimals, limits, options, ranges", () => {
-  const ui = { label: " My label ", unit: " u ", precision: "2", min: "0", max: "10.5", maxLength: "", optionsText: "", referenceText: " note ",
+  const ui = { label: " My label ", unit: " u ", precision: "2", min: "0", max: "10.5", quickValuesText: "5.0\n 5.5 \nabc\n5.5", maxLength: "", optionsText: "", referenceText: " note ",
     ranges: [{ gender: "male", ageMinYears: "0", ageMaxYears: "18", low: "1", high: "2", text: "" }, { gender: "any", ageMinYears: "", ageMaxYears: "", low: "", high: "9", text: "t" }] };
   assert.deepEqual(fromUiFieldConfig(F("decimal"), ui), {
-    label: "My label", referenceText: "note", unit: "u", precision: 2, validation: { min: 0, max: 10.5 },
+    label: "My label", referenceText: "note", unit: "u", precision: 2, quickValues: ["5.0", "5.5"],      // no lowest/highest allowed value; non-numbers dropped; duplicates removed
     referenceRanges: [{ gender: "male", ageMinYears: 0, ageMaxYears: 18, low: 1, high: 2 }, { gender: "any", high: 9, text: "t" }],
   });
   assert.deepEqual(fromUiFieldConfig(F("numeric"), { ...ui, precision: "5" }).precision, undefined, "a whole-number field sends no decimals");
@@ -98,7 +98,7 @@ test("type-specific boxes only travel for their own field type", () => {
 });
 
 test("stored settings round-trip through the editor unchanged", () => {
-  const cfg = { label: "L", unit: "u", precision: 3, validation: { min: 1, max: 5 }, referenceText: "r", referenceRanges: [{ gender: "female", ageMinYears: 12, low: 1, high: 2 }] };
+  const cfg = { label: "L", unit: "u", precision: 3, quickValues: ["1", "2.5"], referenceText: "r", referenceRanges: [{ gender: "female", ageMinYears: 12, low: 1, high: 2 }] };
   assert.deepEqual(fromUiFieldConfig(F("decimal"), toUiFieldConfig(cfg)), cfg);
   const opts = { options: ["x", "y"], referenceText: "n" };
   assert.deepEqual(fromUiFieldConfig(F("dropdown"), toUiFieldConfig(opts)), opts);

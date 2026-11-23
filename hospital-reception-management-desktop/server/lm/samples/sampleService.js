@@ -23,7 +23,7 @@ const { normalizeCode, str, int, bad, head, touch } = require("../config/common"
 const { orderIdFor, STATUS } = require("../orders/orderService");
 const { NOOP } = require("../recovery/recoveryService");
 
-const SAMPLE_ID_RE = /^L-\d{6}-\d{4,}$/;
+const SAMPLE_ID_RE = /^L(?:-\d{6}-\d{4,}|\d{1,9})$/;
 const STATUS_RANK = { collected: 1, received: 2, processing: 3, completed: 4 };
 const RANK_NAME = ["", "collected", "received", "processing", "completed"];
 const TRANSITIONS = { receive: ["collected", "received"], start: ["received", "processing"], complete: ["processing", "completed"] };
@@ -161,8 +161,8 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
     }
     const note = str(body.note, "note", { required: false, max: 300 });
 
-    const seq = await nextSequence(hospitalId, dayKey(nowDate));
-    const sampleId = `L-${dayKey(nowDate)}-${String(seq).padStart(4, "0")}`;
+    const seq = await nextSequence(hospitalId, "all");      // one running number per hospital: L1, L2, L3 ... (older samples keep L-YYMMDD-NNNN)
+    const sampleId = `L${seq}`;
     const nowIso = nowDate.toISOString();
     const by = actorOf(user);
     const sample = {

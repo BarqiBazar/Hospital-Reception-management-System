@@ -108,7 +108,7 @@ test("HTTP: journal outage answers 503 LMS_TEMPORARY and the screen can simply r
     await s.submitted("tx-1", 1);
     const app = express();
     app.use(express.json());
-    app.use((req, res, next) => { req.user = { role: "admin", _id: "admin-1", name: "Super Admin" }; next(); });
+    app.use((req, res, next) => { req.user = { _id: "tech-1", adminId: "admin-1", name: "Lab Tech", staffRole: "lab_technician", permissions: { laborders: { view: true, create: true, edit: true }, labreports: { view: true } } }; next(); });
     app.use("/lms", createLmRouter({ orders: s.orders, audit: s.audit, backup: {}, fetchTransactions: async () => [], samples: s.samples, results: s.results, reports: s.reports, config: { reportSettings: s.settings, categories: {}, sampleTypes: {}, reasons: {}, templates: {}, tests: {}, label: {}, catalogue: {} } }));
     server = http.createServer(app);
     await new Promise((r) => server.listen(0, "127.0.0.1", r));

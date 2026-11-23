@@ -6,7 +6,9 @@
  * ask it (`/check`) instead of re-implementing the rules.
  *
  *   structural problems  (unknown field, impossible JSON type)       -> refuse even a DRAFT
- *   errors               (required, format, precision, hard limits)   -> block SUBMISSION; shown live on drafts
+ *   errors               (required, format, precision)                -> block SUBMISSION; a missing required value carries kind "required"
+ *                                                                        so the screen can ask for it kindly instead of flashing a red error
+ *                                                                        (there are NO configurable lowest/highest allowed values any more)
  *   warnings             (outside a reference range)                  -> NEVER block; neutral wording, no diagnosis
  *   notices              (a range exists but cannot be applied)       -> information only
  *
@@ -83,8 +85,8 @@ const evaluate = ({ fields, fieldConfig = {}, values, patient = {} }) => {
     const cfg = fieldConfig[f.code] || {};
     const label = labelOf(f, cfg);
     const v = clean[f.code];
-    const err = (message) => errors.push({ fieldCode: f.code, label, message });
-    if (v === undefined) { if (f.required) err("This field is required."); continue; }
+    const err = (message, kind) => errors.push({ fieldCode: f.code, label, message, ...(kind ? { kind } : {}) });
+    if (v === undefined) { if (f.required) err("This field is required.", "required"); continue; }
 
     if (NUMERIC_TYPES.includes(f.type)) {
       if (f.type === "numeric") {
@@ -94,10 +96,8 @@ const evaluate = ({ fields, fieldConfig = {}, values, patient = {} }) => {
         if (typeof cfg.precision === "number" && decimalsOf(v) > cfg.precision) { err(`Use at most ${cfg.precision} decimal place${cfg.precision === 1 ? "" : "s"}.`); continue; }
       }
       const n = Number(v);
-      if (f.type === "percentage" && (n < 0 || n > 100)) { err("A percentage must be between 0 and 100."); continue; }
-      const lim = cfg.validation || {};
-      if (lim.min !== undefined && n < lim.min) { err(`Below the lowest allowed value (${lim.min}).`); continue; }
-      if (lim.max !== undefined && n > lim.max) { err(`Above the highest allowed value (${lim.max}).`); continue; }
+      // No hard limits: only what is impossible by definition is mentioned, and even that never blocks the entry.
+      if (f.type === "percentage" && (n < 0 || n > 100)) warnings.push({ fieldCode: f.code, label, kind: "unusual_percentage", value: v, message: "A percentage is normally between 0 and 100. Please check the value." });
 
       const ranges = cfg.referenceRanges || [];
       if (!ranges.length) { evaluations.push({ fieldCode: f.code, outcome: "no_range" }); continue; }

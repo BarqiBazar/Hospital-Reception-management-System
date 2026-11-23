@@ -56,16 +56,20 @@ const validateFieldConfig = (tplField, raw, { complete }) => {
     } else if (complete) {
       throw bad(`${at}.precision`, `Field ${tplField.code} needs its number of decimal places.`);
     }
-    if (cfg.validation !== undefined && cfg.validation !== null) {
-      if (!isObj(cfg.validation)) throw bad(`${at}.validation`, "Validation limits must be an object.");
-      const v = {};
-      for (const k of ["min", "max"]) if (cfg.validation[k] !== undefined && cfg.validation[k] !== null && cfg.validation[k] !== "") v[k] = num(cfg.validation[k], `${at}.validation.${k}`);
-      if (v.min !== undefined && v.max !== undefined && v.min > v.max) throw bad(`${at}.validation.max`, "The maximum must not be below the minimum.");
-      if (tplField.type === "percentage" && ((v.min !== undefined && v.min < 0) || (v.max !== undefined && v.max > 100))) throw bad(`${at}.validation`, "A percentage must stay between 0 and 100.");
-      if (Object.keys(v).length) out.validation = v;
+    // "Lowest / highest allowed value" no longer exist: an older request or stored setting that still carries `validation` is accepted
+    // and ignored (never saved, never enforced), so nothing breaks and the value cannot block an entry.
+    // quickValues: the few values this field usually takes (urine pH, specific gravity...). The technician picks one from a
+    // dropdown or still types any other number; it is only a shortcut and is never a limit.
+    if (cfg.quickValues !== undefined && cfg.quickValues !== null) {
+      if (!Array.isArray(cfg.quickValues)) throw bad(`${at}.quickValues`, "Quick values must be a list.");
+      const qv = cfg.quickValues.map((x, i) => str(typeof x === "number" ? String(x) : x, `${at}.quickValues[${i + 1}]`, { max: 20 }));
+      for (const x of qv) if (!/^[+-]?\d+(\.\d+)?$/.test(x)) throw bad(`${at}.quickValues`, `"${x}" is not a number.`);
+      if (new Set(qv).size !== qv.length) throw bad(`${at}.quickValues`, "Quick values must be different from each other.");
+      if (qv.length > 60) throw bad(`${at}.quickValues`, "At most 60 quick values.");
+      if (qv.length) out.quickValues = qv;
     }
-  } else if (cfg.unit || cfg.precision !== undefined || cfg.validation) {
-    throw bad(at, `Unit, precision and validation limits apply to numeric fields only (${tplField.code} is ${tplField.type}).`);
+  } else if (cfg.unit || cfg.precision !== undefined || (Array.isArray(cfg.quickValues) && cfg.quickValues.length)) {
+    throw bad(at, `Unit, precision and quick values apply to numeric fields only (${tplField.code} is ${tplField.type}).`);
   }
 
   if (tplField.type === "text") {

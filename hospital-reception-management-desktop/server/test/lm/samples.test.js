@@ -48,11 +48,11 @@ const reg = (s, body, user = tech, txId = "tx-1") => s.samples.register({ hospit
 const order = (s, txId = "tx-1") => s.store.get(`lms:order:${txId}`);
 const fails = (fn, code) => assert.rejects(fn, (e) => e.code === code, `expected ${code}`);
 
-test("a sample gets the ID L-YYMMDD-NNNN, which is also its Code 128 barcode value, and starts as 'collected' with the collector recorded", async () => {
+test("a sample gets the short ID L1, L2 ..., which is also its Code 128 barcode value, and starts as 'collected' with the collector recorded", async () => {
   const s = await setup();
   try {
     const sample = await reg(s, { sampleTypeCode: "sa", lineNos: [1] });
-    assert.equal(sample.sampleId, "L-261112-0001"); assert.equal(sample.barcode, sample.sampleId); assert.equal(sample._id, "lms:sample:L-261112-0001");
+    assert.equal(sample.sampleId, "L1"); assert.equal(sample.barcode, sample.sampleId); assert.equal(sample._id, "lms:sample:L1");
     assert.equal(dayKey(FIXED), "261112");
     assert.equal(sample.status, "collected");
     assert.deepEqual(sample.collectedBy, { id: "t-1", name: "Tech One" });
@@ -60,34 +60,34 @@ test("a sample gets the ID L-YYMMDD-NNNN, which is also its Code 128 barcode val
     assert.equal(sample.patient.patientRef, "P-000001");
     assert.deepEqual(sample.lines, [{ lineNo: 1, name: "Test Alpha", testCode: "TA" }]);
     assert.equal(sample.history.length, 1); assert.equal(sample.history[0].to, "collected");
-    assert.match(sample.sampleId, /^L-\d{6}-\d{4}$/);
+    assert.match(sample.sampleId, /^L\d+$/);
   } finally { await s.cleanup(); }
 });
 
-test("SAMPLE IDS ARE UNIQUE under parallel registration and sequential per day", async () => {
+test("SAMPLE IDS ARE UNIQUE under parallel registration and run on in one sequence", async () => {
   const s = await setup();
   try {
     const orders = []; for (let i = 0; i < 6; i += 1) { await s.orders.syncFromTransaction(tx({ _id: `tx-p${i}`, orderNumber: `R-P${i}` })); orders.push(`tx-p${i}`); }
     const made = await Promise.all(orders.map((id) => reg(s, { sampleTypeCode: "SA", lineNos: [1] }, tech, id)));
-    const ids = made.map((m) => m.sampleId).sort();
+    const ids = made.map((m) => m.sampleId).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
     assert.equal(new Set(ids).size, 6, "no duplicates");
-    assert.deepEqual(ids, ["L-261112-0001", "L-261112-0002", "L-261112-0003", "L-261112-0004", "L-261112-0005", "L-261112-0006"]);
+    assert.deepEqual(ids, ["L1", "L2", "L3", "L4", "L5", "L6"]);
     const next = await reg(s, { sampleTypeCode: "SA", lineNos: [1] });
-    assert.equal(next.sampleId, "L-261112-0007");
+    assert.equal(next.sampleId, "L7");
   } finally { await s.cleanup(); }
 });
 
-test("the sequence restarts each day and pads to four digits (more when needed)", async () => {
+test("the number keeps running across days (no day or zero padding in the ID)", async () => {
   let clock = new Date(2026, 10, 12, 9, 0, 0);
   const s = await setup({ now: () => clock });
   try {
-    assert.equal((await reg(s, { sampleTypeCode: "SA", lineNos: [1] })).sampleId, "L-261112-0001");
+    assert.equal((await reg(s, { sampleTypeCode: "SA", lineNos: [1] })).sampleId, "L1");
     clock = new Date(2026, 10, 13, 9, 0, 0);
     await s.orders.syncFromTransaction(tx({ _id: "tx-2", orderNumber: "R-2", createdAt: new Date(2026, 10, 13, 8, 0, 0).toISOString() }));
-    assert.equal((await reg(s, { sampleTypeCode: "SA", lineNos: [1] }, tech, "tx-2")).sampleId, "L-261113-0001");
-    await s.store.update("lms:seq:sample:261113", (d) => { d.n = 9999; return d; });
+    assert.equal((await reg(s, { sampleTypeCode: "SA", lineNos: [1] }, tech, "tx-2")).sampleId, "L2");
+    await s.store.update("lms:seq:sample:all", (d) => { d.n = 9999; return d; });
     await s.orders.syncFromTransaction(tx({ _id: "tx-3", orderNumber: "R-3", createdAt: new Date(2026, 10, 13, 8, 0, 0).toISOString() }));
-    assert.equal((await reg(s, { sampleTypeCode: "SA", lineNos: [1] }, tech, "tx-3")).sampleId, "L-261113-10000");
+    assert.equal((await reg(s, { sampleTypeCode: "SA", lineNos: [1] }, tech, "tx-3")).sampleId, "L10000");
   } finally { await s.cleanup(); }
 });
 

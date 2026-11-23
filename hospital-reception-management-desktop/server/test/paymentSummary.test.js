@@ -80,7 +80,7 @@ test("laboratory order routes attach the payment read from HMS, separate from th
   const orders = { list: async () => [order, { ...order, _id: "lms:order:t2", hmsTransactionId: "t2" }], get: async () => order };
   const fetchPayment = async (id) => { if (id === "t2") throw new Error("db down"); return paymentSummary(txFrom(settings(), "Civil", ["CBC"])); };
   const app = express();
-  app.use((req, res, next) => { req.user = { role: "admin", _id: "admin-1", name: "SA" }; next(); });
+  app.use((req, res, next) => { req.user = { _id: "t-1", adminId: "admin-1", staffRole: "lab_technician", name: "Tech", permissions: { laborders: { view: true } } }; next(); });
   app.use("/lms", createLmRouter({ orders, audit: { record: async () => {} }, backup: {}, fetchTransactions: async () => [], fetchPayment }));
   const server = http.createServer(app); await new Promise((r) => server.listen(0, "127.0.0.1", r));
   try {

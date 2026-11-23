@@ -89,7 +89,8 @@ test("the form follows the configuration EXACTLY: pinned structure, settings and
     const stored = (await s.tests.getVersion(H, "TA", 1)).fieldConfig;
     assert.deepEqual(v.fieldConfig, stored, "exactly the settings stored with the pinned test version");
     assert.equal(stored.N.precision, 0, "(the server adds precision 0 to a whole-number field)");
-    assert.deepEqual(stored.D, FIELD_CONFIG.D); assert.deepEqual(stored.DD, FIELD_CONFIG.DD);
+    const { validation: legacyLimits, ...withoutLimits } = FIELD_CONFIG.D;      // legacy lowest/highest allowed values are dropped when a test is saved
+    assert.ok(legacyLimits); assert.deepEqual(stored.D, withoutLimits); assert.deepEqual(stored.DD, FIELD_CONFIG.DD);
     assert.deepEqual(v.patientBasis, { age: 40, gender: "male" });
     assert.equal(v.result, null); assert.deepEqual(v.versions, []);
     assert.ok(!/"price"/i.test(JSON.stringify(v)));
@@ -106,9 +107,9 @@ test("INCOMPLETE DRAFTS are allowed (nothing required), and the live check tells
     assert.equal(saved.canSubmit, false); assert.deepEqual(saved.errors.map((e) => e.fieldCode).sort(), ["DD", "N"]);
     const empty = await s.results.saveDraft({ ...s.ref(), values: {}, expectedRev: saved.result.rev });
     assert.deepEqual(empty.result.draft.values, {}, "an empty draft is allowed too");
-    const chk = await s.results.check({ ...s.ref(), values: { N: "99", D: "9" } });
+    const chk = await s.results.check({ ...s.ref(), values: { N: "9.5", D: "9" } });
     assert.equal(chk.canSubmit, false);
-    assert.ok(chk.errors.some((e) => e.fieldCode === "N" && /Above the highest/.test(e.message)));
+    assert.ok(chk.errors.some((e) => e.fieldCode === "N" && /whole number/.test(e.message)));
     assert.equal(chk.warnings[0].kind, "above");
     assert.equal((await s.store.allLmDocs()).filter((d) => d.type === "lms_result_version").length, 0, "a draft is not a version");
   } finally { await s.cleanup(); }
@@ -152,14 +153,14 @@ test("two parallel first saves: exactly one creates the result, the other is tol
 });
 
 // ---- submission ------------------------------------------------------------------------------------------------------------
-test("SUBMISSION validates everything: required fields, formats, precision and HARD LIMITS block it", async () => {
+test("SUBMISSION validates everything: required fields, formats and precision block it (there are no lowest/highest allowed values)", async () => {
   const s = await setup();
   try {
     await s.sample();
     let d = await s.draft({ D: "3.5" });
     await assert.rejects(() => s.results.submit({ ...s.ref(), expectedRev: d.rev }), (e) => e.code === "LMS_RESULT_INVALID" && e.status === 422 && e.details.errors.length === 2);
-    d = (await s.results.saveDraft({ ...s.ref(), values: { N: "11", D: "3.5", DD: "One" }, expectedRev: d.rev })).result;
-    await assert.rejects(() => s.results.submit({ ...s.ref(), expectedRev: d.rev }), (e) => e.code === "LMS_RESULT_INVALID" && /Above the highest/.test(e.details.errors[0].message));
+    d = (await s.results.saveDraft({ ...s.ref(), values: { N: "1.5", D: "3.5", DD: "One" }, expectedRev: d.rev })).result;
+    await assert.rejects(() => s.results.submit({ ...s.ref(), expectedRev: d.rev }), (e) => e.code === "LMS_RESULT_INVALID" && /whole number/.test(e.details.errors[0].message));
     d = (await s.results.saveDraft({ ...s.ref(), values: { N: "5", D: "3.555", DD: "One" }, expectedRev: d.rev })).result;
     await assert.rejects(() => s.results.submit({ ...s.ref(), expectedRev: d.rev }), (e) => e.code === "LMS_RESULT_INVALID" && /decimal place/.test(e.details.errors[0].message));
     assert.equal((await headOf(s)).status, "draft", "nothing was submitted");
@@ -316,8 +317,8 @@ test("a correction is validated like a submission; warnings do not block it; onl
     await fails(() => s.results.startCorrection({ ...s.ref("tx-1", 2), reason: "no result at all", expectedRev: "x" }), "LMS_NOT_SUBMITTED");
     const h = (await s.results.submit({ ...s.ref(), expectedRev: d.rev })).result;
     const st = (await s.results.startCorrection({ ...s.ref(), reason: "fix a value", expectedRev: h.rev })).result;
-    const bad = (await s.results.saveDraft({ ...s.ref(), values: { N: "11", D: "3.5", DD: "One" }, expectedRev: st.rev, correction: true })).result;
-    await assert.rejects(() => s.results.submitCorrection({ ...s.ref(), expectedRev: bad.rev }), (e) => e.code === "LMS_RESULT_INVALID" && /Above the highest/.test(e.details.errors[0].message));
+    const bad = (await s.results.saveDraft({ ...s.ref(), values: { N: "1.5", D: "3.5", DD: "One" }, expectedRev: st.rev, correction: true })).result;
+    await assert.rejects(() => s.results.submitCorrection({ ...s.ref(), expectedRev: bad.rev }), (e) => e.code === "LMS_RESULT_INVALID" && /whole number/.test(e.details.errors[0].message));
     const warn = (await s.results.saveDraft({ ...s.ref(), values: { N: "5", D: "9", DD: "One" }, expectedRev: bad.rev, correction: true })).result;
     const out = await s.results.submitCorrection({ ...s.ref(), expectedRev: warn.rev });
     assert.equal(out.warnings[0].kind, "above"); assert.equal(out.result.currentVersion, 2);

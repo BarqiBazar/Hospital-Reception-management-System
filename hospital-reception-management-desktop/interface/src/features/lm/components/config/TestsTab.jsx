@@ -48,10 +48,14 @@ const FieldSettings = ({ field, ui, onChange, price = "", priceError = "", onPri
         </div>
         {numeric && <div><label className="block text-xs text-gray-500">Unit</label><InputText value={ui.unit} onChange={(e) => set({ unit: e.target.value })} className="w-full" maxLength={20} /></div>}
         {(field.type === "decimal" || field.type === "percentage") && <div><label className="block text-xs text-gray-500">Decimal places</label><InputText value={ui.precision} onChange={(e) => set({ precision: e.target.value })} className="w-full" inputMode="numeric" /></div>}
-        {numeric && <div><label className="block text-xs text-gray-500">Lowest allowed value</label><InputText value={ui.min} onChange={(e) => set({ min: e.target.value })} className="w-full" inputMode="decimal" /></div>}
-        {numeric && <div><label className="block text-xs text-gray-500">Highest allowed value</label><InputText value={ui.max} onChange={(e) => set({ max: e.target.value })} className="w-full" inputMode="decimal" /></div>}
         {field.type === "text" && <div><label className="block text-xs text-gray-500">Maximum length</label><InputText value={ui.maxLength} onChange={(e) => set({ maxLength: e.target.value })} className="w-full" inputMode="numeric" /></div>}
       </div>
+      {numeric && (
+        <div>
+          <label className="block text-xs text-gray-500" htmlFor={`quick-${field.code}`}>Quick values (optional, one per line). The technician picks one from a dropdown or still types any other number. It is a shortcut, never a limit.</label>
+          <InputTextarea id={`quick-${field.code}`} value={ui.quickValuesText || ""} onChange={(e) => set({ quickValuesText: e.target.value })} rows={2} className="w-full font-mono" placeholder={"e.g. 5.0\n5.5\n6.0"} />
+        </div>
+      )}
       {(field.type === "dropdown" || field.type === "multiselect") && (
         <div>
           <div className="flex flex-wrap items-center gap-1 mb-1">

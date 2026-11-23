@@ -1,10 +1,10 @@
 import JsBarcode from "jsbarcode";
 
 /**
- * Code 128 barcodes for laboratory sample labels. The barcode value is the sample id `L-YYMMDD-NNNN`.
+ * Code 128 barcodes for laboratory sample labels. The barcode value is the sample id `L123` (older samples: `L-YYMMDD-NNNN`).
  * `jsbarcode` is already a dependency of this interface (no new dependency).
  */
-export const SAMPLE_ID_RE = /^L-\d{6}-\d{4,}$/;
+export const SAMPLE_ID_RE = /^L(?:-\d{6}-\d{4,}|\d{1,9})$/;
 
 export const isSampleId = (value) => SAMPLE_ID_RE.test(String(value || ""));
 

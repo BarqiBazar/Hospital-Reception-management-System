@@ -11,6 +11,10 @@
  *  - Receptionist reports  = staff accounts holding `permissions.labreports.view` (and `.edit` = confirm receipt).
  *                          No other lab access.
  *  - Everyone else (Medical Superintendent, Accountant, ...) is denied. Deny by default.
+ *
+ * The Super Admin runs the laboratory (configuration, backup, audit, dashboard, the administrator's Laboratory Reports page) but does
+ * NOT work it: Lab Orders, Samples, Results and the technician Reports worklist (receive, enter, approve, generate, publish) belong to
+ * the Laboratory Technician. Those rules carry `work: true` and are refused for the Super Admin on the server, not just hidden in the UI.
  */
 
 /**
@@ -20,24 +24,25 @@
  *   staff:      any staff account holding the flag (an explicit Administrator grant)
  *   reception:  a staff account that is NOT the technician (confirming receipt is the receptionist's act)
  */
+const W = { work: true };                                  // technician work: not available to the Super Admin
 const PERMISSIONS = {
   "lms.me": { any: true },                                 // every signed-in user may ask what they can do
-  "lms.orders.view": { technician: ["laborders", "view"] },
+  "lms.orders.view": { technician: ["laborders", "view"], ...W },
   "lms.config.view": { technician: ["laborders", "view"] },        // read the laboratory configuration (no prices)
   "lms.config.manage": { admin: true },                            // create/edit categories, tests, templates, sample types, reasons, label
-  "lms.samples.view": { technician: ["laborders", "view"] },
-  "lms.samples.create": { technician: ["laborders", "create"], needs: ["laborders", "view"] },   // register a sample (needs view as well)
-  "lms.samples.edit": { technician: ["laborders", "edit"], needs: ["laborders", "view"] },       // receive, start, complete, reject (needs view as well)
-  "lms.results.view": { technician: ["laborders", "view"] },
-  "lms.results.enter": { technician: ["laborders", "create"], needs: ["laborders", "view"] },     // save drafts and submit a result
-  "lms.results.correct": { technician: ["laborders", "edit"], needs: ["laborders", "view"] },     // start, save and submit a correction
+  "lms.samples.view": { technician: ["laborders", "view"], ...W },
+  "lms.samples.create": { technician: ["laborders", "create"], needs: ["laborders", "view"], ...W },   // register a sample (needs view as well)
+  "lms.samples.edit": { technician: ["laborders", "edit"], needs: ["laborders", "view"], ...W },       // receive, start, complete, reject (needs view as well)
+  "lms.results.view": { technician: ["laborders", "view"], ...W },
+  "lms.results.enter": { technician: ["laborders", "create"], needs: ["laborders", "view"], ...W },     // save drafts and submit a result
+  "lms.results.correct": { technician: ["laborders", "edit"], needs: ["laborders", "view"], ...W },     // start, save and submit a correction
   "lms.audit.view": { admin: true },
   "lms.backup.view": { admin: true },
   "lms.backup.manage": { admin: true },
   "lms.sync.run": { admin: true },
   // Laboratory side of reports (Phase 5): the worklist and PDF preview, and the manual-approval / generate / publish steps.
-  "lms.reports.worklist": { technician: ["laborders", "view"] },
-  "lms.reports.approve": { technician: ["laborders", "edit"], needs: ["laborders", "view"] },
+  "lms.reports.worklist": { technician: ["laborders", "view"], ...W },
+  "lms.reports.approve": { technician: ["laborders", "edit"], needs: ["laborders", "view"], ...W },
   // Dashboards (Phase 6): queues and recent activity for the technician; the Super Admin additionally gets totals, per-user activity, configuration and backup health.
   "lms.dashboard.view": { technician: ["laborders", "view"] },
   "lms.dashboard.admin": { admin: true },
@@ -64,7 +69,7 @@ const can = (user, permission) => {
   const rule = PERMISSIONS[permission];
   if (!rule) return false;                                   // unknown permission: deny
   if (rule.any) return true;
-  if (isSuperAdmin(user)) return true;                       // Super Admin: every LM permission
+  if (isSuperAdmin(user)) return !rule.work;                 // Super Admin: every LM permission except the technician's daily work
   if (rule.admin) return false;
   const perms = user.permissions || {};
   if (rule.technician && isTechnician(user) && flag(perms, rule.technician[0], rule.technician[1])) {

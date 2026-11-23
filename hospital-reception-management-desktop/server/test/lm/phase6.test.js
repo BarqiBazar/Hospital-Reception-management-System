@@ -5,6 +5,7 @@ const express = require("express");
 const { createLmRouter } = require("../../lm/routes");
 const { createDashboardService } = require("../../lm/dashboard/dashboardService");
 const { setup } = require("./phase5Env");
+const { labTx } = require("./helpers");
 
 /** Phase 6: dashboards (counts only), permissions on the new route, append-only audit, denied-access audit trail. */
 const lab = (id, perms) => ({ _id: id, adminId: "admin-1", staffRole: "lab_technician", name: id, permissions: perms });
@@ -24,7 +25,7 @@ const fakeBackup = { getOverview: () => ({ healthy: false, warnings: ["No LM bac
 
 before(async () => {
   s = await setup();
-  dashboard = createDashboardService({ store: s.store, reports: s.reports, backup: fakeBackup });
+  dashboard = createDashboardService({ store: s.store, reports: s.reports, backup: fakeBackup, results: s.results });
   const app = express();
   app.use(express.json());
   app.use((req, res, next) => { const h = req.headers["x-test-user"]; if (h) req.user = USERS[h]; next(); });
@@ -84,6 +85,34 @@ test("the technician view has no administrator sections; no prices and no result
   const text = JSON.stringify([t, (await get("/lms/dashboard", "superadmin")).json]);
   assert.ok(!/price|fee|amount/i.test(text), "no money");
   assert.ok(!text.includes("9.00"), "no result values");
+});
+
+test("the front of the pipeline is counted too: orders waiting for a sample, tests ready for result entry, recent orders, a 7-day trend", async () => {
+  const fresh = (id, num, offsetMin) => labTx({ _id: id, orderNumber: num, tokenNumber: 50, createdAt: new Date(Date.now() - offsetMin * 60000).toISOString(), fee: { tests: [{ id: "alpha", name: "Test Alpha" }] } });
+  await s.orders.syncFromTransaction(fresh("tx-w1", "R-W1", 30));      // no sample yet
+  await s.orders.syncFromTransaction(fresh("tx-w2", "R-W2", 20));      // sample received, no result: ready for result entry
+  await s.sample("tx-w2", [1], "received");
+  let d = (await get("/lms/dashboard", "tech")).json.dashboard;
+  assert.equal(d.queues.work.awaitingSample >= 1, true, "tx-w1 waits for a sample");
+  const waitingLines = (await s.results.waiting({ hospitalId: "admin-1" })).flatMap((o) => o.lines);
+  const notStarted = waitingLines.filter((l) => l.resultStatus === "none").length;
+  assert.equal(d.queues.work.readyForResult, notStarted, "ready = the Results page's list without drafts");
+  assert.equal(notStarted + d.queues.results.drafts + d.queues.results.openCorrections >= waitingLines.length, true, "drafts and corrections are the next step, so nothing on the Results page is missing from the dashboard");
+  assert.equal(d.queues.work.readyForResult >= 1, true);
+  assert.equal(d.recent.length > 0 && d.recent.length <= 8, true);
+  assert.deepEqual(Object.keys(d.recent[0]).sort(), ["lines", "orderNumber", "orderedAt", "patientName", "patientRef", "status", "token", "transactionId"]);
+  assert.equal(d.recent[0].orderNumber, "R-W2", "newest order first");
+  assert.equal(d.trend.length, 7, "the technician also gets the 7-day trend");
+  assert.equal(d.trend[6].ordersReceived >= 2, true, "today is the last bar");
+  assert.equal("daily" in d, false, "the 14-day series stays administrator-only");
+  // a cancelled order is not work
+  await s.orders.syncFromTransaction({ ...fresh("tx-w1", "R-W1", 30), status: "void" });
+  const after = (await get("/lms/dashboard", "tech")).json.dashboard;
+  assert.equal(after.queues.work.awaitingSample, d.queues.work.awaitingSample - 1);
+  assert.equal(after.recent.some((o) => o.orderNumber === "R-W1"), false);
+  d = (await get("/lms/dashboard", "superadmin")).json.dashboard;
+  assert.equal(d.trend.length, 7); assert.equal(d.daily.length, 14);
+  assert.deepEqual(d.recent, [], "the Super Admin sees no patient names on the dashboard");
 });
 
 test("who may open the dashboard", async () => {

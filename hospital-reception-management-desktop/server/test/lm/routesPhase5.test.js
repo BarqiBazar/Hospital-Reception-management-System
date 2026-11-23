@@ -22,6 +22,7 @@ const USERS = {
   ms: { _id: "ms-1", adminId: "admin-1", staffRole: "admin", name: "MS", permissions: { laborders: { view: true, edit: true }, labreports: { view: true, edit: true } } },
   accountant: { _id: "a-1", adminId: "admin-1", staffRole: "accountant", permissions: { financialreports: { view: true } } },
   otherHospital: { role: "admin", _id: "admin-2", name: "Other" },
+  otherHospitalTech: { _id: "t-9", adminId: "admin-2", staffRole: "lab_technician", name: "Other Tech", permissions: { laborders: { view: true, create: true, edit: true } } },
 };
 const ALL = Object.keys(USERS);
 let s; let server; let base;
@@ -58,7 +59,7 @@ test("UNAUTHENTICATED: every report route answers 401", async () => {
 });
 
 test("MATRIX - laboratory read routes (worklist, one report, file): technician with laborders.view only", async () => {
-  const allowed = ["superadmin", "tech", "viewOnly", "createOnly", "otherHospital"];
+  const allowed = ["tech", "viewOnly", "createOnly", "otherHospitalTech"];   // technician work: never the Super Admin
   for (const [m, p] of [["GET", "/reports/worklist"], ["GET", R()], ["GET", `${R()}/file`]]) for (const u of ALL) {
     const r = await call(m, p, u);
     if (allowed.includes(u)) assert.notEqual(r.status, 403, `${m} ${p} as ${u}`);
@@ -66,8 +67,8 @@ test("MATRIX - laboratory read routes (worklist, one report, file): technician w
   }
 });
 
-test("MATRIX - approve / revoke / generate / publish: laborders.edit AND view (Super Admin always)", async () => {
-  const allowed = ["superadmin", "tech", "otherHospital"];
+test("MATRIX - approve / revoke / generate / publish: laborders.edit AND view (never the Super Admin)", async () => {
+  const allowed = ["tech", "otherHospitalTech"];
   for (const [m, p, b] of [["POST", `${R("tx-1", 2)}/approve`, { expectedVersion: 1 }], ["POST", `${R("tx-1", 2)}/revoke`, { reason: "reason" }], ["POST", `${R("tx-1", 2)}/generate`, {}], ["POST", `${R("tx-1", 2)}/publish`, {}]]) for (const u of ALL) {
     const r = await call(m, p, u, b);
     if (allowed.includes(u)) assert.notEqual(r.status, 403, `${m} ${p} as ${u}`);
@@ -102,7 +103,7 @@ test("MATRIX - reception search: same gate as the report list (labreports.view);
 test("MATRIX - report settings: anyone with lab view reads, only the Super Admin changes", async () => {
   for (const u of ALL) {
     const r = await call("GET", "/config/report", u);
-    if (["superadmin", "tech", "viewOnly", "createOnly", "otherHospital"].includes(u)) assert.equal(r.status, 200, `read as ${u}`); else assert.equal(r.status, 403, `read as ${u}`);
+    if (["superadmin", "tech", "viewOnly", "createOnly", "otherHospital", "otherHospitalTech"].includes(u)) assert.equal(r.status, 200, `read as ${u}`); else assert.equal(r.status, 403, `read as ${u}`);
     const w = await call("PUT", "/config/report", u, { hospitalName: "H" });
     if (u === "superadmin") assert.equal(w.status, 200, `write as ${u}`);
     else if (u === "otherHospital") assert.equal(w.status, 404, "another hospital cannot overwrite the singleton settings");
@@ -177,8 +178,8 @@ test("hostile ids and bodies are refused cleanly; internal errors never leak", a
 });
 
 test("hospital isolation over HTTP", async () => {
-  assert.equal((await call("GET", R(), "otherHospital")).status, 404);
-  assert.equal((await call("GET", `${R()}/file`, "otherHospital", undefined, true)).status, 404);
+  assert.equal((await call("GET", R(), "otherHospitalTech")).status, 404);
+  assert.equal((await call("GET", `${R()}/file`, "otherHospitalTech", undefined, true)).status, 404);
   assert.equal((await call("GET", "/reports/desk/tx-1/1/file", "otherHospital", undefined, true)).status, 404);
   assert.deepEqual((await call("GET", "/reports/desk", "otherHospital")).json.reports, []);
 });

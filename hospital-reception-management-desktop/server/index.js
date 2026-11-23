@@ -280,6 +280,10 @@ async function startServer() {
       const perm = await bootstrap.ensureAccountantPermissions();
       if (perm.updated) console.log(`[Bootstrap] Granted Health Card + Patient Flow to ${perm.updated} accountant account(s).`);
 
+      // Receptionists see the laboratory reports of their own patients (view / download / print only).
+      const labRep = await bootstrap.ensureReceptionistLabReports();
+      if (labRep.updated) console.log(`[Bootstrap] Granted laboratory report viewing to ${labRep.updated} receptionist account(s).`);
+
       // Bring SEEDED accounts on an already-synced install onto the documented defaults. Seeding above
       // only runs on an empty database, so without this a machine that has ever synced keeps whatever
       // usernames and starter passwords an older build created — and the release notes describe

@@ -75,6 +75,17 @@ export const routePermissions = {
 };
 
 /**
+ * Laboratory screens that are the Technician's daily work. The Super Admin bypasses the permission map everywhere else, but NOT
+ * here: Lab Orders, Samples, Results and the Reports worklist are hidden from the Super Admin's menus and the route guard sends them
+ * home (the server refuses the same calls for the Super Admin: server/lm/authorization/access.js, rules marked `work`).
+ * Configuration, Backup, the Laboratory dashboard and the administrator's "Laboratory Reports" page stay with the Super Admin.
+ */
+export const ADMIN_HIDDEN_ROUTES = new Set(["/lms/orders", "/lms/samples", "/lms/results", "/lms/reports"]);
+
+/** May the Super Admin open `path`? Everything except the technician's work screens. */
+export const adminCanOpen = (path) => !ADMIN_HIDDEN_ROUTES.has(path);
+
+/**
  * Routes any SIGNED-IN user may open regardless of module permissions.
  *
  * "/" is the role-aware landing page — it renders the registration desk for a receptionist, an

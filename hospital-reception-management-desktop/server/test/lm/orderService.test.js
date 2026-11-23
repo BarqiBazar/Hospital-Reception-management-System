@@ -41,6 +41,21 @@ test("a billed laboratory visit becomes one LM order carrying the HMS references
   } finally { await cleanup(); }
 });
 
+test("an order is found by typing just its number: 12, T12 or T-12 all find T-12-2026, and not T-123-2026", async () => {
+  const { orders, cleanup } = await setup();
+  try {
+    await orders.syncFromTransaction(labTx({ _id: "tx-a", orderNumber: "T-12-2026" }));
+    await orders.syncFromTransaction(labTx({ _id: "tx-b", orderNumber: "T-123-2026" }));
+    for (const q of ["12", "T12", "t-12", " T-12 ", "T-12-2026"]) {
+      const found = await orders.list({ hospitalId: "admin-1", orderNumber: q });
+      assert.deepEqual(found.map((o) => o.hmsOrderNumber), ["T-12-2026"], `query ${q}`);
+    }
+    assert.deepEqual((await orders.list({ hospitalId: "admin-1", orderNumber: "123" })).map((o) => o.hmsOrderNumber), ["T-123-2026"]);
+    assert.deepEqual(await orders.list({ hospitalId: "admin-1", orderNumber: "99" }), []);
+    assert.deepEqual((await orders.list({ hospitalId: "admin-1", orderNumber: "R-1001" })).map((o) => o.hmsOrderNumber), [], "other formats stay an exact match");
+  } finally { await cleanup(); }
+});
+
 test("the order never copies billing, card or contact data", async () => {
   const { orders, store, cleanup } = await setup();
   try {

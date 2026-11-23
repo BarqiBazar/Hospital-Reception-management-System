@@ -8,12 +8,11 @@ import { useNavigate } from "react-router-dom";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorCode, errorDetails, errorText } from "../api/lmApi";
 import { FormRenderer } from "./FormRenderer";
-import { ReportDesignStep } from "./ReportDesignStep";
 import { designName } from "../utils/reportDesignHelpers";
 import { fieldsOf } from "../utils/templateHelpers";
 import { releaseReport, releaseSummary } from "../utils/releaseReport";
 import { nextStep } from "../utils/reportHelpers";
-import { RESULT_STATUS, changedFields, defaultsFor, fmtTime, groupMessages, isDirty, submitReview, unchangedDefaults } from "../utils/resultHelpers";
+import { RESULT_STATUS, missingRequired, realProblemCount, changedFields, defaultsFor, fmtTime, groupMessages, isDirty, submitReview, unchangedDefaults } from "../utils/resultHelpers";
 
 /**
  * Result entry for ONE test line. The form is built automatically from the template and test settings the result is
@@ -36,13 +35,12 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
   const [reasonDlg, setReasonDlg] = useState(null);        // { reason }
   const [leaveDlg, setLeaveDlg] = useState(false);
   const navigate = useNavigate();
-  const [relOpt, setRelOpt] = useState({ on: false, note: "" });   // the one-time confirmation that the manual approval was completed (review dialog)
+  const [relOpt, setRelOpt] = useState({ on: true, note: "" });   // the one-time confirmation that the manual approval was completed (review dialog)
   const [reportRow, setReportRow] = useState(null);                // the report's stage and flags for a submitted result (drives the release banner)
   const [releaseDlg, setReleaseDlg] = useState(null);              // { note }: the same confirmation, opened from the banner
+  const [showMissing, setShowMissing] = useState([]);           // required fields still empty, highlighted after the technician tried to submit
   const [viewing, setViewing] = useState(null);            // an older version shown read-only
   const [design, setDesign] = useState(null);              // the order's outer report design state (presentation only)
-  const [changingDesign, setChangingDesign] = useState(false);
-  const [designBusy, setDesignBusy] = useState(false);
   const checkSeq = useRef(0);
   const timer = useRef(null);
 
@@ -60,7 +58,7 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
   const load = useCallback(async () => {
     try {
       const v = await lmApi.results.get(txId, lineNo);
-      setView(v); setError(""); setMessages({}); setViewing(null);
+      setView(v); setError(""); setMessages({}); setViewing(null); setShowMissing([]);
       const draft = v.result?.draft?.values;
       let initial = draft || {};
       let flags = {};
@@ -103,7 +101,9 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
       const out = await call(txId, lineNo, values, view.result?.rev);
       setSaved(out.result.draft.values); setMessages(groupMessages(out));
       setView((v) => ({ ...v, result: out.result }));
-      showGlobalToast({ severity: "success", summary: correcting ? "Correction draft saved" : "Draft saved", detail: out.canSubmit ? "Ready to submit." : `${out.errors.length} problem${out.errors.length === 1 ? "" : "s"} to fix before submitting.`, life: 3500 });
+      const real = (out.errors || []).filter((e) => e.kind !== "required").length; const empty = (out.errors || []).length - real;
+      const left = out.canSubmit ? "Ready to submit." : real ? `${real} problem${real === 1 ? "" : "s"} to fix before submitting.` : `${empty} required value${empty === 1 ? "" : "s"} still to fill before submitting.`;
+      showGlobalToast({ severity: "success", summary: correcting ? "Correction draft saved" : "Draft saved", detail: left, life: 3500 });
       onChanged && onChanged();
       return out;
     } catch (e) { fail(e, "Could not save"); return null; } finally { setBusy(false); }
@@ -114,10 +114,23 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
     const out = dirty || status === "none" ? await saveDraft() : { errors: [], warnings: [], notices: [], canSubmit: true, ...(await lmApi.results.check(txId, lineNo, values)) };
     if (!out) return;
     setMessages(groupMessages(out));
-    if (out.errors && out.errors.length) { showGlobalToast({ severity: "warn", summary: "Fix the problems first", detail: `${out.errors.length} problem${out.errors.length === 1 ? "" : "s"} must be fixed before this can be submitted.`, life: 6000 }); return; }
+    if (out.errors && out.errors.length) {
+      const real = out.errors.filter((e) => e.kind !== "required");
+      const empty = out.errors.filter((e) => e.kind === "required");
+      if (real.length) { showGlobalToast({ severity: "warn", summary: "Fix the problems first", detail: `${real.length} problem${real.length === 1 ? "" : "s"} must be fixed before this can be submitted.`, life: 6000 }); return; }
+      // Only values that are still empty: ask kindly, highlight them and take the technician to the first one.
+      setShowMissing(empty.map((e) => e.fieldCode));
+      const names = empty.slice(0, 4).map((e) => e.label || labels[e.fieldCode] || e.fieldCode).join(", ");
+      showGlobalToast({ severity: "info", summary: "A few values are still needed", detail: `${names}${empty.length > 4 ? ` and ${empty.length - 4} more` : ""}.`, life: 6000 });
+      setTimeout(() => {
+        const el = document.querySelector('[data-needs-value="true"]');
+        if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); const i = el.querySelector("input:not([disabled]), textarea"); if (i) i.focus(); }
+      }, 150);
+      return;
+    }
     const base = status === "correcting" ? await lmApi.results.version(txId, lineNo, view.result.currentVersion) : null;
     setReview({ kind: status === "correcting" ? "correction" : "submit", warnings: out.warnings || [], notices: out.notices || [], changes: base ? changedFields(base.values, values, labels) : [], defaults: unchangedDefaults(fields, view.fieldConfig, values, labels) });
-    setRelOpt({ on: false, note: "" });
+    setRelOpt({ on: true, note: "" });
   };
 
   const loadReport = useCallback(async () => {
@@ -131,7 +144,7 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
    * entry); it stops at the first failure and tells the technician what is left. The tick-box that precedes it is the person confirming the approval.
    */
   const runRelease = async ({ resultVersion, stage, note }) => {
-    const r = await releaseReport({ api: lmApi.reports, txId, lineNo, resultVersion, stage, note: note || undefined, design: (design && design.design) || undefined });
+    const r = await releaseReport({ api: lmApi.reports, txId, lineNo, resultVersion, stage, note: note || undefined, design: undefined }); // the server applies the Administrator default (or the order's earlier saved design)
     const m = releaseSummary(r, r.error ? errorText(r.error) : "");
     showGlobalToast({ severity: m.severity, summary: m.summary, detail: m.detail, life: r.ok ? 3500 : 12000 });
     onChanged && onChanged();
@@ -168,17 +181,9 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
 
   const requestClose = () => { if (dirty) setLeaveDlg(true); else onHide(); };
   const o = view?.order; const p = o?.patient;
-  // Design step BEFORE the clinical form: when results are about to be entered and no usable design is saved for the order.
-  const gate = !!design && ((editable && design.needsChoice) || changingDesign);
-  const chooseDesign = async (id) => {
-    setDesignBusy(true);
-    try { setDesign(await lmApi.reports.setOrderDesign(txId, id)); setChangingDesign(false); }
-    catch (e) {
-      if (errorCode(e) === "LMS_BAD_DESIGN") { showGlobalToast({ severity: "warn", summary: "Report design", detail: errorText(e), life: 6000 }); await loadDesign(); }
-      else { setDesign((d) => (d ? { ...d, design: id, selected: id, selectedAvailable: true, needsChoice: false } : d)); setChangingDesign(false); showGlobalToast({ severity: "info", summary: "Report design", detail: "Your account cannot save the design for this order; it is used for this session only.", life: 6000 }); }
-    } finally { setDesignBusy(false); }
-  };
-  const errorCount = Object.values(messages).reduce((n, m) => n + m.errors.length, 0);
+  // The report design is set by the Administrator (default design); technicians are never asked to pick one.
+  const errorCount = realProblemCount(messages);
+  const emptyRequired = missingRequired(messages, fields).length;
 
   return (
     <Dialog header={view ? `${view.line.name} - order ${o.orderNumber}` : "Result"} visible onHide={requestClose} style={{ width: "94vw", maxWidth: "1100px" }}>
@@ -202,21 +207,18 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
           {ordered && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3" style={{ borderColor: "#bfdbfe", background: "#eff6ff" }} data-testid="ordered-attributes">
               <span className="text-sm font-semibold text-blue-900"><i className="pi pi-list mr-1" />Ordered attributes</span>
-              {ordered.map((a) => <Tag key={a.code} value={a.name} severity="info" />)}
+              {ordered.filter((a) => !/^comments?$/i.test(String(a.name || a.code || "").trim())).map((a) => <Tag key={a.code} value={a.name} severity="info" />)}
               <span className="text-xs text-blue-800 ml-auto">Only the results for these attributes are entered{fields.length ? ` · ${entered} of ${fields.length} fields filled` : ""}.</span>
             </div>
           )}
           {!ordered && fields.length > 0 && editable && <div className="text-xs text-gray-500">{entered} of {fields.length} fields filled</div>}
 
-          {gate && <ReportDesignStep state={design} canSave={can.enterResults} busy={designBusy} onContinue={chooseDesign} onCancel={changingDesign ? () => setChangingDesign(false) : null} />}
-          {!gate && design && !view.cancelled && (
+          {design && !view.cancelled && (
             <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600" data-testid="report-design-banner">
               <i className="pi pi-palette" style={{ color: "#1a52a0" }} /> Report design: <strong>{designName(design.designs, design.design)}</strong>
-              {design.needsChoice && <span className="text-amber-700">(hospital default, not yet chosen for this order)</span>}
-              {can.enterResults && status !== "submitted" && <Button label="Change" size="small" text type="button" onClick={() => setChangingDesign(true)} />}
             </div>
           )}
-          {!gate && <>
+          {<>
           {view.cancelled && <div className="p-3 rounded bg-amber-50 text-amber-800 text-sm">This order was cancelled in HMS. Nothing can be entered or changed.</div>}
           {o.reviewRequired && <div className="p-3 rounded bg-amber-50 text-amber-800 text-sm">HMS changed this order after work started: {o.reviewRequired.reason}. Check with reception before relying on it.</div>}
           {view.configProblem && <div className="p-3 rounded bg-amber-50 text-amber-800 text-sm">{view.configProblem}</div>}
@@ -239,7 +241,7 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
           {status === "submitted" && <div className="p-3 rounded bg-gray-50 text-gray-700 text-sm">This result is submitted and read-only. To change it, start a correction (a reason is required); that creates a new version.</div>}
 
           {view.definition && (view.result || view.canStart || view.readiness.ready) && (
-            <FormRenderer definition={view.definition} fieldConfig={view.fieldConfig} values={viewing ? viewing.values : values} onChange={change} readOnly={!!viewing || !editable} entry autoFocus messages={viewing ? {} : messages} />
+            <FormRenderer definition={view.definition} fieldConfig={view.fieldConfig} values={viewing ? viewing.values : values} onChange={change} readOnly={!!viewing || !editable} entry autoFocus messages={viewing ? {} : messages} highlightMissing={showMissing} />
           )}
           {viewing && (
             <div className="p-3 rounded bg-blue-50 text-blue-900 text-sm flex items-center justify-between">
@@ -255,17 +257,18 @@ export const ResultEntryDialog = ({ txId, lineNo, can, onHide, onChanged }) => {
             {status === "submitted" && can.correctResults && !view.cancelled && <Button label="Correct result" icon="pi pi-pencil" severity="secondary" outlined onClick={() => setReasonDlg({ reason: "" })} disabled={busy} />}
             {editable && dirty && <span className="text-xs text-amber-700">Unsaved changes</span>}
             {editable && errorCount > 0 && <span className="text-xs text-red-700">{errorCount} problem{errorCount === 1 ? "" : "s"} to fix before submitting (a draft can still be saved)</span>}
+            {editable && errorCount === 0 && emptyRequired > 0 && <span className="text-xs text-gray-500">{emptyRequired} required value{emptyRequired === 1 ? "" : "s"} still empty</span>}
           </div>
 
           {view.versions.length > 0 && (
             <div>
               <h4 className="font-semibold mb-2">Version history</h4>
-              <table className="w-full text-sm">
-                <thead><tr className="text-left text-xs text-gray-500"><th>Version</th><th>Submitted</th><th>By</th><th>Reason</th><th>Changed fields</th><th>Reference-range notes</th><th /></tr></thead>
+              <table className="lab-table">
+                <thead><tr><th>Version</th><th>Submitted</th><th>By</th><th>Reason</th><th>Changed fields</th><th>Reference-range notes</th><th /></tr></thead>
                 <tbody>
                   {[...view.versions].reverse().map((v) => (
-                    <tr key={v.version} className="border-t">
-                      <td className="py-1 font-semibold">v{v.version}{v.version === view.result.currentVersion ? " (current)" : ""}</td>
+                    <tr key={v.version}>
+                      <td className="font-semibold">v{v.version}{v.version === view.result.currentVersion ? " (current)" : ""}</td>
                       <td>{fmtTime(v.submittedAt)}</td><td>{v.submittedBy?.name || "-"}</td><td>{v.reason || "-"}</td><td>{v.version === 1 ? "-" : v.changedFields}</td><td>{v.warnings}</td>
                       <td className="text-right"><Button label="View" size="small" text onClick={() => openVersion(v.version)} /></td>
                     </tr>

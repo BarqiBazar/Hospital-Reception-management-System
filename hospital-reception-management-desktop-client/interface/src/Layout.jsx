@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { Header } from "./pages/index.js";
+import Header from "./pages/Header.jsx";
 
 const Layout = () => {
     const location = useLocation();

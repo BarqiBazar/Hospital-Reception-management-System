@@ -75,7 +75,7 @@ test("configuration and samples start EMPTY: nothing medical exists until the Su
     assert.equal(r.status, 200, p);
     assert.deepEqual(Object.values(r.json)[0], [], p);
   }
-  assert.equal((await call("GET", "/samples", SA)).json.samples.length, 0);
+  assert.equal((await call("GET", "/samples", TECH)).json.samples.length, 0);
   assert.equal((await call("GET", "/config/label", SA)).json.label.isDefault, true);
   assert.equal((await call("GET", "/config/template-starters", SA)).json.starters.length, 5);
 });
@@ -193,7 +193,7 @@ test("SAMPLES: the technician registers one sample for two tests, receives it, a
   const reg = await call("POST", "/orders/tx-1/samples", TECH, { sampleTypeCode: "SA", lineNos: [1, 2] });
   assert.equal(reg.status, 201, JSON.stringify(reg.json));
   const id = reg.json.sample.sampleId;
-  assert.match(id, /^L-\d{6}-\d{4}$/);
+  assert.match(id, /^L\d+$/);
   assert.equal(reg.json.sample.collectedBy.id, "t-1");
 
   assert.equal((await call("GET", `/samples/by-barcode/${id}`, TECH)).json.sample.sampleId, id);
@@ -239,13 +239,13 @@ test("SAMPLES: refusals - walk-in, cancelled, unconfigured, wrong type, other or
 });
 
 test("PERMISSION MATRIX: sample routes - view / create / edit are separate flags; other roles are refused", async () => {
-  const idForMatrix = (await call("GET", "/samples?status=processing", SA)).json.samples[0].sampleId;
+  const idForMatrix = (await call("GET", "/samples?status=processing", TECH)).json.samples[0].sampleId;
   const rows = [
-    ["GET", "/samples", null, ["superadmin", "technician", "technicianViewOnly"]],
-    ["GET", "/orders/tx-1/detail", null, ["superadmin", "technician", "technicianViewOnly"]],
-    ["GET", `/samples/${idForMatrix}`, null, ["superadmin", "technician", "technicianViewOnly"]],
-    ["GET", `/samples/${idForMatrix}/label`, null, ["superadmin", "technician", "technicianViewOnly"]],
-    ["GET", `/samples/by-barcode/${idForMatrix}`, null, ["superadmin", "technician", "technicianViewOnly"]],
+    ["GET", "/samples", null, ["technician", "technicianViewOnly"]],
+    ["GET", "/orders/tx-1/detail", null, ["technician", "technicianViewOnly"]],
+    ["GET", `/samples/${idForMatrix}`, null, ["technician", "technicianViewOnly"]],
+    ["GET", `/samples/${idForMatrix}/label`, null, ["technician", "technicianViewOnly"]],
+    ["GET", `/samples/by-barcode/${idForMatrix}`, null, ["technician", "technicianViewOnly"]],
   ];
   for (const [m, p, b, allow] of rows) for (const u of Object.keys(USERS)) {
     const r = await call(m, p, u, b);
@@ -262,8 +262,10 @@ test("PERMISSION MATRIX: sample routes - view / create / edit are separate flags
   for (const u of ["technicianViewOnly", "technicianNoFlags", "receptionist", "ms", "accountant"]) {
     assert.equal((await call("POST", `/samples/${idForMatrix}/reject`, u, { reasonCode: "R1" })).status, 403, `reject as ${u}`);
   }
-  // the Super Admin holds every sample permission
-  assert.equal((await call("POST", `/samples/${idForMatrix}/complete`, SA)).status, 200);
+  // the Super Admin does NOT work samples (technician work); the technician with the edit flag does
+  for (const a of ["receive", "start", "complete"]) assert.equal((await call("POST", `/samples/${idForMatrix}/${a}`, SA)).status, 403, `the Super Admin cannot ${a}`);
+  assert.equal((await call("POST", "/orders/tx-1/samples", SA, { sampleTypeCode: "SA", lineNos: [1] })).status, 403, "nor register a sample");
+  assert.equal((await call("POST", `/samples/${idForMatrix}/complete`, TECH)).status, 200);
 });
 
 test("a technician granted only 'create' can register but not receive; 'edit' alone cannot register", async () => {
@@ -279,8 +281,10 @@ test("a technician granted only 'create' can register but not receive; 'edit' al
 
 test("the order detail and sample routes are scoped to the caller's hospital", async () => {
   USERS.otherAdmin = { role: "admin", _id: "admin-2", name: "Other" };
-  assert.equal((await call("GET", "/orders/tx-1/detail", "otherAdmin")).status, 404);
-  assert.equal((await call("GET", "/samples", "otherAdmin")).json.samples.length, 0);
+  USERS.otherTech = { _id: "t-9", adminId: "admin-2", staffRole: "lab_technician", name: "Other Tech", permissions: { laborders: { view: true, create: true, edit: true }, labreports: { view: true } } };
+  assert.equal((await call("GET", "/orders/tx-1/detail", "otherTech")).status, 404);
+  assert.equal((await call("GET", "/samples", "otherTech")).json.samples.length, 0);
+  assert.equal((await call("GET", "/orders/tx-1/detail", "otherAdmin")).status, 403, "an administrator never reaches the order screens, in any hospital");
   assert.deepEqual((await call("GET", "/config/tests", "otherAdmin")).json.tests, []);
   assert.equal((await call("GET", "/config/catalogue", "otherAdmin")).status, 200);
 });

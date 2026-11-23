@@ -4,6 +4,8 @@ import { InputText } from "primereact/inputtext";
 import { Dropdown } from "primereact/dropdown";
 import { Tag } from "primereact/tag";
 import { Dialog } from "primereact/dialog";
+import { DataTable } from "primereact/datatable";
+import { Column } from "primereact/column";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { orderedByName, orderedByTitle } from "../utils/orderedBy";
@@ -12,15 +14,11 @@ import { lmApi, errorText } from "../api/lmApi";
 import { ADMIN_STATUS_LABEL, ADMIN_STATUS_OPTIONS, countByStatus, downloadBlob, pdfName } from "../utils/reportHelpers";
 import { PdfViewerDialog } from "./PdfViewerDialog";
 import { fmtTime } from "../utils/resultHelpers";
+import { AttributeChips, IconAction, LabTableHeader, TABLE_PROPS, withSerial } from "./LabPage";
 
 const SEVERITY = { pending: "secondary", processing: "info", pending_approval: "warning", approved: "success", delivered: "success", cancelled: "danger" };
 const EMPTY = { patientName: "", patientRef: "", token: "", orderNumber: "", test: "", from: "", to: "", status: "", referredBy: "", referralType: "" };
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString("en-PK", { day: "2-digit", month: "2-digit", year: "numeric" }) : "-");
-
-/** The attributes ordered on one test line, as small chips (a whole-test line shows "whole test"). */
-const AttributeChips = ({ attributes }) => (attributes && attributes.length
-  ? <div className="flex flex-wrap gap-1 mt-1" data-testid="row-attributes">{attributes.map((a) => <span key={a.code} className="text-xs px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-100">{a.name}</span>)}</div>
-  : <div className="text-xs text-gray-400 mt-1">Whole test</div>);
 
 /**
  * Administrator: the Laboratory Reports page. Every laboratory report of the hospital with its patient, token, ordered attributes and
@@ -70,71 +68,72 @@ export const AdminLabReports = () => {
     </>)
     : <span className="text-xs text-gray-400">No result yet</span>);
 
+  const tableRows = useMemo(() => withSerial(rows), [rows]);
+  const header = (
+    <LabTableHeader title="Laboratory Reports" count={rows ? rows.length : 0} countLabel="Reports"
+      subtitle="Every laboratory report with its ordered attributes, results, units and reference ranges. Monitor progress and approval, and open, print or download the report. Results are changed only by the laboratory."
+      filters={
+        <div className="flex flex-col gap-2 w-full">
+          <div className="flex flex-wrap gap-2 items-center" onKeyDown={(e) => e.key === "Enter" && search()}>
+            <InputText value={f.patientName} onChange={set("patientName")} placeholder="Patient name" className="w-44" aria-label="Patient name" />
+            <InputText value={f.patientRef} onChange={set("patientRef")} placeholder="Patient ID" className="w-36 font-mono" aria-label="Patient ID" />
+            <InputText value={f.token} onChange={set("token")} placeholder="Token" className="w-24 font-mono" aria-label="Token" />
+            <InputText value={f.orderNumber} onChange={set("orderNumber")} placeholder="Lab order number" className="w-44 font-mono" aria-label="Lab order number" />
+            <InputText value={f.test} onChange={set("test")} placeholder="Test name" className="w-40" aria-label="Test name" />
+            <InputText value={f.referredBy} onChange={set("referredBy")} placeholder="Referred by (doctor or hospital)" className="w-72" aria-label="Referred by doctor or hospital name" />
+          </div>
+          <div className="flex flex-wrap gap-2 items-center">
+            <label className="text-xs text-gray-500" htmlFor="alr-from">From</label><input id="alr-from" type="date" value={f.from} onChange={set("from")} className="p-inputtext p-component" />
+            <label className="text-xs text-gray-500" htmlFor="alr-to">To</label><input id="alr-to" type="date" value={f.to} onChange={set("to")} className="p-inputtext p-component" />
+            <Dropdown value={f.status} options={ADMIN_STATUS_OPTIONS} onChange={set("status")} placeholder={ADMIN_STATUS_OPTIONS[0].label} style={{ minWidth: "16rem" }} aria-label="Report status" />
+            <Dropdown value={f.referralType} options={REFERRAL_FILTER_TYPES} optionLabel="label" optionValue="value" onChange={set("referralType")} style={{ minWidth: "12rem" }} aria-label="Referral source" />
+            <Button label="Search" icon="pi pi-search" onClick={search} />
+            <Button label="Clear" icon="pi pi-times" severity="secondary" outlined onClick={reset} />
+          </div>
+          {rows && rows.length > 0 && (
+            <div className="flex flex-wrap gap-2" aria-label="Progress of the reports shown" data-testid="status-counts">
+              <span className="text-xs text-gray-500 self-center">Progress:</span>
+              {ADMIN_STATUS_OPTIONS.filter((o) => o.value && counts[o.value]).map((o) => (
+                <button key={o.value} type="button" onClick={() => { const next = { ...f, status: f.status === o.value ? "" : o.value }; setF(next); load(next); }}
+                  className={`text-xs px-2 py-1 rounded-full border ${f.status === o.value ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-700 border-gray-300"}`} title={`Show only: ${ADMIN_STATUS_LABEL[o.value]}`}>
+                  {ADMIN_STATUS_LABEL[o.value]} <b>{counts[o.value]}</b>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>} />
+  );
+
   return (
-    <div className="p-4 space-y-4" data-testid="admin-lab-reports">
-      <div>
-        <h2 className="text-xl font-semibold flex items-center gap-2"><i className="pi pi-file-pdf" style={{ color: "#2563eb" }} />Laboratory Reports</h2>
-        <p className="text-sm text-gray-500">Every laboratory report with its ordered attributes, results, units and reference ranges. Monitor progress and approval, and open, print or download the report. Results are changed only by the laboratory.</p>
-      </div>
-
-      <div className="border rounded p-3 space-y-2">
-        <div className="flex flex-wrap gap-2 items-center" onKeyDown={(e) => e.key === "Enter" && search()}>
-          <InputText value={f.patientName} onChange={set("patientName")} placeholder="Patient name" className="w-44" aria-label="Patient name" />
-          <InputText value={f.patientRef} onChange={set("patientRef")} placeholder="Patient ID" className="w-36 font-mono" aria-label="Patient ID" />
-          <InputText value={f.token} onChange={set("token")} placeholder="Token" className="w-24 font-mono" aria-label="Token" />
-          <InputText value={f.orderNumber} onChange={set("orderNumber")} placeholder="Lab order number" className="w-44 font-mono" aria-label="Lab order number" />
-          <InputText value={f.test} onChange={set("test")} placeholder="Test name" className="w-40" aria-label="Test name" />
-          <InputText value={f.referredBy} onChange={set("referredBy")} placeholder="Referred by (doctor or hospital)" className="w-80" aria-label="Referred by doctor or hospital name" />
-        </div>
-        <div className="flex flex-wrap gap-2 items-center">
-          <label className="text-xs text-gray-500" htmlFor="alr-from">From</label><input id="alr-from" type="date" value={f.from} onChange={set("from")} className="p-inputtext p-component" />
-          <label className="text-xs text-gray-500" htmlFor="alr-to">To</label><input id="alr-to" type="date" value={f.to} onChange={set("to")} className="p-inputtext p-component" />
-          <Dropdown value={f.status} options={ADMIN_STATUS_OPTIONS} onChange={set("status")} className="w-72" aria-label="Report status" />
-          <Dropdown value={f.referralType} options={REFERRAL_FILTER_TYPES} optionLabel="label" optionValue="value" onChange={set("referralType")} className="w-48" aria-label="Referral source" />
-          <Button label="Search" icon="pi pi-search" onClick={search} />
-          <Button label="Clear" icon="pi pi-times" text onClick={reset} />
-        </div>
-      </div>
-
-      {rows && rows.length > 0 && (
-        <div className="flex flex-wrap gap-2" aria-label="Progress of the reports shown" data-testid="status-counts">
-          <span className="text-xs text-gray-500 self-center">{rows.length} report{rows.length === 1 ? "" : "s"}:</span>
-          {ADMIN_STATUS_OPTIONS.filter((o) => o.value && counts[o.value]).map((o) => (
-            <button key={o.value} type="button" onClick={() => { const next = { ...f, status: f.status === o.value ? "" : o.value }; setF(next); load(next); }}
-              className={`text-xs px-2 py-1 rounded-full border ${f.status === o.value ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-700 border-gray-300"}`} title={`Show only: ${ADMIN_STATUS_LABEL[o.value]}`}>
-              {ADMIN_STATUS_LABEL[o.value]} <b>{counts[o.value]}</b>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">No reports match.</div>}
-      {rows && rows.length > 0 && (
-        <div className="overflow-x-auto"><table className="w-full text-sm border rounded" data-testid="admin-reports-table">
-          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Patient</th><th>Order / Token</th><th>Ordered</th><th>Ordered by</th><th>Referred by</th><th>Test / attributes</th><th>Status</th><th>Approval</th><th /></tr></thead>
-          <tbody>
-            {rows.map((r) => {
-              const key = `${r.transactionId}:${r.lineNo}`;
+    <>
+      <div className="card" data-testid="admin-lab-reports">
+        <div data-testid="admin-reports-table">
+          <DataTable value={tableRows} header={header} loading={rows === null} emptyMessage="No reports match." pt={{ bodyRow: { "data-testid": "admin-report-row" } }} {...TABLE_PROPS}>
+            <Column field="_sn" header="S. No" />
+            <Column header="Patient" style={{ minWidth: "10rem" }} body={(r) => <div><div className="font-medium">{r.patient?.name || "Walk-in"}</div><div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></div>} />
+            <Column header="Order / Token" body={(r) => <div><span className="font-mono whitespace-nowrap">{r.orderNumber}</span><div className="text-xs text-gray-500">Token {r.token ?? "-"}</div></div>} />
+            <Column header="Ordered" body={(r) => day(r.orderedAt)} />
+            <Column header="Ordered by" body={(r) => <span title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</span>} />
+            <Column header="Referred by" body={(r) => <span className="whitespace-nowrap" title={referredByTitle(r.referredBy)} data-testid="row-referred-by">{referredByText(r.referredBy)}</span>} />
+            <Column header="Test / attributes" style={{ minWidth: "12rem" }} body={(r) => <div>{r.testName}{r.group ? <div className="text-xs text-gray-500">{[r.group, r.subgroup].filter(Boolean).join(" › ")}</div> : null}<AttributeChips attributes={r.attributes} emptyText="Whole test" /></div>} />
+            <Column header="Status" style={{ minWidth: "10rem" }} body={(r) => <div><Tag value={ADMIN_STATUS_LABEL[r.status] || r.statusLabel} severity={SEVERITY[r.status] || "info"} />{r.confirmedAt ? <div className="text-xs text-gray-500 mt-1">receipt confirmed {fmtTime(r.confirmedAt)}</div> : null}</div>} />
+            <Column header="Approval" body={(r) => <span className="text-xs">{r.approvalStatus}</span>} />
+            <Column header="Actions" body={(r) => {
+              const off = busy === `${r.transactionId}:${r.lineNo}`;
               return (
-                <tr key={key} className="border-t align-top" data-testid="admin-report-row">
-                  <td className="p-2">{r.patient?.name || "Walk-in"}<div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></td>
-                  <td className="font-mono">{r.orderNumber}<div className="text-xs text-gray-500">token {r.token ?? "-"}</div></td>
-                  <td>{day(r.orderedAt)}</td>
-                  <td title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</td>
-                  <td title={referredByTitle(r.referredBy)} data-testid="row-referred-by">{referredByText(r.referredBy)}</td>
-                  <td>{r.testName}{r.group ? <div className="text-xs text-gray-500">{[r.group, r.subgroup].filter(Boolean).join(" › ")}</div> : null}<AttributeChips attributes={r.attributes} /></td>
-                  <td><Tag value={ADMIN_STATUS_LABEL[r.status] || r.statusLabel} severity={SEVERITY[r.status] || "info"} />{r.confirmedAt ? <div className="text-xs text-gray-500 mt-1">receipt confirmed {fmtTime(r.confirmedAt)}</div> : null}</td>
-                  <td className="text-xs">{r.approvalStatus}</td>
-                  <td className="text-right p-2 space-x-1 whitespace-nowrap">
-                    <Button label="Details" icon="pi pi-list" size="small" text onClick={() => openDetail(r)} />
-                    {pdfButtons(r)}
-                  </td>
-                </tr>
+                <div className="flex items-center gap-2 flex-nowrap">
+                  <IconAction icon="pi-list" severity="secondary" tip="Details" onClick={() => openDetail(r)} />
+                  {r.canDownload ? (<>
+                    <IconAction icon="pi-eye" tip={r.final ? "View PDF" : "View preliminary"} onClick={() => view(r)} disabled={off} />
+                    <IconAction icon="pi-download" severity="secondary" tip="Download PDF" onClick={() => download(r)} disabled={off} />
+                    <IconAction icon="pi-print" severity="success" solid tip="Print report" onClick={() => print(r)} disabled={off} />
+                  </>) : <span className="text-xs text-gray-400">No result yet</span>}
+                </div>
               );
-            })}
-          </tbody>
-        </table></div>
-      )}
+            }} />
+          </DataTable>
+        </div>
+      </div>
 
       {viewer && <PdfViewerDialog blob={viewer.blob} filename={pdfName(viewer.row)} title={`${viewer.row.testName} - order ${viewer.row.orderNumber}${viewer.row.final ? "" : " (preliminary, not approved)"}`} autoPrint={viewer.autoPrint} onDownload={() => downloadBlob(viewer.blob, pdfName(viewer.row))} onHide={() => setViewer(null)} />}
 
@@ -143,7 +142,7 @@ export const AdminLabReports = () => {
         {detail && detail.loading && <div className="text-sm text-gray-500" role="status"><i className="pi pi-spin pi-spinner mr-2" />Loading the report…</div>}
         {detail && detail.data && <ReportDetail data={detail.data} />}
       </Dialog>
-    </div>
+    </>
   );
 };
 
@@ -171,7 +170,7 @@ const ReportDetail = ({ data }) => {
       <section aria-label="Ordered attributes">
         <div className="text-xs text-gray-500 mb-1">Attributes ordered by reception</div>
         {line.attributes && line.attributes.length
-          ? <div className="flex flex-wrap gap-1" data-testid="detail-attributes">{line.attributes.map((a) => <span key={a.code} className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-100">{a.name}</span>)}</div>
+          ? <div className="flex flex-wrap gap-1" data-testid="detail-attributes">{line.attributes.filter((a) => !/^comments?$/i.test(String(a.name || a.code || "").trim())).map((a) => <span key={a.code} className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-100">{a.name}</span>)}</div>
           : <div className="text-gray-500">The whole test was ordered (no attribute selection).</div>}
       </section>
       <section aria-label="Results">

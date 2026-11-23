@@ -1,7 +1,8 @@
 /**
  * Entry point of the stand-alone Laboratory app (built from lab.html). It reuses the Laboratory screens in
  * features/lm and pages/lm and the HMS sign-in, API client and providers: ONE source of truth, no copied code.
- * It contains only the laboratory routes; every other HMS screen is simply not part of this bundle.
+ * It is for the Laboratory Technician only and contains only the technician's laboratory routes; every other HMS screen
+ * (including the Super Admin's Laboratory configuration and backup, which live on the Server Station) is not part of this bundle.
  */
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,8 +27,6 @@ import LabSamplesPage from "../pages/lm/samples/index.jsx";
 import LabResultsPage from "../pages/lm/results/index.jsx";
 import LabReportsPage from "../pages/lm/reports/index.jsx";
 import LabDashboardPage from "../pages/lm/dashboard/index.jsx";
-import LabConfigPage from "../pages/lm/config/index.jsx";
-import LabBackupPage from "../pages/lm/backup/index.jsx";
 import LabLayout from "./LabLayout.jsx";
 import LabHome from "./LabHome.jsx";
 
@@ -52,8 +51,6 @@ const router = createHashRouter([
           guarded("/lms/samples", <LabSamplesPage />),
           guarded("/lms/results", <LabResultsPage />),
           guarded("/lms/reports", <LabReportsPage />),
-          guarded("/lms/config", <LabConfigPage />),
-          guarded("/lms/backup", <LabBackupPage />),
         ],
       },
     ],

@@ -12,8 +12,7 @@ export const toUiFieldConfig = (cfg = {}) => ({
   label: cfg.label || "",
   unit: cfg.unit || "",
   precision: cfg.precision === undefined || cfg.precision === null ? "" : String(cfg.precision),
-  min: cfg.validation?.min === undefined ? "" : String(cfg.validation.min),
-  max: cfg.validation?.max === undefined ? "" : String(cfg.validation.max),
+  quickValuesText: optionsText(cfg.quickValues),      // numeric fields: the usual values, one per line (a shortcut, never a limit)
   maxLength: cfg.maxLength === undefined ? "" : String(cfg.maxLength),
   optionsText: optionsText(cfg.options),
   allowCustom: !!cfg.allowCustom,
@@ -35,8 +34,9 @@ export const fromUiFieldConfig = (field, ui = {}) => {
   if (isNumericType(field.type)) {
     if (`${ui.unit || ""}`.trim()) out.unit = ui.unit.trim();
     if (field.type !== "numeric") { const p = numOrUndef(ui.precision); if (p !== undefined) out.precision = p; }
-    const min = numOrUndef(ui.min); const max = numOrUndef(ui.max);
-    if (min !== undefined || max !== undefined) out.validation = { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
+    // There is no "lowest / highest allowed value" any more. Quick values are the few usual results of a field (urine pH...), offered as a dropdown.
+    const quick = parseOptions(ui.quickValuesText).filter((x) => /^[+-]?\d+(\.\d+)?$/.test(x));
+    if (quick.length) out.quickValues = [...new Set(quick)];
   }
   if (field.type === "text") { const m = numOrUndef(ui.maxLength); if (m !== undefined) out.maxLength = m; }
   if (field.type === "dropdown" || field.type === "multiselect") { const opts = parseOptions(ui.optionsText); if (opts.length) out.options = opts; }

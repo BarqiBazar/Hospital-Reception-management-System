@@ -17,7 +17,8 @@ const USERS = {
   receptionist: { _id: "r-1", adminId: "admin-1", staffRole: "receptionist", permissions: { laborders: { view: true, create: true, edit: true }, labreports: { view: true, edit: true } } },
   ms: { _id: "ms-1", adminId: "admin-1", staffRole: "admin", permissions: { laborders: { view: true, create: true, edit: true }, staff: { view: true } } },
   accountant: { _id: "a-1", adminId: "admin-1", staffRole: "accountant", permissions: { financialreports: { view: true } } },
-  otherHospital: { role: "admin", _id: "admin-2", name: "Other" },
+  // a technician of ANOTHER hospital (the Super Admin of either hospital is refused these routes altogether: results are technician work)
+  otherHospital: { _id: "t-9", adminId: "admin-2", staffRole: "lab_technician", name: "Other Tech", permissions: { laborders: { view: true, create: true, edit: true } } },
 };
 const ALL = Object.keys(USERS);
 let s; let server; let base;
@@ -50,7 +51,7 @@ test("UNAUTHENTICATED: every result route answers 401", async () => {
 });
 
 test("PERMISSION MATRIX - VIEW routes: search, desks, open a result, check, versions (view flag; create/edit alone are not enough)", async () => {
-  const allowed = ["superadmin", "tech", "viewOnly", "createOnly", "editOnly", "otherHospital"];
+  const allowed = ["tech", "viewOnly", "createOnly", "editOnly", "otherHospital"];   // never the Super Admin
   const rows = [["GET", "/results/desks"], ["GET", "/results/search?orderNumber=R-1001"], ["GET", R(), null, 200], ["POST", `${R()}/check`, { values: {} }, 200]];
   for (const [m, p, b] of rows) for (const u of ALL) {
     const r = await call(m, p, u, b);
@@ -60,7 +61,7 @@ test("PERMISSION MATRIX - VIEW routes: search, desks, open a result, check, vers
 });
 
 test("PERMISSION MATRIX - ENTER routes (save draft, submit): create flag + view flag", async () => {
-  const allowed = ["superadmin", "tech", "createOnly", "otherHospital"];   // (another hospital's Super Admin holds the permission; the order is simply not theirs: 404)
+  const allowed = ["tech", "createOnly", "otherHospital"];   // (another hospital's technician holds the permission; the order is simply not theirs: 404)
   for (const [m, p, b] of [["PUT", `${R("tx-1", 2)}/draft`, { values: {} }], ["POST", `${R("tx-1", 2)}/submit`, { expectedRev: "x" }]]) for (const u of ALL) {
     const r = await call(m, p, u, b);
     if (allowed.includes(u)) assert.notEqual(r.status, 403, `${m} ${p} as ${u} should be allowed`);
@@ -69,11 +70,17 @@ test("PERMISSION MATRIX - ENTER routes (save draft, submit): create flag + view 
 });
 
 test("PERMISSION MATRIX - CORRECTION routes: edit flag + view flag (a technician who may only create cannot correct)", async () => {
-  const allowed = ["superadmin", "tech", "editOnly", "otherHospital"];
+  const allowed = ["tech", "editOnly", "otherHospital"];
   for (const [m, p, b] of [["POST", `${R()}/correction`, { reason: "reason text", expectedRev: "x" }], ["PUT", `${R()}/correction/draft`, { values: {}, expectedRev: "x" }], ["POST", `${R()}/correction/submit`, { expectedRev: "x" }], ["POST", `${R()}/correction/discard`, { expectedRev: "x" }]]) for (const u of ALL) {
     const r = await call(m, p, u, b);
     if (allowed.includes(u)) assert.notEqual(r.status, 403, `${m} ${p} as ${u} should be allowed`);
     else assert.equal(r.status, 403, `${m} ${p} as ${u} must be forbidden, got ${r.status}`);
+  }
+});
+
+test("THE SUPER ADMIN cannot search, open, enter, submit or correct results (technician work, enforced on the server)", async () => {
+  for (const [m, p, b] of [["GET", "/results/desks"], ["GET", "/results/search?orderNumber=R-1001"], ["GET", "/results/waiting"], ["GET", R()], ["PUT", `${R("tx-1", 2)}/draft`, { values: {} }], ["POST", `${R("tx-1", 2)}/submit`, { expectedRev: "x" }], ["POST", `${R()}/correction`, { reason: "reason text", expectedRev: "x" }]]) {
+    assert.equal((await call(m, p, "superadmin", b)).status, 403, `${m} ${p}`);
   }
 });
 
@@ -94,8 +101,8 @@ test("FLOW over HTTP: open the form, save an incomplete draft, live check, valid
   const d1 = await call("PUT", `${R()}/draft`, "tech", { values: { D: "9" } });
   assert.equal(d1.status, 200); assert.equal(d1.json.result.status, "draft"); assert.equal(d1.json.canSubmit, false);
   assert.equal(d1.json.warnings[0].kind, "above"); assert.match(d1.json.warnings[0].message, /Outside the reference range/);
-  const chk = await call("POST", `${R()}/check`, "tech", { values: { N: "99", D: "3.5", DD: "One" } });
-  assert.equal(chk.json.canSubmit, false); assert.ok(chk.json.errors.some((e) => /Above the highest/.test(e.message)));
+  const chk = await call("POST", `${R()}/check`, "tech", { values: { N: "9.5", D: "3.5", DD: "One" } });
+  assert.equal(chk.json.canSubmit, false); assert.ok(chk.json.errors.some((e) => /whole number/.test(e.message)));
 
   const stale = await call("PUT", `${R()}/draft`, "tech", { values: { N: "1" }, expectedRev: "1-bogus" });
   assert.equal(stale.status, 409); assert.equal(stale.json.code, "LMS_STALE_DRAFT");
@@ -104,9 +111,9 @@ test("FLOW over HTTP: open the form, save an incomplete draft, live check, valid
 
   const d2 = await call("PUT", `${R()}/draft`, "tech", { values: { N: "5", D: "9", DD: "One" }, expectedRev: d1.json.result.rev });
   assert.equal(d2.json.canSubmit, true);
-  const inval = await call("PUT", `${R()}/draft`, "tech", { values: { N: "11", D: "3.5", DD: "One" }, expectedRev: d2.json.result.rev });
+  const inval = await call("PUT", `${R()}/draft`, "tech", { values: { N: "1.5", D: "3.5", DD: "One" }, expectedRev: d2.json.result.rev });
   const blocked = await call("POST", `${R()}/submit`, "tech", { expectedRev: inval.json.result.rev });
-  assert.equal(blocked.status, 422); assert.equal(blocked.json.code, "LMS_RESULT_INVALID"); assert.match(blocked.json.details.errors[0].message, /Above the highest allowed value \(10\)/);
+  assert.equal(blocked.status, 422); assert.equal(blocked.json.code, "LMS_RESULT_INVALID"); assert.match(blocked.json.details.errors[0].message, /whole number/);
   const d3 = await call("PUT", `${R()}/draft`, "tech", { values: { N: "5", D: "9", DD: "One" }, expectedRev: inval.json.result.rev });
   const ok = await call("POST", `${R()}/submit`, "tech", { expectedRev: d3.json.result.rev });
   assert.equal(ok.status, 200); assert.equal(ok.json.result.status, "submitted"); assert.equal(ok.json.version.version, 1); assert.equal(ok.json.warnings.length, 1, "warning shown, not blocking");

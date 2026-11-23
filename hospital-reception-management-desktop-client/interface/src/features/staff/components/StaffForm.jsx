@@ -57,7 +57,8 @@ const ACTION_LABEL = { create: "Create", view: "View", edit: "Edit", delete: "De
 // Sensible defaults per role — applied automatically when the role is chosen.
 const ROLE_PRESETS = {
   admin: { patients: ["view"], transactions: ["view"], financialreports: ["create", "view"], salesummary: ["create", "view"], reconciliation: ["view"], healthcard: ["view"], staff: ["view"], dashboard: ["view"] },
-  receptionist: { feecollection: ["create", "view"], patients: ["create", "view", "edit"], transactions: ["view"], dashboard: ["view"] },
+  // labreports.view: the receptionist sees the laboratory reports of their own patients (view / download / print only).
+  receptionist: { feecollection: ["create", "view"], patients: ["create", "view", "edit"], transactions: ["view"], dashboard: ["view"], labreports: ["view"] },
   accountant: { transactions: ["view"], reconciliation: ["create", "view"], financialreports: ["create", "view"], salesummary: ["create", "view"], expenses: ["create", "view", "edit", "delete"], healthcard: ["create", "view"], dashboard: ["view"] },
   // The technician works only in the Laboratory module: no billing, no desk, no patient registration.
   lab_technician: { laborders: ["view", "create", "edit"], labreports: ["view"] },

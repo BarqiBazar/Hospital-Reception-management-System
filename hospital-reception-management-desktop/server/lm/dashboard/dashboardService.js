@@ -12,6 +12,9 @@ const DAY_MS = 24 * 3600 * 1000;
 const MAX_AUDIT_ROWS = 20000;
 const MAX_QUEUE_ROWS = 5000;
 const SERIES_DAYS = 14;
+const TREND_DAYS = 7;                    // the bar chart every laboratory user sees
+const RECENT_ORDERS = 8;
+const NEEDS_SAMPLE = ["awaiting_sample", "partial_samples"];
 
 /** Audit action -> the figure it feeds. */
 const ACTIVITY = {
@@ -34,7 +37,7 @@ const dayKey = (d) => {
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
 };
 
-const createDashboardService = ({ store, reports, backup, recovery, now = () => new Date() }) => {
+const createDashboardService = ({ store, reports, backup, recovery, results, now = () => new Date() }) => {
   const countRange = async (view, hospitalId, status) => {
     const rows = await store.query(view, { startkey: [hospitalId, status], endkey: [hospitalId, status, {}], limit: MAX_QUEUE_ROWS });
     return rows.length;
@@ -63,6 +66,35 @@ const createDashboardService = ({ store, reports, backup, recovery, now = () => 
       capped: rows.length >= 500,
     };
   };
+
+  /** The latest orders (newest first). Walk-ins and cancelled orders cannot be sampled, so they are not "work". */
+  const latestOrders = async (hospitalId) => {
+    const rows = await store.query("ordersByTime", { startkey: [hospitalId, {}], endkey: [hospitalId], descending: true, include_docs: true, limit: 200 });
+    return rows.map((r) => r.doc).filter((d) => d && d.hospitalId === hospitalId);
+  };
+
+  /**
+   * The front of the pipeline, which the report queues cannot see: orders still waiting for a sample, and tests whose sample is in
+   * but whose result has not been started. Drafts and corrections are the NEXT step (counted in `queues.results`), so a test is
+   * never in two steps. Together they are the list the Results page shows.
+   */
+  const work = async (hospitalId, latest) => {
+    const live = latest.filter((o) => o.status !== "cancelled" && !o.walkIn && o.patient && o.patient.patientRef);
+    const awaitingSample = live.filter((o) => (o.tests || []).some((l) => NEEDS_SAMPLE.includes(l.lineStatus || "awaiting_sample"))).length;
+    let readyForResult = 0; let readyOrders = 0;
+    if (results) {
+      const waiting = await results.waiting({ hospitalId, limit: 100 });
+      readyOrders = waiting.filter((o) => o.lines.some((l) => l.resultStatus === "none")).length;
+      readyForResult = waiting.reduce((n, o) => n + o.lines.filter((l) => l.resultStatus === "none").length, 0);
+    }
+    return { awaitingSample, readyForResult, readyOrders };
+  };
+
+  const recentList = (latest) => latest.filter((o) => o.status !== "cancelled").slice(0, RECENT_ORDERS).map((o) => ({
+    transactionId: o.hmsTransactionId, orderNumber: o.hmsOrderNumber, token: o.hmsTokenNumber ?? null, orderedAt: o.orderedAt || null,
+    patientName: (o.patient && o.patient.name) || "Walk-in", patientRef: (o.patient && o.patient.patientRef) || "", status: o.status,
+    lines: (o.tests || []).map((l) => ({ lineNo: l.lineNo, name: l.name, lineStatus: l.lineStatus || "awaiting_sample" })),
+  }));
 
   const activity = async (hospitalId, since, until) => {
     const rows = await store.query("auditByTime", {
@@ -101,7 +133,8 @@ const createDashboardService = ({ store, reports, backup, recovery, now = () => 
     const farthest = admin ? new Date(Math.min(monthStart.getTime(), seriesStart.getTime())) : weekStart;
     const upper = new Date(at.getTime() + 1000);
 
-    const [q, act, orders] = await Promise.all([queues(hospitalId), activity(hospitalId, farthest, upper), ordersSince(hospitalId, farthest, upper)]);
+    const [q, act, orders, latest] = await Promise.all([queues(hospitalId), activity(hospitalId, farthest, upper), ordersSince(hospitalId, farthest, upper), latestOrders(hospitalId)]);
+    q.work = await work(hospitalId, latest);
 
     const periods = { today: zero(), last7Days: zero(), last30Days: zero() };
     const series = new Map();
@@ -111,7 +144,7 @@ const createDashboardService = ({ store, reports, backup, recovery, now = () => 
       if (t >= todayStart.getTime()) periods.today[figure] += 1;
       if (t >= weekStart.getTime()) periods.last7Days[figure] += 1;
       if (t >= monthStart.getTime()) periods.last30Days[figure] += 1;
-      if (admin && t >= seriesStart.getTime()) {
+      if (t >= (admin ? seriesStart : weekStart).getTime()) {
         const k = dayKey(t);
         if (!series.has(k)) series.set(k, { date: k, ordersReceived: 0, samplesRegistered: 0, resultsSubmitted: 0, reportsPublished: 0 });
         const row = series.get(k);
@@ -132,20 +165,26 @@ const createDashboardService = ({ store, reports, backup, recovery, now = () => 
       }
     }
 
+    const dayRows = (n) => {
+      const out = [];
+      for (let i = n - 1; i >= 0; i -= 1) {
+        const k = dayKey(todayStart.getTime() - i * DAY_MS);
+        out.push(series.get(k) || { date: k, ordersReceived: 0, samplesRegistered: 0, resultsSubmitted: 0, reportsPublished: 0 });
+      }
+      return out;
+    };
     const data = {
       generatedAt: at.toISOString(),
       queues: q,
+      trend: dayRows(TREND_DAYS),            // last 7 days, oldest first, today last: for every laboratory user
+      recent: admin ? [] : recentList(latest),   // patient names are technician work: the Super Admin sees counts only
       today: periods.today,
       last7Days: periods.last7Days,
       truncated: act.truncated,
     };
     if (!admin) return data;
 
-    const days = [];
-    for (let i = SERIES_DAYS - 1; i >= 0; i -= 1) {
-      const k = dayKey(todayStart.getTime() - i * DAY_MS);
-      days.push(series.get(k) || { date: k, ordersReceived: 0, samplesRegistered: 0, resultsSubmitted: 0, reportsPublished: 0 });
-    }
+    const days = dayRows(SERIES_DAYS);
     const overviewBackup = backup ? backup.getOverview() : null;
     return {
       ...data,

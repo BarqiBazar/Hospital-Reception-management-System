@@ -53,7 +53,7 @@ test("whole-number fields accept integers only", () => {
 
 test("decimal fields: numeric text, and PRECISION is checked on the typed text, never on a float", () => {
   for (const ok of ["1", "1.5", "1.50", "0.25", "+2.5", "10"]) assert.equal(errOf(run({ ...good, D: ok }), "D"), undefined, ok);
-  assert.match(errOf(run({ ...good, D: "-0.25" }), "D"), /Below the lowest/, "a negative number is well-formed but breaks this field's configured minimum");
+  assert.equal(errOf(run({ ...good, D: "-0.25" }), "D"), undefined, "a negative number is well-formed, and there are no configurable limits");
   for (const bad of ["1.", ".5", "1.2.3", "abc", "1e2", "NaN", "Infinity", "--1", "1 000"]) assert.ok(errOf(run({ ...good, D: bad }), "D"), bad);
   assert.match(errOf(run({ ...good, D: "1.234" }), "D"), /at most 2 decimal places/);
   assert.equal(errOf(run({ ...good, D: "1.20" }), "D"), undefined, "exactly the configured places is fine");
@@ -63,17 +63,26 @@ test("decimal fields: numeric text, and PRECISION is checked on the typed text, 
   assert.match(errOf(run({ ...good, D: "0.30000000000000004" }), "D"), /decimal place/, "a float artefact is a typed-text error");
 });
 
-test("percentage fields stay between 0 and 100", () => {
+test("a percentage outside 0-100 is a gentle warning, never an error", () => {
   assert.equal(errOf(run({ ...good, P: "0" }), "P"), undefined); assert.equal(errOf(run({ ...good, P: "100" }), "P"), undefined);
-  assert.match(errOf(run({ ...good, P: "100.1" }), "P"), /between 0 and 100/); assert.match(errOf(run({ ...good, P: "-0.1" }), "P"), /between 0 and 100/);
+  for (const v of ["100.1", "-0.1"]) {
+    const r = run({ ...good, P: v });
+    assert.equal(errOf(r, "P"), undefined, "does not block");
+    assert.ok(r.warnings.some((w) => w.fieldCode === "P" && w.kind === "unusual_percentage" && /normally between 0 and 100/.test(w.message)), v);
+  }
 });
 
-test("HARD LIMITS block: below the lowest and above the highest allowed value (inclusive limits)", () => {
-  assert.match(errOf(run({ ...good, N: "-1" }), "N"), /Below the lowest allowed value \(0\)/);
-  assert.match(errOf(run({ ...good, N: "11" }), "N"), /Above the highest allowed value \(10\)/);
-  assert.equal(errOf(run({ ...good, N: "0" }), "N"), undefined); assert.equal(errOf(run({ ...good, N: "10" }), "N"), undefined);
-  assert.match(errOf(run({ ...good, D: "100.01" }), "D"), /Above the highest/);
-  const r = run({ ...good, N: "11" }); assert.equal(r.warnings.length, 0, "a limit breach is an error, not a warning");
+test("there are NO lowest/highest allowed values: a legacy `validation` setting is ignored, any well-formed number is accepted", () => {
+  for (const v of ["-1", "0", "10", "11", "99999"]) assert.equal(errOf(run({ ...good, N: v }), "N"), undefined, v);
+  for (const v of ["100.01", "-5", "1000.5"]) assert.equal(errOf(run({ ...good, D: v }), "D"), undefined, v);
+  const r = run({ ...good, N: "11" }); assert.equal(r.warnings.length, 0, "and it is not even a warning");
+});
+
+test("a missing required value is tagged kind=required (the screen asks for it kindly); real format errors are not", () => {
+  const miss = run({ ...good, N: "" }); const e = miss.errors.find((x) => x.fieldCode === "N");
+  assert.equal(e.kind, "required"); assert.match(e.message, /required/);
+  const fmt = run({ ...good, N: "1.5" }).errors.find((x) => x.fieldCode === "N");
+  assert.ok(fmt && fmt.kind === undefined, "a format problem is a real error");
 });
 
 test("a field with no limit configured accepts any number; limits only apply to numeric types", () => {
@@ -185,7 +194,7 @@ test("evaluations record the outcome of every numeric field (within / below / ab
 
 test("a value that fails a format or limit check is not also compared with a range", () => {
   const r = run({ ...good, D: "abc" }); assert.equal(r.warnings.length, 0); assert.equal(r.evaluations.find((e) => e.fieldCode === "D"), undefined);
-  const r2 = run({ ...good, D: "100.5" }); assert.ok(errOf(r2, "D")); assert.equal(r2.warnings.length, 0);
+  const r2 = run({ ...good, D: "1.234" }); assert.ok(errOf(r2, "D")); assert.equal(r2.warnings.length, 0);
 });
 
 test("labels shown in messages are the test-specific label when one is configured", () => {

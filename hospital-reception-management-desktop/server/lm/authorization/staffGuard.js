@@ -9,12 +9,14 @@ const TECHNICIAN_ROLE = "lab_technician";
 const isLabModule = (key) => typeof key === "string" && key.toLowerCase().startsWith("lab");
 
 /** Only the TRUE flags of laboratory modules, in a stable shape, so two permission maps can be compared. */
-const labFlags = (permissions) => {
+const labFlags = (permissions, { receptionist = false } = {}) => {
   const out = {};
   if (!permissions || typeof permissions !== "object") return out;
   for (const [mod, actions] of Object.entries(permissions)) {
     if (!isLabModule(mod) || !actions || typeof actions !== "object") continue;
-    const on = Object.keys(actions).filter((a) => actions[a] === true).sort();
+    // A receptionist's view-only access to laboratory reports is their baseline (every receptionist gets it by default), so it is
+    // not a "laboratory permission grant". Anything that can change a result or confirm receipt (edit) still needs the Super Admin.
+    const on = Object.keys(actions).filter((a) => actions[a] === true && !(receptionist && mod === "labreports" && a === "view")).sort();
     if (on.length) out[mod] = on;
   }
   return out;
@@ -33,8 +35,9 @@ const checkGrant = (actor, requested, existing) => {
     return "Only the Super Admin can assign the Laboratory Technician role.";
   }
   if (requested && requested.permissions !== undefined) {
-    const before = JSON.stringify(labFlags(existing && existing.permissions));
-    const after = JSON.stringify(labFlags(requested.permissions));
+    const receptionist = (wantsRole || (existing && existing.staffRole)) === "receptionist";
+    const before = JSON.stringify(labFlags(existing && existing.permissions, { receptionist }));
+    const after = JSON.stringify(labFlags(requested.permissions, { receptionist }));
     if (before !== after) return "Only the Super Admin can grant or change laboratory permissions.";
   }
   return null;

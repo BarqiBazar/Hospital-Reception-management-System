@@ -306,7 +306,11 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date(), lo
     const sk = Math.max(0, Number(skip) || 0);
     let rows;
     if (orderNumber) {
-      rows = await store.query("ordersByOrderNumber", { key: [hospitalId, String(orderNumber)], include_docs: true, limit: lim, skip: sk });
+      // Typing just the number is enough: "123", "T123" and "T-123" all find "T-123-2026".
+      const short = /^(?:T-?)?(\d+)$/i.exec(String(orderNumber).trim());
+      rows = short
+        ? await store.query("ordersByOrderNumber", { startkey: [hospitalId, `T-${short[1]}-`], endkey: [hospitalId, `T-${short[1]}-\ufff0`], include_docs: true, limit: lim, skip: sk })
+        : await store.query("ordersByOrderNumber", { key: [hospitalId, String(orderNumber)], include_docs: true, limit: lim, skip: sk });
     } else if (orderedBy && !patientRef) {
       // One account's own orders, newest first (index: [hospitalId, accountId, orderedAt]).
       rows = await store.query("ordersByCreator", {

@@ -4,8 +4,9 @@ import { Tag } from "primereact/tag";
 import { ConfirmDialog, confirmDialog } from "primereact/confirmdialog";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../api/lmApi";
+import { fmtDateTime } from "../utils/labFormat";
 
-const fmt = (iso) => { if (!iso) return "never"; const d = new Date(iso); return Number.isNaN(d.getTime()) ? "never" : d.toLocaleString(); };
+const fmt = (iso) => fmtDateTime(iso, "never");
 const mb = (bytes) => `${((Number(bytes) || 0) / 1048576).toFixed(2)} MB`;
 
 /**

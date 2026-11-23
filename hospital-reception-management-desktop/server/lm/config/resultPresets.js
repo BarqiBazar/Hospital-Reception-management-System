@@ -18,9 +18,12 @@
  */
 const { fieldsOf } = require("./templates");
 
-const PRESET_VERSION = 1;
+// 2 = more tests (blood film, KOH, the remaining cultures) and quick values for urine pH / specific gravity. A test processed at version 1 is
+// looked at again, but only fields that are STILL a free-text box with no options are converted: nothing the Administrator set up is touched.
+const PRESET_VERSION = 2;
 
 const HPF = ["Nil", "0-2 /HPF", "2-4 /HPF", "4-6 /HPF", "6-10 /HPF", "10-20 /HPF", "20-50 /HPF", "Plenty"];
+const CS_COUNT = ["No growth", "Scanty growth", "Light growth", "Moderate growth", "Heavy growth", "Profuse growth"];
 const CELLS_STOOL = ["Nil", "Occasional", "0-2 /HPF", "2-5 /HPF", "5-10 /HPF", "Plenty"];
 
 const PRESETS = [
@@ -31,6 +34,8 @@ const PRESETS = [
     EPITHELIAL: { options: ["Nil", "Occasional", "Few", "Moderate", "Plenty"], allowCustom: true },
     CRYSTALS: { options: ["Nil", "Calcium oxalate", "Uric acid", "Amorphous urates", "Amorphous phosphates", "Triple phosphate", "Calcium phosphate", "Cystine"], allowCustom: true, defaultValue: "Nil" },
     CASTS: { options: ["Nil", "Hyaline", "Granular", "Waxy", "RBC casts", "WBC casts", "Fatty"], allowCustom: true, defaultValue: "Nil" },
+    SG: { quickValues: ["1.000", "1.005", "1.010", "1.015", "1.020", "1.025", "1.030"] },
+    PH: { quickValues: ["5.0", "5.5", "6.0", "6.5", "7.0", "7.5", "8.0", "8.5", "9.0"] },
     OTHER: { options: ["Nil", "Bacteria (few)", "Bacteria (moderate)", "Bacteria (plenty)", "Yeast cells", "Trichomonas vaginalis", "Spermatozoa", "Mucus threads"], allowCustom: true, defaultValue: "Nil" },
   } },
   // ---- stool routine examination
@@ -57,17 +62,32 @@ const PRESETS = [
   { test: "MP-SMEAR", fields: {
     DENSITY: { options: ["+ (1-10 parasites per 100 thick-film fields)", "++ (11-100 per 100 fields)", "+++ (1-10 per field)", "++++ (more than 10 per field)"], allowCustom: true },
   } },
+  // ---- peripheral blood film: morphology in a few words (the Impression stays a sentence)
+  { test: "PBF", fields: {
+    RBCMORPH: { options: ["Normocytic normochromic", "Microcytic hypochromic", "Macrocytic", "Dimorphic picture", "Anisocytosis", "Anisopoikilocytosis", "Target cells seen", "Sickle cells seen"], allowCustom: true },
+    WBCMORPH: { options: ["Normal morphology", "Neutrophilia", "Lymphocytosis", "Eosinophilia", "Toxic granulation seen", "Atypical lymphocytes seen", "Blast cells seen"], allowCustom: true },
+  } },
+  // ---- KOH mount
+  { test: "KOH", fields: { FINDINGS: { options: ["No fungal elements seen", "Budding yeast cells seen", "Pseudohyphae seen", "Septate hyphae seen"], allowCustom: true } } },
   // ---- cultures: the organism isolated, by specimen
   { test: "URINE-CS", fields: {
     ORGANISM: { options: ["Escherichia coli", "Klebsiella pneumoniae", "Proteus mirabilis", "Pseudomonas aeruginosa", "Enterococcus faecalis", "Staphylococcus aureus", "Staphylococcus saprophyticus", "Candida albicans"], allowCustom: true },
     COUNT: { options: ["Less than 10^3 CFU/mL", "10^3 - 10^4 CFU/mL", "10^4 - 10^5 CFU/mL", "10^5 CFU/mL or more"], allowCustom: true },
   } },
-  { test: "STOOL-CS", fields: { ORGANISM: { options: ["Salmonella Typhi", "Salmonella Paratyphi", "Shigella species", "Vibrio cholerae", "Campylobacter species", "Escherichia coli (pathogenic strain)"], allowCustom: true } } },
-  { test: "THROAT-CS", fields: { ORGANISM: { options: ["Streptococcus pyogenes (Group A)", "Staphylococcus aureus", "Streptococcus pneumoniae", "Haemophilus influenzae", "Candida albicans"], allowCustom: true } } },
+  { test: "CSF-CS", fields: {
+    ORGANISM: { options: ["Streptococcus pneumoniae", "Neisseria meningitidis", "Haemophilus influenzae", "Escherichia coli", "Klebsiella pneumoniae", "Staphylococcus aureus", "Cryptococcus neoformans"], allowCustom: true },
+    COUNT: { options: CS_COUNT, allowCustom: true },
+  } },
+  { test: "FLUID-CS", fields: {
+    ORGANISM: { options: ["Escherichia coli", "Klebsiella pneumoniae", "Staphylococcus aureus", "Enterococcus species", "Pseudomonas aeruginosa", "Mycobacterium tuberculosis"], allowCustom: true },
+    COUNT: { options: CS_COUNT, allowCustom: true },
+  } },
+  { test: "STOOL-CS", fields: { COUNT: { options: CS_COUNT, allowCustom: true }, ORGANISM: { options: ["Salmonella Typhi", "Salmonella Paratyphi", "Shigella species", "Vibrio cholerae", "Campylobacter species", "Escherichia coli (pathogenic strain)"], allowCustom: true } } },
+  { test: "THROAT-CS", fields: { COUNT: { options: CS_COUNT, allowCustom: true }, ORGANISM: { options: ["Streptococcus pyogenes (Group A)", "Staphylococcus aureus", "Streptococcus pneumoniae", "Haemophilus influenzae", "Candida albicans"], allowCustom: true } } },
   { test: "BLOOD-CS", fields: { ORGANISM: { options: ["Staphylococcus aureus", "Coagulase-negative staphylococci", "Salmonella Typhi", "Salmonella Paratyphi", "Escherichia coli", "Klebsiella pneumoniae", "Streptococcus pneumoniae", "Pseudomonas aeruginosa", "Candida species"], allowCustom: true } } },
   { test: "WOUND-CS", fields: { ORGANISM: { options: ["Staphylococcus aureus", "Pseudomonas aeruginosa", "Escherichia coli", "Klebsiella pneumoniae", "Proteus species", "Streptococcus pyogenes", "Enterococcus species"], allowCustom: true } } },
-  { test: "SPUTUM-CS", fields: { ORGANISM: { options: ["Streptococcus pneumoniae", "Haemophilus influenzae", "Klebsiella pneumoniae", "Pseudomonas aeruginosa", "Staphylococcus aureus", "Moraxella catarrhalis"], allowCustom: true } } },
-  { test: "HVS-CS", fields: { ORGANISM: { options: ["Candida albicans", "Gardnerella vaginalis", "Group B Streptococcus", "Escherichia coli", "Staphylococcus aureus", "Neisseria gonorrhoeae"], allowCustom: true } } },
+  { test: "SPUTUM-CS", fields: { COUNT: { options: CS_COUNT, allowCustom: true }, ORGANISM: { options: ["Streptococcus pneumoniae", "Haemophilus influenzae", "Klebsiella pneumoniae", "Pseudomonas aeruginosa", "Staphylococcus aureus", "Moraxella catarrhalis"], allowCustom: true } } },
+  { test: "HVS-CS", fields: { COUNT: { options: CS_COUNT, allowCustom: true }, ORGANISM: { options: ["Candida albicans", "Gardnerella vaginalis", "Group B Streptococcus", "Escherichia coli", "Staphylococcus aureus", "Neisseria gonorrhoeae"], allowCustom: true } } },
 ];
 
 const norm = (s) => String(s || "").trim().toLowerCase();
@@ -102,6 +122,11 @@ const planResultOptions = ({ tests, templateHeads, applied = {} }) => {
           if (preset.defaultValue) next.defaultValue = preset.defaultValue;
           fieldConfig[fc] = next; convert.push(fc);
           items.push({ field: fc, label: cur.label || f.label, action: "dropdown" });
+        } else out.skipped.push({ test: t.code, field: fc, reason: "Already set up by the Administrator." });
+      } else if (preset.quickValues) {
+        if ((f.type === "decimal" || f.type === "numeric" || f.type === "percentage") && !(cur.quickValues || []).length) {
+          fieldConfig[fc] = { ...cur, quickValues: [...preset.quickValues] };
+          items.push({ field: fc, label: cur.label || f.label, action: "quick values" });
         } else out.skipped.push({ test: t.code, field: fc, reason: "Already set up by the Administrator." });
       } else if (preset.defaultValue) {
         const match = f.type === "dropdown" ? (cur.options || []).find((o) => norm(o) === norm(preset.defaultValue)) : null;

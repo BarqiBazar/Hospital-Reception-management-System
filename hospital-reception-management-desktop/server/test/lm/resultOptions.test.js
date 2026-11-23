@@ -157,8 +157,9 @@ test("every preset test and field exists in the shipped default package (no drif
       const f = byCode.get(code);
       assert.ok(f, `${p.test}.${code} exists`);
       if (pf.options) assert.equal(f.type, "text", `${p.test}.${code} is free text in the package`);
+      else if (pf.quickValues) assert.ok(["decimal", "numeric", "percentage"].includes(f.type), `${p.test}.${code} is a number field in the package`);
       else assert.equal(f.type, "dropdown", `${p.test}.${code} is a dropdown in the package`);
-      if (!pf.options) assert.ok(((t.fieldConfig[code] || {}).options || []).includes(pf.defaultValue), `${p.test}.${code} has the option "${pf.defaultValue}"`);
+      if (!pf.options && !pf.quickValues) assert.ok(((t.fieldConfig[code] || {}).options || []).includes(pf.defaultValue), `${p.test}.${code} has the option "${pf.defaultValue}"`);
     }
   }
 });

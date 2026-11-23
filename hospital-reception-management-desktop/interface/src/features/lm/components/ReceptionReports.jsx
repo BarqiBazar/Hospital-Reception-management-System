@@ -1,4 +1,6 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { DataTable } from "primereact/datatable";
+import { Column } from "primereact/column";
 import { Button } from "primereact/button";
 import { InputText } from "primereact/inputtext";
 import { Dropdown } from "primereact/dropdown";
@@ -12,6 +14,7 @@ import { lmApi, errorText } from "../api/lmApi";
 import { deskAction, downloadBlob, pdfName } from "../utils/reportHelpers";
 import { PdfViewerDialog } from "./PdfViewerDialog";
 import { fmtTime } from "../utils/resultHelpers";
+import { AttributeChips, IconAction, LabTableHeader, TABLE_PROPS, withSerial } from "./LabPage";
 
 export const DESK_STATUS_OPTIONS = [
   { label: "All reports", value: "" }, { label: "Pending", value: "pending" }, { label: "Processing", value: "processing" },
@@ -61,66 +64,62 @@ export const ReceptionReports = ({ can }) => {
     catch (e) { showGlobalToast({ severity: "error", summary: "Could not confirm", detail: errorText(e), life: 6000 }); await load(f); } finally { setBusy(""); }
   };
 
-  return (
-    <div className="p-4 space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold flex items-center gap-2" data-testid="reception-lab-reports"><i className="pi pi-file-pdf" style={{ color: "#2563eb" }} />Laboratory Reports</h2>
-        <p className="text-sm text-gray-500">A report is visible here as soon as the technician submits the result. <b>Pending Approval</b> copies are preliminary and stamped NOT APPROVED; only <b>Approved</b> reports are final. Reception can view, download and print them, but cannot change results or approve.</p>
-      </div>
-      <div className="border rounded p-3 space-y-2">
-        <div className="flex flex-wrap gap-2 items-center" onKeyDown={(e) => e.key === "Enter" && search()}>
-          <InputText value={f.patientName} onChange={set("patientName")} placeholder="Patient name" className="w-44" />
-          <InputText value={f.patientRef} onChange={set("patientRef")} placeholder="Patient ID" className="w-36 font-mono" />
-          <InputText value={f.token} onChange={set("token")} placeholder="Token" className="w-24 font-mono" />
-          <InputText value={f.orderNumber} onChange={set("orderNumber")} placeholder="Lab order number" className="w-44 font-mono" />
-          <InputText value={f.test} onChange={set("test")} placeholder="Test name" className="w-40" />
-        </div>
-        <div className="flex flex-wrap gap-2 items-center">
-          <label className="text-xs text-gray-500">From</label><input type="date" value={f.from} onChange={set("from")} className="p-inputtext p-component" />
-          <label className="text-xs text-gray-500">To</label><input type="date" value={f.to} onChange={set("to")} className="p-inputtext p-component" />
-          <Dropdown value={f.status} options={DESK_STATUS_OPTIONS} onChange={set("status")} className="w-60" />
+  const tableRows = useMemo(() => withSerial(rows), [rows]);
+  const header = (
+    <LabTableHeader title="Laboratory Reports" count={rows ? rows.length : 0} countLabel="Reports"
+      subtitle="Visible as soon as the technician submits the result. Pending Approval copies are preliminary and stamped NOT APPROVED; only Approved reports are final. You can view, download and print them, but not change results or approve."
+      filters={
+        <div className="flex flex-wrap gap-2 items-center w-full" onKeyDown={(e) => e.key === "Enter" && search()}>
+          <InputText value={f.patientName} onChange={set("patientName")} placeholder="Patient name" className="w-44" aria-label="Patient name" />
+          <InputText value={f.patientRef} onChange={set("patientRef")} placeholder="Patient ID" className="w-36 font-mono" aria-label="Patient ID" />
+          <InputText value={f.token} onChange={set("token")} placeholder="Token" className="w-24 font-mono" aria-label="Token" />
+          <InputText value={f.orderNumber} onChange={set("orderNumber")} placeholder="Lab order number" className="w-44 font-mono" aria-label="Lab order number" />
+          <InputText value={f.test} onChange={set("test")} placeholder="Test name" className="w-40" aria-label="Test name" />
+          <label className="text-xs text-gray-500" htmlFor="rlr-from">From</label><input id="rlr-from" type="date" value={f.from} onChange={set("from")} className="p-inputtext p-component" />
+          <label className="text-xs text-gray-500" htmlFor="rlr-to">To</label><input id="rlr-to" type="date" value={f.to} onChange={set("to")} className="p-inputtext p-component" />
+          <Dropdown value={f.status} options={DESK_STATUS_OPTIONS} onChange={set("status")} placeholder={DESK_STATUS_OPTIONS[0].label} style={{ minWidth: "14rem" }} aria-label="Report status" />
           <Button label="Search" icon="pi pi-search" onClick={search} />
-          <Button label="Clear" icon="pi pi-times" text onClick={reset} />
-        </div>
+          <Button label="Clear" icon="pi pi-times" severity="secondary" outlined onClick={reset} />
+        </div>} />
+  );
+
+  return (
+    <>
+      <div className="card" data-testid="reception-lab-reports">
+        <DataTable value={tableRows} header={header} loading={rows === null} emptyMessage="No reports match." {...TABLE_PROPS}>
+          <Column field="_sn" header="S. No" />
+          <Column header="Patient" style={{ minWidth: "10rem" }} body={(r) => <div><div className="font-medium">{r.patient?.name || "Walk-in"}</div><div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></div>} />
+          <Column header="Order / Token" body={(r) => <div><span className="font-mono whitespace-nowrap">{r.orderNumber}</span><div className="text-xs text-gray-500">Token {r.token ?? "-"}</div></div>} />
+          <Column header="Ordered by" body={(r) => <span title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</span>} />
+          <Column header="Referred by" body={(r) => <span className="whitespace-nowrap" title={referredByTitle(r.referredBy)}>{referredByText(r.referredBy)}</span>} />
+          <Column header="Test" style={{ minWidth: "11rem" }} body={(r) => (
+            <div>{r.testName}
+              {r.group ? <div className="text-xs text-gray-500">{[r.group, r.subgroup].filter(Boolean).join(" › ")}</div> : null}
+              <AttributeChips attributes={r.attributes} />
+            </div>)} />
+          <Column header="Sample collected" body={(r) => day(r.collectedAt)} />
+          <Column header="Report date" body={(r) => <div>{day(r.reportDate)}{r.designName ? <div className="text-xs text-gray-500">{r.designName}</div> : null}</div>} />
+          <Column header="Report status" style={{ minWidth: "11rem" }} body={(r) => (
+            <div><Tag value={r.final ? "Approved - Final" : r.statusLabel} severity={SEVERITY[r.status] || "info"} />
+              {r.canDownload && !r.final ? <div className="text-xs text-red-700 mt-1">Preliminary copy - not approved</div> : null}
+              {r.confirmedAt ? <div className="text-xs text-gray-500 mt-1">confirmed {fmtTime(r.confirmedAt)}</div> : null}
+              {r.approvalStatus ? <div className="text-xs text-gray-500 mt-1">{r.approvalStatus}</div> : null}</div>)} />
+          <Column header="Actions" body={(r) => {
+            const act = deskAction(r, can); const key = `${r.transactionId}:${r.lineNo}`; const off = busy === key;
+            return (
+              <div className="flex items-center gap-2 flex-nowrap">
+                {act.view ? (<>
+                  <IconAction icon="pi-eye" tip={r.final ? "View PDF" : "View preliminary"} onClick={() => view(r)} disabled={off} />
+                  <IconAction icon="pi-download" severity="secondary" tip="Download PDF" onClick={() => download(r)} disabled={off} />
+                  <IconAction icon="pi-print" severity="success" solid tip="Print report" onClick={() => print(r)} disabled={off} />
+                </>) : <IconAction icon="pi-info-circle" severity="secondary" tip="View status" onClick={() => setInfo(r)} />}
+                {act.confirm && <Button label="Confirm receipt" icon="pi pi-check" size="small" severity="success" onClick={() => confirm(r)} disabled={off} />}
+                {act.view && r.stage === "published" && can.confirmReports && <span className="text-xs text-gray-500">open it first, then confirm</span>}
+              </div>
+            );
+          }} />
+        </DataTable>
       </div>
-      {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">No reports match.</div>}
-      {rows && rows.length > 0 && (
-        <div className="overflow-x-auto"><table className="w-full text-sm border rounded">
-          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Patient</th><th>Order / Token</th><th>Ordered by</th><th>Referred by</th><th>Test</th><th>Group</th><th>Sample collected</th><th>Report date</th><th>Report status</th><th>Approval</th><th /></tr></thead>
-          <tbody>
-            {rows.map((r) => {
-              const act = deskAction(r, can); const key = `${r.transactionId}:${r.lineNo}`;
-              return (
-                <tr key={key} className="border-t align-top">
-                  <td className="p-2">{r.patient?.name || "Walk-in"}<div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></td>
-                  <td className="font-mono">{r.orderNumber}<div className="text-xs text-gray-500">token {r.token ?? "-"}</div></td>
-                  <td title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</td>
-                  <td title={referredByTitle(r.referredBy)}>{referredByText(r.referredBy)}</td>
-                  <td>{r.testName}
-                    {r.attributes && r.attributes.length
-                      ? <div className="flex flex-wrap gap-1 mt-1" data-testid="row-attributes">{r.attributes.map((a) => <span key={a.code} className="text-xs px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-100">{a.name}</span>)}</div>
-                      : null}
-                  </td>
-                  <td>{r.group || "-"}<div className="text-xs text-gray-500">{r.subgroup}</div></td>
-                  <td>{day(r.collectedAt)}</td>
-                  <td>{day(r.reportDate)}{r.designName ? <div className="text-xs text-gray-500">{r.designName}</div> : null}</td>
-                  <td><Tag value={r.final ? "Approved - Final" : r.statusLabel} severity={SEVERITY[r.status] || "info"} />{r.canDownload && !r.final ? <div className="text-xs text-red-700 mt-1">Preliminary copy - not approved</div> : null}{r.confirmedAt ? <div className="text-xs text-gray-500 mt-1">confirmed {fmtTime(r.confirmedAt)}</div> : null}</td>
-                  <td className="text-xs">{r.approvalStatus}</td>
-                  <td className="text-right p-2 space-x-1 whitespace-nowrap">
-                    {act.view ? (<>
-                      <Button label={r.final ? "View PDF" : "View preliminary"} icon="pi pi-eye" size="small" onClick={() => view(r)} disabled={busy === key} />
-                      <Button label="Download PDF" icon="pi pi-download" size="small" outlined onClick={() => download(r)} disabled={busy === key} />
-                      <Button label="Print Report" icon="pi pi-print" size="small" outlined onClick={() => print(r)} disabled={busy === key} />
-                    </>) : <Button label="View Status" icon="pi pi-info-circle" size="small" text onClick={() => setInfo(r)} />}
-                    {act.confirm && <Button label="Confirm receipt" icon="pi pi-check" size="small" severity="success" onClick={() => confirm(r)} disabled={busy === key} />}
-                    {act.view && r.stage === "published" && can.confirmReports && <span className="text-xs text-gray-500">open it first, then confirm</span>}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table></div>
-      )}
       {viewer && <PdfViewerDialog blob={viewer.blob} filename={pdfName(viewer.row)} title={`${viewer.row.testName} - order ${viewer.row.orderNumber}${viewer.row.final ? "" : " (preliminary, not approved)"}`} autoPrint={viewer.autoPrint} onDownload={() => downloadBlob(viewer.blob, pdfName(viewer.row))} onHide={() => setViewer(null)} />}
       <Dialog header="Report status" visible={!!info} onHide={() => setInfo(null)} style={{ width: "28rem" }}>
         {info && (<div className="space-y-2 text-sm">
@@ -130,6 +129,6 @@ export const ReceptionReports = ({ can }) => {
           <div className="text-gray-600">{info.canDownload ? "This is a preliminary copy and is not an approved report." : "No result has been submitted yet."}</div>
         </div>)}
       </Dialog>
-    </div>
+    </>
   );
 };

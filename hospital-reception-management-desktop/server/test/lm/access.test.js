@@ -14,8 +14,16 @@ const accountant = { _id: "a-1", adminId: "admin-1", staffRole: "accountant", pe
 
 const ADMIN_ONLY = ["lms.audit.view", "lms.backup.view", "lms.backup.manage", "lms.sync.run"];
 
-test("the Super Admin (role admin) holds every LM permission", () => {
-  for (const p of Object.keys(PERMISSIONS)) assert.equal(can(superAdmin, p), true, p);
+// The technician's daily work: the Super Admin runs the laboratory but does not do this work (server-enforced, not only hidden).
+const TECHNICIAN_WORK = ["lms.orders.view", "lms.samples.view", "lms.samples.create", "lms.samples.edit", "lms.results.view", "lms.results.enter", "lms.results.correct", "lms.reports.worklist", "lms.reports.approve"];
+
+test("the Super Admin (role admin) holds every LM permission EXCEPT the technician's daily work", () => {
+  for (const p of Object.keys(PERMISSIONS)) assert.equal(can(superAdmin, p), !TECHNICIAN_WORK.includes(p), p);
+  for (const p of ["lms.config.manage", "lms.config.view", "lms.dashboard.admin", "lms.reports.admin", "lms.audit.view", "lms.backup.manage", "lms.sync.run"]) assert.equal(can(superAdmin, p), true, p);
+});
+
+test("the technician's work rules are exactly the ones marked work:true (nothing else is hidden from the Super Admin)", () => {
+  assert.deepEqual(Object.keys(PERMISSIONS).filter((p) => PERMISSIONS[p].work).sort(), [...TECHNICIAN_WORK].sort());
 });
 
 test("the Medical Superintendent (staffRole admin) and the Accountant get NO LM permission except asking who they are", () => {
@@ -94,7 +102,7 @@ test("requirePermission: 401 without a user, 403 without the permission, next() 
 });
 
 test("describe() lists what the interface may show", () => {
-  assert.deepEqual(describe(superAdmin).permissions.sort(), Object.keys(PERMISSIONS).sort());
+  assert.deepEqual(describe(superAdmin).permissions.sort(), Object.keys(PERMISSIONS).filter((p) => !TECHNICIAN_WORK.includes(p)).sort());
   assert.equal(describe(technician).role, "laboratory_technician");
   assert.deepEqual(describe(accountant).permissions, ["lms.me"]);
 });

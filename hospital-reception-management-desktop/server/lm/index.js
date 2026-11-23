@@ -207,7 +207,7 @@ const build = (injected) => {
   });
 
   backupRef = backup;
-  const dashboard = createDashboardService({ store, reports, backup, recovery });
+  const dashboard = createDashboardService({ store, reports, backup, recovery, results });
 
   /** HMS laboratory transactions of one hospital since `sinceIso` (existing view, existing index). */
   const fetchTransactions = async (hospitalId, sinceIso) => {

@@ -244,7 +244,8 @@ test("field settings are validated per field type", async () => {
     const t = (fieldConfig) => s.tests.create({ ...ctx, body: complete({ code: `t${Math.random().toString(36).slice(2, 6)}`, hmsTestId: "i-beta", fieldConfig }) });
     await fails(() => t({ FA: { precision: 0 } }), "LMS_VALIDATION");                                         // decimal needs >= 1
     await fails(() => t({ FA: { precision: 11 } }), "LMS_VALIDATION");
-    await fails(() => t({ FA: { precision: 2, validation: { min: 5, max: 1 } } }), "LMS_VALIDATION");
+    // lowest/highest allowed values are gone: a request that still carries them is accepted and they are never stored
+    assert.equal(s.tests.validateFieldConfig({ code: "FA", type: "decimal" }, { precision: 2, validation: { min: 5, max: 1 } }, { complete: true }).validation, undefined);
     await fails(() => t({ FA: { precision: 2, referenceRanges: [{ low: 5, high: 1 }] } }), "LMS_VALIDATION");
     await fails(() => t({ FB: { options: ["x", "X"] } }), "LMS_VALIDATION");                                  // duplicate options
   } finally { await s.cleanup(); }
@@ -268,8 +269,12 @@ test("percentage and numeric fields follow their own rules; posneg and text have
       { code: "N", label: "Whole", type: "numeric" }, { code: "P", label: "Pct", type: "percentage" }, { code: "T", label: "Text", type: "text" }, { code: "PN", label: "Pos/neg", type: "posneg" }, { code: "M", label: "Multi", type: "multiselect" }] }] } } });
     const mk = (fc, extra = {}) => s.tests.create({ ...ctx, body: { code: `m${Math.random().toString(36).slice(2, 6)}`, name: "M", hmsTestId: "i-alpha", categoryCode: "cat", sampleRequirements: [{ sampleTypeCode: "SA" }], templateCode: "MIX", fieldConfig: fc, ...extra } });
     await fails(() => mk({ N: { precision: 2 } }), "LMS_VALIDATION");                       // a whole-number field has no decimals
-    await fails(() => mk({ P: { precision: 1, validation: { min: -1 } } }), "LMS_VALIDATION");
-    await fails(() => mk({ P: { precision: 1, validation: { max: 101 } } }), "LMS_VALIDATION");
+    const vf = (field, c) => s.tests.validateFieldConfig(field, c, { complete: true });
+    assert.equal(vf({ code: "P", type: "percentage" }, { precision: 1, validation: { min: -1 } }).validation, undefined, "legacy limits are ignored");
+    assert.throws(() => vf({ code: "P", type: "percentage" }, { precision: 1, quickValues: ["a"] }), (e) => e.code === "LMS_VALIDATION");     // quick values are numbers
+    assert.throws(() => vf({ code: "P", type: "percentage" }, { precision: 1, quickValues: ["5", "5"] }), (e) => e.code === "LMS_VALIDATION"); // all different
+    assert.throws(() => vf({ code: "T", type: "text" }, { quickValues: ["1"] }), (e) => e.code === "LMS_VALIDATION");                         // numeric fields only
+    assert.deepEqual(vf({ code: "P", type: "percentage" }, { precision: 1, quickValues: ["5.0", 6, "7.5"] }).quickValues, ["5.0", "6", "7.5"]);
     await fails(() => mk({ T: { maxLength: 0 } }), "LMS_VALIDATION");
     await fails(() => mk({ T: { unit: "u" } }), "LMS_VALIDATION");
     await fails(() => mk({ PN: { options: ["x"] } }), "LMS_VALIDATION");

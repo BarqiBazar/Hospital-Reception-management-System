@@ -15,7 +15,7 @@ const assert = require("node:assert");
 const {
   normalizePatientTypes, resolvePatientTypeName, withItemIds, itemKey, ruleForItem, ruleFor,
 } = require("../utils/patientBilling");
-const { accountantPermissionUpgrade, ACCOUNTANT_PERMS_MIGRATION } = require("../utils/bootstrap");
+const { accountantPermissionUpgrade, ACCOUNTANT_PERMS_MIGRATION, receptionistLabReportsUpgrade, RECEPTIONIST_LABREPORTS_MIGRATION } = require("../utils/bootstrap");
 
 /* ─────────────────────────── categories written by older builds ─────────────────────────── */
 
@@ -243,4 +243,32 @@ test("print policy: per-desk slip formats save, clamp to the whitelist, and surv
   saved = dbSettings.all().find((d) => d._id === "settings-main");
   assert.equal(saved.opdFee, 30);
   assert.deepEqual(saved.printPolicy.desks.general, "a5", "policy must survive other settings saves");
+});
+
+/* ─────────────── receptionists see laboratory reports by default (view only) ─────────────── */
+
+test("an existing receptionist is granted labreports.view ONCE, keeping every other permission, and never labreports.edit", () => {
+  const before = { staffRole: "receptionist", permissions: { feecollection: { create: true, view: true }, patients: { view: true } } };
+  const next = receptionistLabReportsUpgrade(before);
+  assert.deepEqual(next.permissions.labreports, { view: true });
+  assert.equal(next.permissions.labreports.edit, undefined, "confirming receipt is never granted by the upgrade");
+  assert.deepEqual(next.permissions.feecollection, before.permissions.feecollection);
+  assert.ok(next.permissionMigrations.includes(RECEPTIONIST_LABREPORTS_MIGRATION));
+  assert.equal(before.permissions.labreports, undefined, "the stored account is not mutated");
+});
+
+test("the receptionist upgrade does not overturn the Super Admin's decision, and touches nobody else", () => {
+  const first = receptionistLabReportsUpgrade({ staffRole: "receptionist", permissions: {} });
+  const revoked = { ...first, permissions: { ...first.permissions, labreports: { view: false } } };
+  assert.equal(receptionistLabReportsUpgrade(revoked), null, "removing the permission later is respected");
+  for (const staffRole of ["lab_technician", "accountant", "admin", undefined]) assert.equal(receptionistLabReportsUpgrade({ staffRole, permissions: {} }), null, String(staffRole));
+  assert.equal(receptionistLabReportsUpgrade(null), null);
+  const keepsEdit = receptionistLabReportsUpgrade({ staffRole: "receptionist", permissions: { labreports: { edit: true } } });
+  assert.deepEqual(keepsEdit.permissions.labreports, { edit: true, view: true }, "an existing edit flag is kept as it was");
+});
+
+test("new installs seed the reception desks with labreports.view and not labreports.edit", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "../scripts/build-base.js"), "utf8");
+  assert.match(src, /labreports: { view: true }/);
+  assert.doesNotMatch(src, /labreports: {[^}]*edit/);
 });

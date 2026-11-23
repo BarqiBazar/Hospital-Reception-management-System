@@ -70,6 +70,23 @@ export const LINE_STATUS = {
   partial_samples: { label: "Needs more samples", severity: "warning" },
   collected: SAMPLE_STATUS.collected, received: SAMPLE_STATUS.received, processing: SAMPLE_STATUS.processing, completed: SAMPLE_STATUS.completed,
 };
+/**
+ * The ONE order-level status the technician sees (Lab Orders list and the order popup), worked out from the tests' own
+ * sample progress so it uses exactly the words of the Samples page and never contradicts it: an order whose sample is
+ * "Collected" says Collected, not a generic "In progress"/"Received". Cancelled in HMS wins over everything.
+ * `order` is an order document ({ status, tests: [{ lineStatus }] }) or a results-search order ({ status, lines }).
+ */
+const SAMPLE_RANK = { collected: 1, received: 2, processing: 3, completed: 4 };
+export const orderStatusInfo = (order) => {
+  if (!order) return { label: "-", severity: "secondary" };
+  if (order.status === "cancelled") return { label: "Cancelled in HMS", severity: "danger" };
+  const statuses = (order.tests || order.lines || []).map((l) => l.lineStatus).filter(Boolean);
+  if (!statuses.length) return order.status === "in_progress" ? { label: "In progress", severity: "warning" } : LINE_STATUS.awaiting_sample;
+  if (statuses.every((s) => s === "awaiting_sample")) return LINE_STATUS.awaiting_sample;
+  if (statuses.some((s) => !SAMPLE_RANK[s])) return { label: "Partly sampled", severity: "warning" };   // some tests have no (complete) sample yet
+  const least = Object.keys(SAMPLE_RANK).find((k) => SAMPLE_RANK[k] === Math.min(...statuses.map((s) => SAMPLE_RANK[s])));
+  return SAMPLE_STATUS[least];
+};
 export const CONFIG_STATUS = {
   configured: { label: "Configured", severity: "success" },
   inactive: { label: "Test inactive", severity: "warning" },

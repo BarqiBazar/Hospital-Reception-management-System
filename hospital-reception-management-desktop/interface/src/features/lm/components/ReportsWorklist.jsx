@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useSearchParams } from "react-router-dom";
 import { orderedByName, orderedByTitle } from "../utils/orderedBy";
@@ -6,6 +6,10 @@ import { referredByText, referredByTitle } from "../utils/referredBy";
 import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
 import { InputText } from "primereact/inputtext";
+import { DataTable } from "primereact/datatable";
+import { Column } from "primereact/column";
+import { SearchInput } from "./SearchInput";
+import { IconAction, LabTableHeader, LabTabs, RefreshButton, TABLE_PROPS, withSerial } from "./LabPage";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../api/lmApi";
@@ -91,11 +95,12 @@ export const ReportsWorklist = ({ can }) => {
     const n = nextStep(row, can);
     if (!n) return null;
     const run = n.key === "release" ? () => setApproving({ row, note: "" }) : () => release(row, undefined);
-    return <Button label={n.label} icon={n.icon} size="small" onClick={run} disabled={!!busy} data-testid={`step-${n.key}`} />;
+    return <Button label={n.label} icon={n.icon} size="small" className="whitespace-nowrap" onClick={run} disabled={!!busy} data-testid={`step-${n.key}`} />;
   };
 
-  const preview = async (row, reportNo) => {
-    try { setViewer({ blob: await lmApi.reports.file(row.transactionId, row.lineNo, reportNo), row, reportNo }); }
+  // autoPrint opens the viewer and starts printing as soon as the PDF has loaded (the technician's "Print" button).
+  const preview = async (row, reportNo, autoPrint = false) => {
+    try { setViewer({ blob: await lmApi.reports.file(row.transactionId, row.lineNo, reportNo), row, reportNo, autoPrint }); }
     catch (e) { showGlobalToast({ severity: "error", summary: "Could not open the report", detail: errorText(e), life: 6000 }); }
   };
   const save = async (row, reportNo) => {
@@ -104,71 +109,60 @@ export const ReportsWorklist = ({ can }) => {
   };
   const openDetail = async (row) => { try { setDetail({ row, data: await lmApi.reports.get(row.transactionId, row.lineNo) }); } catch (e) { showGlobalToast({ severity: "error", summary: "Report", detail: errorText(e), life: 6000 }); } };
 
+  const tableRows = useMemo(() => withSerial(rows), [rows]);
+  const header = (
+    <LabTableHeader title="Laboratory Reports" subtitle="One click after the manual approval: it is recorded, the PDF is made and published to reception. Approval itself happens outside this software."
+      count={rows ? rows.length : 0} countLabel="Reports"
+      actions={<>
+        <RefreshButton onClick={load} />
+        <SearchInput value={orderNumber} onChange={(v) => { setOrderNumber(v); setPatientRef(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="HMS order number" width="14rem" className="font-mono" />
+        <SearchInput value={patientRef} onChange={(v) => { setPatientRef(v); setOrderNumber(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="Patient ID" width="12rem" className="font-mono" />
+        <Button label="Search" icon="pi pi-search" size="small" onClick={load} disabled={!orderNumber.trim() && !patientRef.trim()} />
+      </>}
+      filters={<LabTabs label="Report tabs" testId="report-tabs" value={searching ? null : tab}
+        tabs={WORK_TABS.map((t) => ({ value: t.value, label: t.label, count: counts ? counts[t.value] : undefined }))}
+        onChange={(v) => { setOrderNumber(""); setPatientRef(""); setTab(v); if (tab === v) load(); }}>
+        {searching && <span className="self-center text-xs text-gray-500">Search results from both tabs</span>}
+      </LabTabs>} />
+  );
+
   return (
-    <div className="p-4 space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold flex items-center gap-2"><i className="pi pi-file-pdf" style={{ color: "#2563eb" }} />Laboratory Reports</h2>
-        <p className="text-sm text-gray-500">One click after the manual approval: it is recorded, the PDF is made and published to reception. Approval itself happens outside this software.</p>
-      </div>
-      <div className="border rounded p-3 space-y-3">
-        <div role="tablist" aria-label="Report tabs" className="flex gap-2" data-testid="report-tabs">
-          {WORK_TABS.map((t) => {
-            const on = !searching && tab === t.value;
+    <>
+      <div className="card">
+        <DataTable value={tableRows} header={header} emptyMessage={searching ? "Nothing found." : tab === "waiting" ? "Nothing is waiting for approval." : "No approved reports yet."} {...TABLE_PROPS}>
+          <Column field="_sn" header="S. No" />
+          <Column header="Order No." body={(r) => <div><span className="font-mono whitespace-nowrap">{r.orderNumber}</span><div className="text-xs text-gray-500">Token {r.token ?? "-"}</div></div>} />
+          <Column header="Patient" style={{ minWidth: "11rem" }} body={(r) => <div><div className="font-medium">{r.patient?.name || "Walk-in"}</div><div className="text-xs text-gray-500">{r.patient?.patientRef || ""}</div></div>} />
+          <Column header="Ordered by" body={(r) => <span title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</span>} />
+          <Column header="Referred by" body={(r) => <span className="whitespace-nowrap" title={referredByTitle(r.referredBy)}>{referredByText(r.referredBy)}</span>} />
+          <Column header="Test" body={(r) => r.testName} />
+          <Column header="Result" body={(r) => <div>v{r.resultVersion}{r.correctionOpen ? <div className="text-xs text-amber-700">correction open</div> : null}</div>} />
+          <Column header="Report" style={{ minWidth: "13rem" }} body={(r) => {
+            const st = STAGES[r.stage] || { label: r.stage, severity: "info" };
             return (
-              <button key={t.value} type="button" role="tab" aria-selected={on} data-testid={`tab-${t.value}`}
-                onClick={() => { setOrderNumber(""); setPatientRef(""); setTab(t.value); if (tab === t.value) load(); }}
-                className={`px-4 py-2 rounded-lg border text-sm font-semibold ${on ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"}`}>
-                {t.label}{counts ? <span className={`ml-2 px-2 py-0.5 rounded-full text-xs ${on ? "bg-white text-blue-700" : "bg-gray-100 text-gray-700"}`}>{counts[t.value]}</span> : null}
-              </button>
+              <div>
+                <Tag value={st.label} severity={st.severity} />
+                {r.outdated && <div className="text-xs text-amber-700 mt-1">The earlier report was replaced; this corrected result needs a new approval.</div>}
+                {r.orderStatus === "cancelled" && <div className="text-xs text-red-700 mt-1">Order cancelled in HMS</div>}
+                {r.approval && <div className="text-xs text-gray-500 mt-1">{approvalText(r.approval)} {fmtTime(r.approval.at)}</div>}
+              </div>
             );
-          })}
-          {searching && <span className="self-center text-xs text-gray-500">Search results from both tabs</span>}
-        </div>
-        <div className="flex flex-wrap gap-2 items-center">
-          <InputText value={orderNumber} onChange={(e) => { setOrderNumber(e.target.value); setPatientRef(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="HMS order number" className="w-56 font-mono" />
-          <InputText value={patientRef} onChange={(e) => { setPatientRef(e.target.value); setOrderNumber(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="Patient ID" className="w-48 font-mono" />
-          <Button label="Search" icon="pi pi-search" onClick={load} disabled={!orderNumber.trim() && !patientRef.trim()} />
-          <Button label="Refresh" icon="pi pi-refresh" text onClick={load} />
-        </div>
+          }} />
+          <Column header="Actions" body={(r) => (
+            <div className="flex items-center gap-2 flex-nowrap">
+              {step(r)}
+              {designs && designs.designs.length > 0 && r.stage !== "published" && r.stage !== "viewed" && r.stage !== "confirmed" && <IconAction icon="pi-palette" severity="help" size="small" tip={choice[rowKey(r)] ? `Report design: ${designName(designs.designs, choice[rowKey(r)])}` : "Preview this report in another layout"} onClick={() => openChooser(r)} />}
+              {r.reportNo > 0 && <IconAction icon="pi-eye" size="small" tip="Preview report" onClick={() => preview(r)} />}
+              {r.reportNo > 0 && <IconAction icon="pi-print" severity="success" size="small" tip="Print report" onClick={() => preview(r, undefined, true)} />}
+              {r.reportNo > 0 && <IconAction icon="pi-download" severity="secondary" size="small" tip="Download PDF" onClick={() => save(r)} />}
+              {can.approveReports && r.canRevoke && <Button label="Revoke approval" size="small" severity="danger" outlined onClick={() => setRevoking({ row: r, reason: "" })} />}
+              <IconAction icon="pi-info-circle" severity="secondary" size="small" tip="History" onClick={() => openDetail(r)} />
+            </div>
+          )} />
+        </DataTable>
       </div>
 
-      {rows && rows.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">{searching ? "Nothing found." : tab === "waiting" ? "Nothing is waiting for approval." : "No approved reports yet."}</div>}
-      {rows && rows.length > 0 && (
-        <table className="w-full text-sm border rounded">
-          <thead><tr className="text-left text-xs text-gray-500 bg-gray-50"><th className="p-2">Order</th><th>Patient</th><th>Ordered by</th><th>Referred by</th><th>Test</th><th>Result</th><th>Report</th><th /></tr></thead>
-          <tbody>
-            {rows.map((r) => {
-              const st = STAGES[r.stage] || { label: r.stage, severity: "info" };
-              return (
-                <tr key={`${r.transactionId}:${r.lineNo}`} className="border-t align-top">
-                  <td className="p-2 font-mono">{r.orderNumber}<div className="text-xs text-gray-500">token {r.token ?? "-"}</div></td>
-                  <td>{r.patient?.name || "Walk-in"}<div className="text-xs text-gray-500">{r.patient?.patientRef || ""}</div></td>
-                  <td title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</td>
-                  <td title={referredByTitle(r.referredBy)}>{referredByText(r.referredBy)}</td>
-                  <td>{r.testName}</td>
-                  <td>v{r.resultVersion}{r.correctionOpen ? <div className="text-xs text-amber-700">correction open</div> : null}</td>
-                  <td>
-                    <Tag value={st.label} severity={st.severity} />
-                    {r.outdated && <div className="text-xs text-amber-700 mt-1">The earlier report was replaced; this corrected result needs a new approval.</div>}
-                    {r.orderStatus === "cancelled" && <div className="text-xs text-red-700 mt-1">Order cancelled in HMS</div>}
-                    {r.approval && <div className="text-xs text-gray-500 mt-1">{approvalText(r.approval)} {fmtTime(r.approval.at)}</div>}
-                  </td>
-                  <td className="text-right p-2 space-x-1 whitespace-nowrap">
-                    {step(r)}
-                    {designs && designs.designs.length > 0 && r.stage !== "published" && r.stage !== "viewed" && r.stage !== "confirmed" && <Button icon="pi pi-palette" size="small" text aria-label="Choose report design" onClick={() => openChooser(r)} tooltip={choice[rowKey(r)] ? `Selected: ${designName(designs.designs, choice[rowKey(r)])}` : "Preview this report in another layout"} />}
-                    {r.reportNo > 0 && <Button label="Preview" icon="pi pi-eye" size="small" text onClick={() => preview(r)} />}
-                    {r.reportNo > 0 && <Button icon="pi pi-download" size="small" text tooltip="Download PDF" onClick={() => save(r)} />}
-                    {can.approveReports && r.canRevoke && <Button label="Revoke approval" size="small" text severity="danger" onClick={() => setRevoking({ row: r, reason: "" })} />}
-                    <Button icon="pi pi-info-circle" size="small" text tooltip="History" onClick={() => openDetail(r)} />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-
-      {viewer && <PdfViewerDialog blob={viewer.blob} filename={pdfName(viewer.row, viewer.reportNo)} title={`${viewer.row.testName} - order ${viewer.row.orderNumber}`} onDownload={() => downloadBlob(viewer.blob, pdfName(viewer.row, viewer.reportNo))} onHide={() => setViewer(null)} />}
+      {viewer && <PdfViewerDialog blob={viewer.blob} filename={pdfName(viewer.row, viewer.reportNo)} title={`${viewer.row.testName} - order ${viewer.row.orderNumber}`} autoPrint={!!viewer.autoPrint} onDownload={() => downloadBlob(viewer.blob, pdfName(viewer.row, viewer.reportNo))} onHide={() => setViewer(null)} />}
       {choosing && designs && (
         <ReportDesignDialog row={choosing} designs={designs} selected={choice[rowKey(choosing)]} onSelect={(id) => pickDesign(choosing, id)} onHide={() => setChoosing(null)} />
       )}
@@ -212,6 +206,6 @@ export const ReportsWorklist = ({ can }) => {
           </div>
         )}
       </Dialog>
-    </div>
+    </>
   );
 };

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { canAccessRoute, resolveLandingRoute } from "@/conf/routePermissions";
+import { adminCanOpen, canAccessRoute, resolveLandingRoute } from "@/conf/routePermissions";
 import { clearAuthCache } from "@/utils/auth/authStore";
 
 /**
@@ -81,7 +81,7 @@ function AuthLayout({ children, path }) {
 
           // Super Admin / Admin account bypasses per-module restrictions.
           if (userData.role === "admin") {
-            if (isLoginPath) navigate("/");
+            if (isLoginPath || !adminCanOpen(path)) navigate("/");   // the technician's work screens are not the Super Admin's
             return;
           }
 

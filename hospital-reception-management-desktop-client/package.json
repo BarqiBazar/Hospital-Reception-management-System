@@ -59,6 +59,9 @@
       "category": "public.app-category.medical"
     },
     "linux": {
+      "executableArgs": [
+        "--no-sandbox"
+      ],
       "target": [
         "AppImage",
         "deb"

@@ -13,7 +13,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canAccessRoute, resolveLandingRoute, hasAnyPermission, routePermissions } from "../src/conf/routePermissions.js";
+import { canAccessRoute, resolveLandingRoute, hasAnyPermission, routePermissions, adminCanOpen, ADMIN_HIDDEN_ROUTES } from "../src/conf/routePermissions.js";
 
 // The accountant, as seeded and as migrated onto existing installs.
 const ACCOUNTANT = {
@@ -204,4 +204,22 @@ test("Laboratory Reports (administrator page) is reachable by no staff permissio
   assert.equal(canAccessRoute("/lms/lab-reports", { labreports: { view: true } }), true);
   assert.equal(canAccessRoute("/lms/lab-reports", { laborders: { view: true } }), false, "the technician flags do not open the reception report page");
   assert.equal(canAccessRoute("/lms/lab-reports", {}), false);
+});
+
+// ---- Role split for the laboratory: the technician works, reception reads reports, the Super Admin runs the lab but does not work it ----
+test("the Super Admin does not open Lab Orders, Samples, Results or the Reports worklist; every other laboratory and HMS screen stays open", () => {
+  assert.deepEqual([...ADMIN_HIDDEN_ROUTES].sort(), ["/lms/orders", "/lms/reports", "/lms/results", "/lms/samples"]);
+  for (const p of ADMIN_HIDDEN_ROUTES) assert.equal(adminCanOpen(p), false, p);
+  for (const p of ["/lms/dashboard", "/lms/config", "/lms/backup", "/lms/admin-reports", "/lms/lab-reports", "/", "/staff", "/hospital-setup", "/transactions", "/system", "/patients"]) assert.equal(adminCanOpen(p), true, p);
+});
+
+test("the technician still opens the four work screens (the hiding is for the Super Admin only)", () => {
+  const TECH = { laborders: { view: true, create: true, edit: true }, labreports: { view: true } };
+  for (const p of ADMIN_HIDDEN_ROUTES) assert.equal(canAccessRoute(p, TECH), true, p);
+});
+
+test("a receptionist with labreports.view (their default) opens the reception Laboratory Reports page and none of the technician screens", () => {
+  const REC = { feecollection: { create: true, view: true }, labreports: { view: true } };
+  assert.equal(canAccessRoute("/lms/lab-reports", REC), true);
+  for (const p of [...ADMIN_HIDDEN_ROUTES, "/lms/dashboard", "/lms/config", "/lms/backup", "/lms/admin-reports"]) assert.equal(canAccessRoute(p, REC), false, p);
 });

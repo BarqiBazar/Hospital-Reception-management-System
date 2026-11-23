@@ -38,9 +38,9 @@ const addSampleRoutes = (router, { samples }) => {
 
   router.get("/samples", requirePermission("lms.samples.view"), asyncHandler(async (req, res) => {
     const { status, patientRef, orderNumber } = req.query;
-    if (status !== undefined && !["collected", "received", "processing", "completed", "rejected"].includes(String(status))) throw new LmError("LMS_BAD_QUERY", "Unknown status filter", 400);
+    if (status !== undefined && status !== "" && status !== "all" && !["collected", "received", "processing", "completed", "rejected"].includes(String(status))) throw new LmError("LMS_BAD_QUERY", "Unknown status filter", 400);
     res.status(200).json({ samples: await samples.list({
-      hospitalId: req.lm.hospitalId, status: status ? String(status) : undefined,
+      hospitalId: req.lm.hospitalId, status: status && status !== "all" ? String(status) : undefined,
       patientRef: typeof patientRef === "string" ? patientRef.slice(0, 60) : undefined, orderNumber: typeof orderNumber === "string" ? orderNumber.slice(0, 60) : undefined,
       limit: intIn(req.query.limit, 1, 200, 50), skip: intIn(req.query.skip, 0, 100000, 0),
     }) });

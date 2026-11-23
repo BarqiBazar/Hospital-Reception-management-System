@@ -18,10 +18,9 @@ import { AUTH_CHANGED_EVENT } from "@/providers/SettingsProvider";
 //   • a username → staff             → /staff/login (the server, over the LAN)
 // Staff are differentiated server-side by staffRole (Medical Supt. / Accountant / Receptionist).
 const ADMIN_BASE = "http://localhost:8100";
-// The stand-alone Laboratory app (build identity from preload appMode). It signs in only the Super Admin and the
-// Laboratory Technician, and both reach the server at the saved/entered address (it is not necessarily this PC).
+// The stand-alone Laboratory app (build identity from preload appMode). It signs in only the Laboratory Technician (the Super
+// Admin uses the Server Station), who reaches the server at the saved/entered address (it is not necessarily this PC).
 const IS_LAB_APP = (typeof window !== "undefined" && window.electronAPI?.appMode || "").toLowerCase() === "laboratory";
-const adminBaseFor = (serverAddress) => (IS_LAB_APP ? (normalizeServer(serverAddress) || ADMIN_BASE) : ADMIN_BASE);
 
 const normalizeServer = (raw) => {
   let s = (raw || "").trim();
@@ -88,7 +87,7 @@ export default function Login() {
   }, [lock]);
 
   const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-  const baseForCurrent = () => ((identifier.includes("@") && !IS_LAB_APP) ? ADMIN_BASE : (normalizeServer(server) || ADMIN_BASE));
+  const baseForCurrent = () => (identifier.includes("@") ? ADMIN_BASE : (normalizeServer(server) || ADMIN_BASE));
 
   const handleUnlock = async () => {
     if (!window.confirm("Unlock login now instead of waiting for the timer?")) return;
@@ -202,8 +201,13 @@ export default function Login() {
       showGlobalToast({ severity: "warn", summary: "Missing details", detail: "Enter your username/email and password." });
       return;
     }
+    // The Laboratory app is for the Laboratory Technician only; the Super Admin (email) signs in on the Server Station.
+    if (IS_LAB_APP && id.includes("@")) {
+      showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "The Super Admin does not sign in to the Laboratory app. Use the Server Station." });
+      return;
+    }
     // A reception-desk client is for staff only — the Super Admin (email) signs in on the Server.
-    if (!stationIsServer && !IS_LAB_APP && id.includes("@")) {
+    if (!stationIsServer && id.includes("@")) {
       showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Super Admin sign-in is only available on the Server station." });
       return;
     }
@@ -211,9 +215,9 @@ export default function Login() {
     try {
       // Email → Super Admin (always on the server PC / localhost).
       if (id.includes("@")) {
-        const res = await axios.post(`${adminBaseFor(server)}/admin/login`, { email: id, password });
+        const res = await axios.post(`${ADMIN_BASE}/admin/login`, { email: id, password });
         const d = res?.data || {};
-        await window.electronAPI?.saveServerUrl?.(adminBaseFor(server));
+        await window.electronAPI?.saveServerUrl?.(ADMIN_BASE);
         await window.electronAPI?.saveUserData?.({
           role: d.role || "admin",
           isSuperAdmin: d.isSuperAdmin === true,
@@ -241,10 +245,10 @@ export default function Login() {
       // Superintendent (staffRole "admin") is restricted to the Server station.
       const roleOfStaff = d.staffRole || "receptionist";
       if (IS_LAB_APP && roleOfStaff !== "lab_technician") {
-        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Laboratory Technician and the Super Admin sign in to the Laboratory app." });
+        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Laboratory Technician signs in to the Laboratory app." });
         return;
       }
-      if (!IS_LAB_APP && !stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
+      if (!stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
         showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only Receptionist and Accountant sign in on a reception desk." });
         return;
       }

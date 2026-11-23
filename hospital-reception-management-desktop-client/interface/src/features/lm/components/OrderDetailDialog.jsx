@@ -11,13 +11,14 @@ import { printLabel } from "../utils/labelHtml";
 import { ACTION_LABEL, commonTypes, defaultPick, isSelectable, linesNeedingReplacement, sampleActions } from "../utils/sampleHelpers";
 import { RESULT_STATUS, lineAction } from "../utils/resultHelpers";
 import { ResultEntryDialog } from "./ResultEntryDialog";
-import { CONFIG_STATUS, LINE_STATUS, SAMPLE_STATUS } from "../utils/templateHelpers";
+import { CONFIG_STATUS, LINE_STATUS, SAMPLE_STATUS, orderStatusInfo } from "../utils/templateHelpers";
+import { fmtDateTime } from "../utils/labFormat";
 import { PaymentSummary, PaymentTag } from "./PaymentSummary";
 import { pkr } from "../utils/priceListHelpers";
 import { orderedByText, orderedByTitle } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 
-const fmt = (iso) => { if (!iso) return ""; const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(); };
+const fmt = (iso) => fmtDateTime(iso, "");
 
 /**
  * The technician's working view of one order: patient, assigned tests with their laboratory configuration status and
@@ -114,7 +115,7 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
               <div>Token {order.hmsTokenNumber ?? "-"} · ordered {fmt(order.orderedAt)}</div>
               <div title={orderedByTitle(order.orderedBy)}>Ordered by <span className="font-medium">{orderedByText(order.orderedBy)}</span></div>
               <div title={referredByTitle(order.referredBy)}>Referred by <span className="font-medium">{referredByText(order.referredBy)}</span></div>
-              <Tag value={{ received: "Received", in_progress: "In progress", cancelled: "Cancelled in HMS" }[order.status] || order.status} severity={order.status === "cancelled" ? "danger" : order.status === "in_progress" ? "warning" : "success"} />
+              {(() => { const st = orderStatusInfo({ status: order.status, lines }); return <Tag value={st.label} severity={st.severity} />; })()}
               {order.reviewRequired && <div className="mt-1"><Tag value={`Needs review: ${order.reviewRequired.reason}`} severity="warning" /></div>}
             </div>
           </div>
@@ -125,30 +126,28 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
             </div>
           )}
 
-          <PaymentSummary payment={payment} />
-
           <div>
             <h4 className="font-semibold mb-2">Assigned tests</h4>
-            <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-gray-500"><th className="w-8" /><th>Test</th><th>Configuration</th><th>Needs sample</th><th className="text-right">Price</th><th>Payment</th><th>Laboratory status</th><th>Samples</th><th /></tr></thead>
+            <table className="lab-table">
+              <thead><tr><th className="w-8" /><th>Test</th><th>Configuration</th><th>Sample type</th><th className="lab-num">Price</th><th>Payment</th><th>Laboratory status</th><th>Samples</th><th /></tr></thead>
               <tbody>
                 {lines.map((l) => {
                   const selectable = detail.canRegister && can.create && isSelectable(l, samples);
                   const st = LINE_STATUS[l.lineStatus] || { label: l.lineStatus, severity: "info" };
                   return (
-                    <tr key={l.lineNo} className="border-t">
-                      <td className="py-1"><Checkbox disabled={!selectable} checked={picked.includes(l.lineNo)} onChange={(e) => setPicked((p) => (e.checked ? [...p, l.lineNo] : p.filter((n) => n !== l.lineNo)))} /></td>
-                      <td>{l.name}{l.attributes && l.attributes.length ? <div className="flex flex-wrap gap-1 mt-0.5">{l.attributes.map((a) => <Tag key={a.code} value={a.name} severity="info" className="text-xs" />)}</div> : null}{l.test && l.test.name !== l.name ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : l.test ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : null}{l.matchedBy === "name" && <span className="text-xs text-amber-700"> matched by name</span>}</td>
+                    <tr key={l.lineNo}>
+                      <td><Checkbox disabled={!selectable} checked={picked.includes(l.lineNo)} onChange={(e) => setPicked((p) => (e.checked ? [...p, l.lineNo] : p.filter((n) => n !== l.lineNo)))} /></td>
+                      <td>{l.name}{l.attributes && l.attributes.length ? <div className="flex flex-wrap gap-1 mt-0.5">{l.attributes.filter((a) => !/^comments?$/i.test(String(a.name || a.code || "").trim())).map((a) => <Tag key={a.code} value={a.name} severity="info" className="text-xs" />)}</div> : null}{l.test && l.test.name !== l.name ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : l.test ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : null}{l.matchedBy === "name" && <span className="text-xs text-amber-700"> matched by name</span>}</td>
                       <td><Tag value={CONFIG_STATUS[l.configStatus].label} severity={CONFIG_STATUS[l.configStatus].severity} /></td>
-                      <td className="text-xs">{l.test ? l.test.sampleRequirements.map((r) => r.sampleTypeName).join(" + ") : "-"}</td>
-                      <td className="text-right font-mono text-xs">{payment ? (() => { const p = payment.tests.find((x) => x.name === l.name); return p ? pkr(p.price) : "-"; })() : "-"}</td>
+                      <td>{l.test ? l.test.sampleRequirements.map((r) => r.sampleTypeName).join(" + ") : "-"}</td>
+                      <td className="lab-num whitespace-nowrap">{payment ? (() => { const p = payment.tests.find((x) => x.name === l.name); return p ? pkr(p.price) : "-"; })() : "-"}</td>
                       <td><PaymentTag payment={payment} /></td>
                       <td><Tag value={st.label} severity={st.severity} />{l.needsRecollection && <Tag className="ml-1" value="Recollect" severity="danger" />}</td>
-                      <td className="font-mono text-xs">{(l.sampleIds || []).join(", ")}</td>
-                      <td className="text-right">{(() => {
+                      <td className="font-mono text-xs whitespace-nowrap">{(l.sampleIds || []).join(", ")}</td>
+                      <td className="text-right whitespace-nowrap">{(() => {
                         const r = results[l.lineNo]; if (!r) return null;
                         const act = lineAction(r, can); const rs = RESULT_STATUS[r.resultStatus] || RESULT_STATUS.none;
-                        if (!act.enabled && r.resultStatus === "none") return <span className="text-xs text-gray-500" title={act.why}>{act.why ? "Needs a received sample" : ""}</span>;
+                        if (!act.enabled && r.resultStatus === "none") return <span className="text-xs text-gray-500 whitespace-nowrap" title={act.why}>{act.why ? "Needs a received sample" : ""}</span>;
                         return <span className="whitespace-nowrap">{r.resultStatus !== "none" && <Tag value={rs.label} severity={rs.severity} className="mr-2" />}<Button label={act.label} icon="pi pi-pencil" size="small" disabled={!act.enabled || order.status === "cancelled" && r.resultStatus === "none"} onClick={() => setOpenResult(l.lineNo)} data-testid={`enter-result-${l.lineNo}`} /></span>;
                       })()}</td>
                     </tr>
@@ -169,7 +168,7 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
                   <Dropdown value={typeCode} options={types.map((t) => ({ label: typeName(t), value: t }))} onChange={(e) => setTypeCode(e.value)} disabled={!picked.length} placeholder={picked.length ? (types.length ? "Choose" : "No common sample type") : "Tick tests first"} className="w-full" />
                 </div>
                 <Button label="Register" icon="pi pi-plus" onClick={() => register(false)} disabled={busy || !picked.length || !typeCode} data-testid="register-sample" />
-                <Button label="Register and print label" icon="pi pi-print" onClick={() => register(true)} disabled={busy || !picked.length || !typeCode} />
+                <Button label="Register and print label" icon="pi pi-print" outlined onClick={() => register(true)} disabled={busy || !picked.length || !typeCode} />
                 {replace && <Button label="Cancel replacement" text onClick={() => { setReplace(null); setPicked([]); setTypeCode(""); }} />}
               </div>
               {picked.length > 1 && !types.length && <p className="text-xs text-amber-700">The ticked tests do not share a sample type. Tick fewer tests, or register them separately.</p>}
@@ -202,6 +201,8 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
               })}
             </div>
           </div>
+
+          <PaymentSummary payment={payment} />
         </div>
       )}
 

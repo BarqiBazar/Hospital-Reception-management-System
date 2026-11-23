@@ -76,7 +76,7 @@ test("the sample id format is validated: only L-YYMMDD-NNNN (4 or more digits) i
     assert.equal(isSampleId(bad), false, JSON.stringify(bad));
     if (typeof bad === "string" || bad == null) assert.throws(() => code128Modules(bad), /Not a laboratory sample id/);
   }
-  assert.equal(SAMPLE_ID_RE.source, "^L-\\d{6}-\\d{4,}$");
+  assert.equal(SAMPLE_ID_RE.source, "^L(?:-\\d{6}-\\d{4,}|\\d{1,9})$");
 });
 
 // ---- label layout -------------------------------------------------------------------------------------------------------

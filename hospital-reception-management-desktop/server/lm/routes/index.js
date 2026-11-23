@@ -96,12 +96,12 @@ const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samp
   // ---- orders (received from HMS) ----
   router.get("/orders", requirePermission("lms.orders.view"), asyncHandler(async (req, res) => {
     const { orderNumber, patientRef, status } = req.query;
-    if (status !== undefined && !["received", "in_progress", "cancelled"].includes(String(status))) throw new LmError("LMS_BAD_QUERY", "Unknown status filter", 400);
+    if (status !== undefined && status !== "" && status !== "all" && !["received", "in_progress", "cancelled"].includes(String(status))) throw new LmError("LMS_BAD_QUERY", "Unknown status filter", 400);
     const list = await orders.list({
       hospitalId: req.lm.hospitalId,
       orderNumber: typeof orderNumber === "string" ? orderNumber.slice(0, 60) : undefined,
       patientRef: typeof patientRef === "string" ? patientRef.slice(0, 60) : undefined,
-      status: status ? String(status) : undefined,
+      status: status && status !== "all" ? String(status) : undefined,
       limit: intIn(req.query.limit, 1, 200, 50),
       skip: intIn(req.query.skip, 0, 100000, 0),
     });

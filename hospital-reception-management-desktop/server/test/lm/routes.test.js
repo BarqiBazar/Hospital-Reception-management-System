@@ -77,8 +77,9 @@ const call = async (method, path, user, body) => {
 // route -> who may call it (everyone else must get 403; nobody signed in gets 401)
 const ROUTES = [
   { method: "GET", path: "/me", allow: Object.keys(USERS) },
-  { method: "GET", path: "/orders", allow: ["superadmin", "technician", "otherHospitalAdmin"] },
-  { method: "GET", path: "/orders/t1", allow: ["superadmin", "technician", "otherHospitalAdmin"], notFoundFor: ["otherHospitalAdmin"] },
+  // Lab Orders is the technician's work: the Super Admin (either hospital) is refused on the server, not just hidden in the menu.
+  { method: "GET", path: "/orders", allow: ["technician"] },
+  { method: "GET", path: "/orders/t1", allow: ["technician"] },
   { method: "POST", path: "/orders/reconcile", allow: ["superadmin", "otherHospitalAdmin"], body: { days: 3 } },
   { method: "GET", path: "/audit", allow: ["superadmin", "otherHospitalAdmin"] },
   { method: "GET", path: "/backup/status", allow: ["superadmin", "otherHospitalAdmin"] },
@@ -105,8 +106,16 @@ test("PERMISSION MATRIX: every route against every account (deny by default)", a
   }
 });
 
+test("the Super Admin is refused Lab Orders on the server (and keeps configuration, backup and audit)", async () => {
+  for (const u of ["superadmin", "otherHospitalAdmin"]) {
+    for (const p of ["/orders", "/orders/t1"]) assert.equal((await call("GET", p, u)).status, 403, `${u} ${p}`);
+  }
+  assert.equal((await call("GET", "/audit", "superadmin")).status, 200);
+  assert.equal((await call("GET", "/backup/status", "superadmin")).status, 200);
+});
+
 test("patient data is never cacheable", async () => {
-  const r = await call("GET", "/orders", "superadmin");
+  const r = await call("GET", "/orders", "technician");
   assert.equal(r.headers.get("cache-control"), "no-store");
 });
 
@@ -127,9 +136,9 @@ test("orders list is scoped to the caller's hospital and supports the exact look
 });
 
 test("orders: bad filters and ids are rejected, unknown orders are 404", async () => {
-  assert.equal((await call("GET", "/orders?status=bogus", "superadmin")).status, 400);
-  assert.equal((await call("GET", "/orders/..%2F..%2Fx", "superadmin")).status, 400);
-  assert.equal((await call("GET", "/orders/does-not-exist", "superadmin")).status, 404);
+  assert.equal((await call("GET", "/orders?status=bogus", "technician")).status, 400);
+  assert.equal((await call("GET", "/orders/..%2F..%2Fx", "technician")).status, 400);
+  assert.equal((await call("GET", "/orders/does-not-exist", "technician")).status, 404);
   const one = await call("GET", "/orders/t1", "technician");
   assert.equal(one.json.order.hmsOrderNumber, "R-1");
 });
@@ -140,7 +149,7 @@ test("reconcile creates missing orders from HMS laboratory transactions, audits 
   assert.equal(r.json.examined, 1);
   assert.equal(r.json.created + r.json.duplicate, 1, "the HMS transaction is now (or already was) an LM order");
   assert.equal(fetchedWindows.at(-1).hospitalId, "admin-1");
-  assert.equal((await call("GET", "/orders?orderNumber=R-LATE", "superadmin")).json.orders.length, 1);
+  assert.equal((await call("GET", "/orders?orderNumber=R-LATE", "technician")).json.orders.length, 1);
   const audit = await call("GET", "/audit", "superadmin");
   assert.ok(audit.json.entries.some((e) => e.action === "orders.reconcile" && e.actor.id === "admin-1"), "reconcile is in the audit trail");
   assert.equal((await call("POST", "/orders/reconcile", "superadmin", { days: 5 })).json.created, 0, "second run is idempotent");
@@ -179,7 +188,7 @@ test("internal errors never leak details to the client", async () => {
   const realList = orders.list;
   orders.list = async () => { throw new Error("secret C:\\path\\leveldb failure"); };
   try {
-    const r = await call("GET", "/orders", "superadmin");
+    const r = await call("GET", "/orders", "technician");
     assert.equal(r.status, 500);
     assert.equal(r.json.message, "Internal server error");
     assert.ok(!JSON.stringify(r.json).includes("leveldb"));

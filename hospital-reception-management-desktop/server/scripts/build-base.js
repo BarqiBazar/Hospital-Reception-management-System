@@ -85,6 +85,7 @@ async function buildBase(hash, uuid, nowIso) {
   const recPerms = {
     feecollection: { create: true, view: true },
     labcollection: { create: true, view: true },
+    labreports: { view: true },          // laboratory reports: view / download / print only (never edit results)
     healthcard: { create: true, view: true },
     transactions: { create: false, view: true },
     patients: { create: true, view: true, edit: true, delete: false },

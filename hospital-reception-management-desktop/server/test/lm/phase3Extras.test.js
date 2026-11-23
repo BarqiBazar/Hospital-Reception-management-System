@@ -28,7 +28,7 @@ test("PERMISSIONS: the existing laborders row drives everything: view / create /
   assert.deepEqual(want(tech({ view: true, create: true, edit: true })), ["lms.config.view", "lms.dashboard.view", "lms.me", "lms.orders.view", "lms.reports.approve", "lms.reports.worklist", "lms.results.correct", "lms.results.enter", "lms.results.view", "lms.samples.create", "lms.samples.edit", "lms.samples.view"]);
   assert.equal(can(tech({ view: true, create: true, edit: true }), "lms.config.manage"), false, "a fully-flagged technician cannot configure");
   assert.deepEqual(want(tech({ create: true })), ["lms.me"], "create without view grants nothing useful");
-  assert.equal(want(superAdmin).length, Object.keys(PERMISSIONS).length, "the Super Admin holds every permission");
+  assert.equal(want(superAdmin).length, Object.keys(PERMISSIONS).filter((p) => !PERMISSIONS[p].work).length, "the Super Admin holds every permission except the technician's daily work");
 });
 
 test("PERMISSIONS: no other role gets any laboratory permission from laborders flags", () => {
