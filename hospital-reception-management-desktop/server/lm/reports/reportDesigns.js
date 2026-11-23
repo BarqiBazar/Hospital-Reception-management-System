@@ -102,15 +102,18 @@ const notes = (b, m) => {
   signature(b);
 };
 
-/** Blank space at the bottom of the report with a line for the doctor to sign by hand. Kept together on one page. */
+/**
+ * The line for the doctor's hand signature, at the very bottom of the LAST page, just above the footer, with the blank space above it.
+ * If what is left of the last page is too small it goes on a new page (never over the results).
+ */
 const signature = (b) => {
-  b.need(80);
-  b.space(34);
-  const c = b.canvas(); const y = b.pos();
+  b.need(60);
+  const y = b.bottom + 34;                                               // the signature line, just above the footer
+  const c = b.canvas();
   const w = 170; const x = b.margin + b.contentWidth - w;
   c.line(x, y, x + w, y, GREY, 0.8);
   c.text("Doctor's signature", { x, y: y - 11, size: 8.5, bold: true, color: GREY, align: "center", width: w });
-  b.setPos(y - 16);
+  b.setPos(b.bottom);
 };
 
 // ---- footers ----------------------------------------------------------------------------------------------------
