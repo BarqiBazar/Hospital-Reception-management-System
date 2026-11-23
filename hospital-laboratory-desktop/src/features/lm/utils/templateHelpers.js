@@ -37,7 +37,7 @@ export const rangeText = (r) => {
   const who = [r.gender && r.gender !== "any" ? r.gender : null,
     r.ageMinYears !== undefined || r.ageMaxYears !== undefined ? `${r.ageMinYears ?? 0}-${r.ageMaxYears ?? "up"} y` : null].filter(Boolean).join(", ");
   const val = r.low !== undefined && r.high !== undefined ? `${r.low} - ${r.high}` : r.low !== undefined ? `>= ${r.low}` : r.high !== undefined ? `<= ${r.high}` : "";
-  return `${who ? `${who}: ` : ""}${[val, r.text].filter(Boolean).join(" ")}`.trim();
+  return `${who ? `${who}: ` : ""}${[val, r.text].filter(Boolean).join(" ")}${r.provisional ? " (provisional)" : ""}`.trim();
 };
 
 /** Options typed one per line -> clean list (empty lines dropped, trimmed). */
@@ -50,8 +50,10 @@ export const numOrUndef = (v) => (v === "" || v === null || v === undefined ? un
 /** Remove empty values so the request body only carries what the Super Admin actually entered. */
 export const compactRange = (r) => {
   const out = { gender: r.gender || "any" };
-  for (const k of ["ageMinYears", "ageMaxYears", "low", "high"]) { const v = numOrUndef(r[k]); if (v !== undefined) out[k] = v; }
+  for (const k of ["ageMinYears", "ageMaxYears", "low", "high", "criticalLow", "criticalHigh"]) { const v = numOrUndef(r[k]); if (v !== undefined) out[k] = v; }
   if (`${r.text || ""}`.trim()) out.text = r.text.trim();
+  if (r.provisional) out.provisional = true;
+  if (`${r.basis || ""}`.trim()) out.basis = r.basis.trim();
   return out;
 };
 
@@ -67,6 +69,23 @@ export const LINE_STATUS = {
   awaiting_sample: { label: "Awaiting sample", severity: "secondary" },
   partial_samples: { label: "Needs more samples", severity: "warning" },
   collected: SAMPLE_STATUS.collected, received: SAMPLE_STATUS.received, processing: SAMPLE_STATUS.processing, completed: SAMPLE_STATUS.completed,
+};
+/**
+ * The ONE order-level status the technician sees (Lab Orders list and the order popup), worked out from the tests' own
+ * sample progress so it uses exactly the words of the Samples page and never contradicts it: an order whose sample is
+ * "Collected" says Collected, not a generic "In progress"/"Received". Cancelled in HMS wins over everything.
+ * `order` is an order document ({ status, tests: [{ lineStatus }] }) or a results-search order ({ status, lines }).
+ */
+const SAMPLE_RANK = { collected: 1, received: 2, processing: 3, completed: 4 };
+export const orderStatusInfo = (order) => {
+  if (!order) return { label: "-", severity: "secondary" };
+  if (order.status === "cancelled") return { label: "Cancelled in HMS", severity: "danger" };
+  const statuses = (order.tests || order.lines || []).map((l) => l.lineStatus).filter(Boolean);
+  if (!statuses.length) return order.status === "in_progress" ? { label: "In progress", severity: "warning" } : LINE_STATUS.awaiting_sample;
+  if (statuses.every((s) => s === "awaiting_sample")) return LINE_STATUS.awaiting_sample;
+  if (statuses.some((s) => !SAMPLE_RANK[s])) return { label: "Partly sampled", severity: "warning" };   // some tests have no (complete) sample yet
+  const least = Object.keys(SAMPLE_RANK).find((k) => SAMPLE_RANK[k] === Math.min(...statuses.map((s) => SAMPLE_RANK[s])));
+  return SAMPLE_STATUS[least];
 };
 export const CONFIG_STATUS = {
   configured: { label: "Configured", severity: "success" },

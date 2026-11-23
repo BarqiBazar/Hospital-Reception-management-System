@@ -21,6 +21,12 @@ export const lmApi = {
         return (await apiClient.get("lms/orders", { params })).data.orders || [];
     },
     getOrder: async (transactionId) => (await apiClient.get(`lms/orders/${enc(transactionId)}`)).data.order,
+    /** What the patient was charged and paid (read from the HMS transaction; the laboratory stores none of it). */
+    orderPayment: async (transactionId) => ((await apiClient.get(`lms/orders/${enc(transactionId)}`)).data.order || {}).payment || null,
+    /** Reception: the laboratory catalogue for Patient Registration (group, subgroup, test, code, price; prices come from Hospital Setup). */
+    registrationCatalogue: async () => (await apiClient.get("lms/catalogue/registration")).data,
+    /** Reception: which tests of an order have been submitted to the laboratory (sample workflow; independent of payment). */
+    tokenStatus: async (transactionId) => (await apiClient.get(`lms/orders/${enc(transactionId)}/token-status`)).data,
     orderDetail: async (transactionId) => (await apiClient.get(`lms/orders/${enc(transactionId)}/detail`)).data,
 
     // Super Admin: re-examine recent HMS laboratory transactions and create any missing orders.
@@ -69,14 +75,29 @@ export const lmApi = {
         get: async (tx, line) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report`)).data,
         approve: async (tx, line, expectedVersion, note) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/approve`, { expectedVersion, note })).data,
         revoke: async (tx, line, reason) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/revoke`, { reason })).data,
-        generate: async (tx, line) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/generate`, {})).data,
+        generate: async (tx, line, design) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/generate`, design ? { design } : {})).data,
+        /** Outer report designs the technician may choose from, and the hospital default. */
+        designs: async () => (await apiClient.get("lms/reports/designs")).data,
+        /** The design chosen for an order (before result entry): { design, selected, needsChoice, designs, defaultDesign }. */
+        orderDesign: async (tx) => (await apiClient.get(`lms/orders/${enc(tx)}/design`)).data,
+        setOrderDesign: async (tx, design) => (await apiClient.put(`lms/orders/${enc(tx)}/design`, { design })).data,
+        /** DEMO report in a design (invented data, nothing stored). */
+        designSample: async (id) => (await apiClient.get(`lms/reports/designs/${enc(id)}/sample`, { responseType: "blob" })).data,
+        /** Preview / print copy in the chosen design, rendered from the stored result (nothing is written). */
+        preview: async (tx, line, design) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report/preview`, { params: design ? { design } : {}, responseType: "blob" })).data,
         publish: async (tx, line) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/publish`, {})).data,
         /** The PDF as a Blob (the file is fetched with the session token, never by a public URL). */
         file: async (tx, line, reportNo) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report/file`, { params: reportNo ? { reportNo } : {}, responseType: "blob" })).data,
         // reception: only published reports
         desk: async (q = {}) => { const params = {}; for (const k of ["stage", "orderNumber", "patientRef"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk", { params })).data.reports || []; },
+        /** Reception: every test line of the matching orders with its real status (status only until the laboratory releases the report). */
+        deskSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status", "referredBy", "referralType"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk/search", { params })).data.rows || []; },
         deskFile: async (tx, line) => (await apiClient.get(`lms/reports/desk/${enc(tx)}/${line}/file`, { responseType: "blob" })).data,
         confirm: async (tx, line) => (await apiClient.post(`lms/reports/desk/${enc(tx)}/${line}/confirm`, {})).data,
+        // Administrator: the Laboratory Reports page (Super Admin only; every report, results with units and reference ranges)
+        adminSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status", "referredBy", "referralType"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/admin/search", { params })).data.rows || []; },
+        adminDetail: async (tx, line) => (await apiClient.get(`lms/reports/admin/${enc(tx)}/${line}`)).data,
+        adminFile: async (tx, line) => (await apiClient.get(`lms/reports/admin/${enc(tx)}/${line}/file`, { responseType: "blob" })).data,
     },
 
     // ---- configuration (read: technician + Super Admin; change: Super Admin) ----
@@ -92,7 +113,19 @@ export const lmApi = {
         saveLabel: async (body) => (await apiClient.put("lms/config/label", body)).data.label,
         reportSettings: async () => (await apiClient.get("lms/config/report")).data.report,
         saveReportSettings: async (body) => (await apiClient.put("lms/config/report", body)).data.report,
+        reportDesigns: async () => (await apiClient.get("lms/config/report/designs")).data,
+        saveReportDesigns: async (body) => (await apiClient.put("lms/config/report/designs", body)).data,
+        reportDesignSample: async (id) => (await apiClient.get(`lms/config/report/designs/${enc(id)}/sample`, { responseType: "blob" })).data,
+        /** One-time helper: equal field prices (adding up to each test's current price) for every test that has none yet. `dryRun` only reports. */
+        priceAllByField: async (dryRun = false) => (await apiClient.post("lms/config/tests/price-by-field", { dryRun })).data,
+        /** Suggested, test-specific dropdown options for findings still typed as free text (Super Admin; dryRun only reports). */
+        applyResultOptions: async (dryRun = false) => (await apiClient.post("lms/config/tests/result-options", { dryRun })).data,
+        // Field prices and the minimum percentage are saved WITH the test (config.update("tests", code, { fieldPrices, minPricePercent })):
+        // there are no separate attribute records or endpoints any more.
         catalogue: async () => (await apiClient.get("lms/config/catalogue")).data,
+        setPrice: async (id, price, confirmZero = false) => (await apiClient.put(`lms/config/catalogue/${enc(id)}/price`, { price, confirmZero })).data,
+        /** Add a NEW billable test (name + price) to Hospital Setup. */
+        addCatalogueItem: async (name, price, confirmZero = false) => (await apiClient.post("lms/config/catalogue", { name, price, confirmZero })).data.item,
     },
 
     // ---- Super Admin: backup monitoring and control ----

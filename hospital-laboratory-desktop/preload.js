@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-// Build identity "laboratory": the shared sign-in page reads it to accept only the Super Admin and the Laboratory
+// Build identity "laboratory": the shared sign-in page reads it to accept only the Laboratory
 // Technician and to show the Laboratory station card. Nothing else about the machine is exposed.
 contextBridge.exposeInMainWorld("electronAPI", {
   appMode: "laboratory",

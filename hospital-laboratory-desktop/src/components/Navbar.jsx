@@ -2,7 +2,6 @@ import { DOONKHAV_NAME, DOONKHAV_PHONE, DOONKHAV_URL } from "@/components/common
 import { useEffect, useRef, useState } from "react";
 import { Menubar } from "primereact/menubar";
 import { Menu } from "primereact/menu";
-import { Button } from "primereact/button";
 import { useNavigate, useLocation } from "react-router-dom";
 import "primeicons/primeicons.css";
 import { clearAuthCache } from "../utils/auth/authStore";
@@ -10,17 +9,18 @@ import { useSettings } from "@/hooks/useSettings";
 import { DEFAULT_LOGO } from "@/assets/defaultLogo";
 import { ChangePasswordDialog } from "@/features/account/components/ChangePasswordDialog";
 import { MyAccountDialog } from "@/features/account/components/MyAccountDialog";
-import { canAccessRoute } from "@/conf/routePermissions";
+import { adminCanOpen, canAccessRoute } from "@/conf/routePermissions";
 
 const ROLE_LABELS = {
   admin: "Super Admin",
   ms: "Medical Superintendent",
   accountant: "Accountant",
   receptionist: "Receptionist",
+  lab_technician: "Laboratory Technician",
 };
 
 export default function Navbar() {
-  const { settings, isLoading: isSettingsLoading } = useSettings();
+  const { settings } = useSettings();
   const [permissions, setPermissions] = useState({});
   const [userRole, setUserRole] = useState("");
   const [staffRole, setStaffRole] = useState("");
@@ -28,6 +28,12 @@ export default function Navbar() {
   const [accountHandle, setAccountHandle] = useState("");
   const [showChangePw, setShowChangePw] = useState(false);
   const [showMyAccount, setShowMyAccount] = useState(false);
+  // The bar is drawn only once it knows WHO is signed in and WHICH hospital this is (otherwise it flashes a placeholder user, the
+  // default hospital name and an empty menu, then swaps them one after another). The grace timer stops a slow or unreachable
+  // server from keeping it hidden: after 1.5 s it shows whatever it has.
+  const [userLoaded, setUserLoaded] = useState(false);
+  const [settingsGrace, setSettingsGrace] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSettingsGrace(true), 1500); return () => clearTimeout(t); }, []);
   const accountMenuRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
@@ -35,23 +41,32 @@ export default function Navbar() {
 
   useEffect(() => {
     const fetchUserData = async () => {
-      const token = await window.electronAPI.getUserData();
-      setPermissions(token?.permissions || {});
-      setUserRole(token?.role || "");
-      setStaffRole(token?.staffRole || "");
-      setDisplayName(token?.name || "");
-      // Secondary identifier under the name: admin logs in by email, staff by username.
-      setAccountHandle(token?.email || token?.username || "");
+      try {
+        const token = await window.electronAPI.getUserData();
+        setPermissions(token?.permissions || {});
+        setUserRole(token?.role || "");
+        setStaffRole(token?.staffRole || "");
+        setDisplayName(token?.name || "");
+        // Secondary identifier under the name: admin logs in by email, staff by username.
+        setAccountHandle(token?.email || token?.username || "");
+      } finally {
+        setUserLoaded(true);
+      }
     };
     fetchUserData();
   }, []);
 
   const handleNavigate = (url) => navigate(url);
 
+  // Build identity from the preload: "server" (blue), "client" = Reception Desk (amber), "laboratory" = Laboratory Desk (green).
+  const appMode = ((typeof window !== "undefined" && window.electronAPI?.appMode) || "").toLowerCase();
+  const isClientApp = appMode === "client";
+  const isLabApp = appMode === "laboratory";
+
   const handleLogout = async () => {
     clearAuthCache();
     await window.electronAPI.deleteUserData();
-    navigate("/admin/login");
+    navigate(isLabApp ? "/staff/login" : "/admin/login");
   };
 
   const handleSetting = () => navigate("/system");
@@ -155,15 +170,13 @@ export default function Navbar() {
     return items.length ? { label: baseLabel, icon, items } : null;
   };
 
-  const hasAnyModule = (modules, action) => modules.some((m) => hasPermission(m, action));
-
   // Flat, role-aware navigation. Related screens are consolidated into single tabbed pages
   // (Collections, Configuration) so the header stays shallow with minimal dropdowns.
   // A link the route guard would bounce is worse than no link: it looks broken. `nav` therefore
   // returns null for any destination this account cannot actually open, and the menu drops nulls —
   // so the navbar and components/guard/AuthLayout can never disagree again. (The role conditions
   // below still decide what is *offered*; this is the backstop that decides what is *reachable*.)
-  const canOpen = (path) => userRole === "admin" || canAccessRoute(path, permissions);
+  const canOpen = (path) => (userRole === "admin" ? adminCanOpen(path) : canAccessRoute(path, permissions));
 
   const menuItems = () => {
     const items = [];
@@ -176,16 +189,20 @@ export default function Navbar() {
         }
         : null;
 
-    // Laboratory Technician → a FLAT bar with just the laboratory worklist (and their printer).
+    // Laboratory Technician → a FLAT bar with just the laboratory worklist (and their printer, on the stations that have the Printer screen).
     if (staffRole === "lab_technician") {
       items.push(nav("Dashboard", "pi pi-chart-bar", "/lms/dashboard"));
       items.push(nav("Lab Orders", "pi pi-flask", "/lms/orders"));
       items.push(nav("Samples", "pi pi-qrcode", "/lms/samples"));
       items.push(nav("Results", "pi pi-pencil", "/lms/results"));
       items.push(nav("Reports", "pi pi-file-pdf", "/lms/reports"));
-      items.push(nav("Printer", "pi pi-print", "/printer"));
+      if (!isLabApp) items.push(nav("Printer", "pi pi-print", "/printer"));
       return items.filter(Boolean);
     }
+
+    // The Laboratory Desk is for the Laboratory Technician only. Anyone else signed in there (the sign-in screen refuses them, so
+    // this is only a backstop) gets no links; the Super Admin's Laboratory pages are the Laboratory menu of the Server Station.
+    if (isLabApp) return [];
 
     // Accountant → a FLAT top bar (no dropdowns): they have a small, focused set of screens, with the
     // Daily Closing (cash reconciliation) front and centre. Everything is one click, nothing nested.
@@ -225,11 +242,14 @@ export default function Navbar() {
     if (userRole === "admin" || staffRole === "admin" || hasPermission("patientflow", "view")) {
       items.push(nav("Patient Flow", "pi pi-sitemap", "/patient-flow"));
     }
+    // Laboratory Reports: its OWN top-level item beside Patients and Patient Flow (not inside the Laboratory or Reports dropdowns).
+    // The Super Admin opens the administrator page; a receptionist holding labreports.view opens the reception page.
+    if (userRole === "admin") items.push(nav("Laboratory Reports", "pi pi-file-pdf", "/lms/admin-reports"));
+    else if (isReception) items.push(nav("Laboratory Reports", "pi pi-file-pdf", "/lms/lab-reports"));
     // A receptionist sees only THEIR OWN collections + a personal analytics tab + their cash ledger.
     if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
     if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
     if (isReception) items.push(nav("Day List", "pi pi-list", "/patient-list"));
-    if (isReception) items.push(nav("Lab Reports", "pi pi-file-pdf", "/lms/lab-reports"));
     if (isReception) items.push(nav("My Ledger", "pi pi-wallet", "/my-ledger"));
 
     const reports = [
@@ -255,7 +275,8 @@ export default function Navbar() {
     if (userRole === "admin") {
       items.push({
         label: "Laboratory", icon: "pi pi-flask",
-        items: [nav("Dashboard", "pi pi-chart-bar", "/lms/dashboard"), nav("Lab Orders", "pi pi-list", "/lms/orders"), nav("Samples", "pi pi-qrcode", "/lms/samples"), nav("Results", "pi pi-pencil", "/lms/results"), nav("Reports", "pi pi-file-pdf", "/lms/reports"), nav("Configuration", "pi pi-sliders-h", "/lms/config"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
+        // Lab Orders / Samples / Results / Reports are the technician's work: not offered to the Super Admin (nav() drops them too).
+        items: [nav("Dashboard", "pi pi-chart-bar", "/lms/dashboard"), nav("Configuration", "pi pi-sliders-h", "/lms/config"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
       });
     }
     if (userRole === "admin" || staffRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));
@@ -274,18 +295,18 @@ export default function Navbar() {
     return items.filter(Boolean);
   };
 
-  // Station identity from the build (preload appMode): SERVER = blue, RECEPTION CLIENT = amber.
+  // Station identity from the build (preload appMode): SERVER = blue, RECEPTION CLIENT = amber, LABORATORY = green.
   // Makes it obvious at a glance which app this window is.
-  const appMode = ((typeof window !== "undefined" && window.electronAPI?.appMode) || "").toLowerCase();
-  const isClientApp = appMode === "client";
   const station = isClientApp
     ? { short: "Reception", icon: "pi-desktop", bar: "#f59e0b", tint: "#fffbeb", border: "#f59e0b" }
-    : { short: "Server", icon: "pi-server", bar: "#2563eb", tint: "#eff6ff", border: "#2563eb" };
+    : isLabApp
+      ? { short: "Laboratory", icon: "pi-flask", bar: "#059669", tint: "#ecfdf5", border: "#059669" }
+      : { short: "Server", icon: "pi-server", bar: "#2563eb", tint: "#eff6ff", border: "#2563eb" };
 
   const start = (
     <div className="flex items-center gap-2.5 pl-1 pr-3">
       {/* Subtle station identifier: a colored ring + tiny corner dot on the logo (server = blue, client = amber). */}
-      <div className="relative shrink-0" title={isClientApp ? "Reception Desk (Client)" : "Server Station"}>
+      <div className="relative shrink-0" title={isClientApp ? "Reception Desk (Client)" : isLabApp ? "Laboratory Desk" : "Server Station"}>
         <div
           className="flex items-center justify-center h-10 w-10 rounded-xl bg-white"
           style={{ boxShadow: "0 2px 8px rgba(30,58,138,0.15)", border: `2px solid ${station.bar}` }}
@@ -304,7 +325,7 @@ export default function Navbar() {
           {settings?.clinicName || "Hospital Management System"}
         </span>
         <span className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "#2563eb", opacity: 0.7 }}>
-          OPD &amp; Revenue
+          {isLabApp ? "Laboratory" : "OPD & Revenue"}
         </span>
       </div>
     </div>
@@ -334,28 +355,41 @@ export default function Navbar() {
   // Super-Admin-only. Keeps a single tidy menu instead of a row of loose icon buttons.
   const accountMenuModel = [
     { template: () => (
-        <div className="flex items-center gap-3 px-4 py-4" style={{ background: "linear-gradient(135deg,#eff6ff,#e0e7ff)" }}>
-          <span className="flex items-center justify-center h-12 w-12 rounded-full text-white font-bold text-lg shrink-0"
-            style={{ background: "linear-gradient(135deg,#2563eb,#1e40af)", boxShadow: "0 4px 10px rgba(37,99,235,0.3)" }}>
-            {accountInitials}
-          </span>
-          <div className="min-w-0">
-            <div className="font-bold leading-tight truncate" style={{ color: "#1e3a8a" }} title={accountName}>{accountName}</div>
-            <div className="mt-0.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-              style={{ background: "rgba(37,99,235,0.12)", color: "#1d4ed8" }}>
-              <i className="pi pi-id-card" style={{ fontSize: "0.6rem" }} />
-              {roleLabel}
+        <div className="px-4 pt-4 pb-3" style={{ background: "linear-gradient(135deg,#eff6ff,#e0e7ff)" }}>
+          <div className="flex items-center gap-3">
+            <span className="flex items-center justify-center h-12 w-12 rounded-full text-white font-bold text-lg shrink-0"
+              style={{ background: "linear-gradient(135deg,#2563eb,#1e40af)", boxShadow: "0 4px 10px rgba(37,99,235,0.3)" }}>
+              {accountInitials}
+            </span>
+            <div className="min-w-0">
+              <div className="font-bold text-base leading-tight truncate" style={{ color: "#1e3a8a" }} title={accountName}>{accountName}</div>
+              {accountHandle ? (
+                <div className="flex items-center gap-1 text-xs text-gray-500 truncate mt-1" title={accountHandle}>
+                  <i className="pi pi-user" style={{ fontSize: "0.65rem" }} />
+                  <span className="truncate">{accountHandle}</span>
+                </div>
+              ) : null}
             </div>
-            {accountHandle ? (
-              <div className="text-[11px] text-gray-500 truncate mt-1" title={accountHandle}>{accountHandle}</div>
-            ) : null}
+          </div>
+          {/* What this account is, and which desk it is signed in on. */}
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide"
+              style={{ background: "rgba(37,99,235,0.12)", color: "#1d4ed8" }}>
+              <i className="pi pi-id-card" style={{ fontSize: "0.65rem" }} />
+              {roleLabel}
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide"
+              style={{ background: station.tint, color: station.bar, border: `1px solid ${station.border}33` }}>
+              <i className={`pi ${station.icon}`} style={{ fontSize: "0.65rem" }} />
+              {station.short} {isClientApp || isLabApp ? "Desk" : "Station"}
+            </span>
           </div>
         </div>
       ) },
     { separator: true },
     { label: "Change Password", icon: "pi pi-key", command: () => setShowChangePw(true) },
     ...(isAdmin ? [{ label: "My Account", icon: "pi pi-user-edit", command: () => setShowMyAccount(true) }] : []),
-    ...(isAdmin ? [{ label: "System Configuration", icon: "pi pi-cog", command: handleSetting }] : []),
+    ...(isAdmin && !isLabApp ? [{ label: "System Configuration", icon: "pi pi-cog", command: handleSetting }] : []),
     { label: "Refresh Page", icon: "pi pi-refresh", command: handleRefresh },
     { separator: true },
     { label: "Logout", icon: "pi pi-sign-out", command: handleLogout },
@@ -380,7 +414,7 @@ export default function Navbar() {
 
   const end = (
     <div className="flex gap-2 items-center pr-1">
-      <Menu model={accountMenuModel} popup ref={accountMenuRef} id="account-menu" />
+      <Menu model={accountMenuModel} popup ref={accountMenuRef} id="account-menu" style={{ width: "19rem" }} />
       {/* Quick reload — one click, always to hand next to the account chip. */}
       <button
         type="button"
@@ -414,8 +448,10 @@ export default function Navbar() {
     </div>
   );
 
+  const barReady = userLoaded && (!!settings || settingsGrace);
+
   return (
-    <div className="bg-white">
+    <div className="bg-white" style={{ opacity: barReady ? 1 : 0, transition: "opacity 160ms ease" }}>
       <Menubar
         model={menuItems()}
         start={start}

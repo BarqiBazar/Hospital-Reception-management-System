@@ -4,14 +4,15 @@
  * left out of the request, so nothing is ever invented on the Super Admin's behalf.
  */
 import { compactRange, isNumericType, numOrUndef, optionsText, parseOptions } from "./templateHelpers.js";
+import { fromUiPrices } from "./fieldPricingHelpers.js";
+import { parsePercent } from "./labCharge.js";
 
 /** Stored per-field settings -> editor state (everything a string, ranges as rows). */
 export const toUiFieldConfig = (cfg = {}) => ({
   label: cfg.label || "",
   unit: cfg.unit || "",
   precision: cfg.precision === undefined || cfg.precision === null ? "" : String(cfg.precision),
-  min: cfg.validation?.min === undefined ? "" : String(cfg.validation.min),
-  max: cfg.validation?.max === undefined ? "" : String(cfg.validation.max),
+  quickValuesText: optionsText(cfg.quickValues),      // numeric fields: the usual values, one per line (a shortcut, never a limit)
   maxLength: cfg.maxLength === undefined ? "" : String(cfg.maxLength),
   optionsText: optionsText(cfg.options),
   allowCustom: !!cfg.allowCustom,
@@ -21,6 +22,7 @@ export const toUiFieldConfig = (cfg = {}) => ({
     gender: r.gender || "any",
     ageMinYears: r.ageMinYears === undefined ? "" : String(r.ageMinYears), ageMaxYears: r.ageMaxYears === undefined ? "" : String(r.ageMaxYears),
     low: r.low === undefined ? "" : String(r.low), high: r.high === undefined ? "" : String(r.high), text: r.text || "",
+    criticalLow: r.criticalLow === undefined ? "" : String(r.criticalLow), criticalHigh: r.criticalHigh === undefined ? "" : String(r.criticalHigh), provisional: !!r.provisional, basis: r.basis || "",
   })),
 });
 
@@ -32,8 +34,9 @@ export const fromUiFieldConfig = (field, ui = {}) => {
   if (isNumericType(field.type)) {
     if (`${ui.unit || ""}`.trim()) out.unit = ui.unit.trim();
     if (field.type !== "numeric") { const p = numOrUndef(ui.precision); if (p !== undefined) out.precision = p; }
-    const min = numOrUndef(ui.min); const max = numOrUndef(ui.max);
-    if (min !== undefined || max !== undefined) out.validation = { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
+    // There is no "lowest / highest allowed value" any more. Quick values are the few usual results of a field (urine pH...), offered as a dropdown.
+    const quick = parseOptions(ui.quickValuesText).filter((x) => /^[+-]?\d+(\.\d+)?$/.test(x));
+    if (quick.length) out.quickValues = [...new Set(quick)];
   }
   if (field.type === "text") { const m = numOrUndef(ui.maxLength); if (m !== undefined) out.maxLength = m; }
   if (field.type === "dropdown" || field.type === "multiselect") { const opts = parseOptions(ui.optionsText); if (opts.length) out.options = opts; }
@@ -75,12 +78,17 @@ export const fromUiFieldConfigs = (fields, uiByCode = {}) => {
 /** The request body for creating or updating a test. `hmsTestId` is only sent on create (it cannot change). */
 export const buildTestBody = (form, fields) => {
   const body = {
-    name: form.name, description: form.description, categoryCode: form.categoryCode || undefined,
+    name: form.name, description: form.description, container: form.container || "", collectionInstructions: form.collectionInstructions || "",
+    processingMethod: form.processingMethod || "", turnaroundHours: `${form.turnaroundHours ?? ""}`.trim() === "" ? undefined : Number(form.turnaroundHours), categoryCode: form.categoryCode || undefined,
     sampleRequirements: (form.sampleTypeCodes || []).map((c) => ({ sampleTypeCode: c })),
     templateCode: form.templateCode || undefined,
     fieldConfig: fromUiFieldConfigs(fields, form.ui),
+    // Pricing (not versioned content): the price of every priced field of the template in use. A blank box = no price = not orderable.
+    fieldPrices: fromUiPrices(fields, form.prices),
     active: !!form.active,
   };
+  // The Administrator's minimum percentage: a blank box leaves the stored value alone (the server treats "omitted" as unchanged).
+  if (String(form.minPct ?? "").trim() !== "") body.minPricePercent = parsePercent(form.minPct);
   if (form.templateCode && form.templateVersion) body.templateVersion = form.templateVersion;
   if (form.isNew) { body.code = form.code; body.hmsTestId = form.hmsTestId; } else if (form.version) body.expectedVersion = form.version;
   return body;

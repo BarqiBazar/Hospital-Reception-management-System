@@ -1,7 +1,7 @@
 /**
  * Laboratory app (Electron shell).
  *
- * A separate Windows application for the Super Admin and the Laboratory Technician. It has NO server and NO database of
+ * A separate Windows application for the Laboratory Technician (the Super Admin uses the Server Station). It has NO server and NO database of
  * its own: it shows the Laboratory screens (built from this project's own src/ with `npm run build-interface`) and
  * talks over HTTP to the SAME HMS server and the SAME login that every other HMS station uses. All laboratory data
  * therefore stays on the HMS Server PC, permissions are enforced by that server, and the Laboratory module's backup
@@ -90,7 +90,7 @@ const pagePath = () => path.join(__dirname, "interface-dist", "index.html");
 function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   mainWindow = new BrowserWindow({
-    width, height, title: "Laboratory", autoHideMenuBar: true,
+    width, height, title: "Hospital Management System", autoHideMenuBar: false, icon: path.join(__dirname, "assets", "icon.ico"),
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: path.join(__dirname, "preload.js"), webSecurity: !DEV_SERVER_URL },
   });
   // Only a generated report PDF (a blob: URL made by this page) may open in its own window; everything else is refused.

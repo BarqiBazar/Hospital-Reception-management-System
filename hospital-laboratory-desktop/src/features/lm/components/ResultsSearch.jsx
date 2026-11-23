@@ -1,8 +1,10 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { DataTable } from "primereact/datatable";
+import { Column } from "primereact/column";
 import { Button } from "primereact/button";
 import { InputText } from "primereact/inputtext";
+import { SearchInput } from "./SearchInput";
 import { Dropdown } from "primereact/dropdown";
-import { SelectButton } from "primereact/selectbutton";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
@@ -10,6 +12,7 @@ import { lmApi, errorText } from "../api/lmApi";
 import { ResultEntryDialog } from "./ResultEntryDialog";
 import { LINE_STATUS } from "../utils/templateHelpers";
 import { RESULT_STATUS, currentMonthUtc, fmtTime, lineAction, validateTokenInputs } from "../utils/resultHelpers";
+import { LabTableHeader, LabTabs, RefreshButton, TABLE_PROPS, withSerial } from "./LabPage";
 
 const MODES = [{ label: "Order number", value: "order" }, { label: "Patient ID", value: "patient" }, { label: "Token", value: "token" }];
 
@@ -58,71 +61,55 @@ export const ResultsSearch = ({ can }) => {
 
   const submitOnEnter = (e) => { if (e.key === "Enter") { setLast(null); search(null); } };
 
+  // One row per test (an order with two tests is two rows), so the list reads like every other laboratory list.
+  const source = orders === null ? (waiting || []) : orders;
+  const tableRows = useMemo(() => withSerial(source.flatMap((o) => o.lines.map((l) => ({ o, l, key: `${o.transactionId}:${l.lineNo}` })))), [source]);
+  const runSearch = () => { setLast(null); search(null); };
+  const header = (
+    <LabTableHeader title="Laboratory Results" subtitle="Pick a test from the list, or search for an order. Press Enter result: the correct form opens automatically."
+      count={tableRows.length} countLabel={orders === null ? "Ready for result entry" : "Tests found"}
+      actions={<RefreshButton onClick={() => { loadWaiting(); if (orders !== null) search(); }} loading={busy} />}
+      filters={<>
+        <LabTabs label="Search by" tabs={MODES} value={mode} onChange={(v) => { setMode(v); setOrders(null); setLast(null); setTokenErrors({}); }} />
+        {mode === "order" && <><SearchInput value={orderNumber} onChange={setOrderNumber} onKeyDown={submitOnEnter} placeholder="HMS order (receipt) number" width="19rem" className="font-mono" autoFocus /><Button label="Search" icon="pi pi-search" size="small" onClick={runSearch} loading={busy} disabled={!orderNumber.trim()} /></>}
+        {mode === "patient" && <><SearchInput value={patientRef} onChange={setPatientRef} onKeyDown={submitOnEnter} placeholder="Patient ID, e.g. P-000123" width="19rem" className="font-mono" autoFocus /><Button label="Search" icon="pi pi-search" size="small" onClick={runSearch} loading={busy} disabled={!patientRef.trim()} /></>}
+        {mode === "token" && <>
+          <div><InputText value={token} onChange={(e) => setToken(e.target.value)} onKeyDown={submitOnEnter} placeholder="Token number" className="w-36 font-mono" aria-label="Token number" />{tokenErrors.token && <div className="text-xs text-red-700">{tokenErrors.token}</div>}</div>
+          <div><Dropdown value={desk} options={desks.map((d) => ({ label: `${d.name}${d.name !== d.deskId ? ` (${d.deskId})` : ""}`, value: d.deskId }))} onChange={(e) => setDesk(e.value)} placeholder="Choose the desk" style={{ minWidth: "14rem" }} aria-label="Desk" />{tokenErrors.desk && <div className="text-xs text-red-700">{tokenErrors.desk}</div>}</div>
+          <div><InputText value={month} onChange={(e) => setMonth(e.target.value)} onKeyDown={submitOnEnter} className="w-32 font-mono" placeholder="2026-11" aria-label="Month (year-month)" />{tokenErrors.month && <div className="text-xs text-red-700">{tokenErrors.month}</div>}</div>
+          <Button label="Search" icon="pi pi-search" size="small" onClick={runSearch} loading={busy} />
+          <span className="text-xs text-gray-500">A token restarts every month at each desk, so enter the token, the desk and the month (year-month, UTC).</span>
+        </>}
+      </>} />
+  );
+
   return (
-    <div className="p-4 space-y-4">
-      <div>
-        <h2 className="text-xl font-semibold flex items-center gap-2"><i className="pi pi-pencil" style={{ color: "#2563eb" }} />Result Entry</h2>
-        <p className="text-sm text-gray-500">Pick a test from the list below, or search for an order. Press Enter result: the correct form opens automatically.</p>
-      </div>
-
-      <div className="border rounded p-3 space-y-3">
-        <SelectButton value={mode} options={MODES} onChange={(e) => { if (e.value) { setMode(e.value); setOrders(null); setLast(null); setTokenErrors({}); } }} />
-        {mode === "order" && <div className="flex gap-2"><InputText value={orderNumber} onChange={(e) => setOrderNumber(e.target.value)} onKeyDown={submitOnEnter} placeholder="HMS order (receipt) number" className="w-72 font-mono" autoFocus /><Button label="Search" icon="pi pi-search" onClick={() => { setLast(null); search(null); }} loading={busy} disabled={!orderNumber.trim()} /></div>}
-        {mode === "patient" && <div className="flex gap-2"><InputText value={patientRef} onChange={(e) => setPatientRef(e.target.value)} onKeyDown={submitOnEnter} placeholder="Patient ID, e.g. P-000123" className="w-72 font-mono" autoFocus /><Button label="Search" icon="pi pi-search" onClick={() => { setLast(null); search(null); }} loading={busy} disabled={!patientRef.trim()} /></div>}
-        {mode === "token" && (
-          <div className="space-y-2">
-            <p className="text-xs text-gray-500">A token is a number that restarts every month at each desk, so the same number exists at many desks and in many months. Enter all three: the token number, the desk and the month (year-month, UTC).</p>
-            <div className="flex flex-wrap items-start gap-3">
-              <div><label className="block text-xs text-gray-500">Token number</label><InputText value={token} onChange={(e) => setToken(e.target.value)} onKeyDown={submitOnEnter} className="w-32 font-mono" />{tokenErrors.token && <div className="text-xs text-red-700">{tokenErrors.token}</div>}</div>
-              <div><label className="block text-xs text-gray-500">Desk</label><Dropdown value={desk} options={desks.map((d) => ({ label: `${d.name}${d.name !== d.deskId ? ` (${d.deskId})` : ""}`, value: d.deskId }))} onChange={(e) => setDesk(e.value)} placeholder="Choose the desk" className="w-64" />{tokenErrors.desk && <div className="text-xs text-red-700">{tokenErrors.desk}</div>}</div>
-              <div><label className="block text-xs text-gray-500">Month (year-month)</label><InputText value={month} onChange={(e) => setMonth(e.target.value)} onKeyDown={submitOnEnter} className="w-32 font-mono" placeholder="2026-11" />{tokenErrors.month && <div className="text-xs text-red-700">{tokenErrors.month}</div>}</div>
-              <div className="pt-4"><Button label="Search" icon="pi pi-search" onClick={() => { setLast(null); search(null); }} loading={busy} /></div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {orders && orders.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">No order found.</div>}
-      {orders === null && (
-        <div className="flex items-center justify-between" data-testid="waiting-heading">
-          <h3 className="font-semibold">Ready for result entry{waiting ? <span className="ml-2 px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-700">{waiting.reduce((n, o) => n + o.lines.length, 0)} test{waiting.reduce((n, o) => n + o.lines.length, 0) === 1 ? "" : "s"}</span> : null}</h3>
-          <Button label="Refresh" icon="pi pi-refresh" text size="small" onClick={loadWaiting} />
-        </div>
-      )}
-      {orders === null && waiting && waiting.length === 0 && <div className="p-3 rounded bg-gray-50 text-gray-600 text-sm">Nothing is waiting for a result. Register a sample from Lab Orders or Samples and it appears here.</div>}
-      {(orders === null ? (waiting || []) : orders).map((o) => (
-        <div key={o.transactionId} className="border rounded">
-          <div className="flex flex-wrap items-start justify-between gap-2 p-3 bg-gray-50 rounded-t">
+    <>
+      <div className="card">
+        <DataTable value={tableRows} header={header} dataKey="key" emptyMessage={orders === null ? "Nothing is waiting for a result. Register a sample from Lab Orders or Samples and it appears here." : "No order found."} {...TABLE_PROPS}>
+          <Column field="_sn" header="S. No" />
+          <Column header="Order No." body={({ o }) => <span className="font-mono">{o.orderNumber}</span>} />
+          <Column header="Token" body={({ o }) => o.token ?? "-"} />
+          <Column header="Patient" style={{ minWidth: "11rem" }} body={({ o }) => (
             <div>
-              <div className="font-semibold">{o.patient?.name || "Walk-in"} <span className="text-sm font-normal text-gray-600">{o.patient?.patientRef || ""}</span></div>
-              <div className="text-xs text-gray-600">Order <span className="font-mono">{o.orderNumber}</span> · token {o.token ?? "-"} · {o.deskName || o.deskId} · {fmtTime(o.orderedAt)}</div>
-            </div>
-            <div className="flex gap-1">
-              <Tag value={{ received: "Received", in_progress: "In progress", cancelled: "Cancelled in HMS" }[o.status] || o.status} severity={o.status === "cancelled" ? "danger" : o.status === "in_progress" ? "warning" : "success"} />
+              <div className="font-medium">{o.patient?.name || "Walk-in"}</div>
+              <div className="text-xs text-gray-500">{o.patient?.patientRef || ""}</div>
+              {o.status === "cancelled" && <Tag value="Cancelled in HMS" severity="danger" />}
               {o.reviewRequired && <Tag value="Needs review" severity="warning" title={o.reviewRequired.reason} />}
-            </div>
-          </div>
-          <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-gray-500"><th className="px-3 py-1">Test</th><th>Samples</th><th>Result</th><th /></tr></thead>
-            <tbody>
-              {o.lines.map((l) => {
-                const act = lineAction(l, can);
-                const ls = LINE_STATUS[l.lineStatus] || { label: l.lineStatus, severity: "info" }; const rs = RESULT_STATUS[l.resultStatus];
-                return (
-                  <tr key={l.lineNo} className="border-t">
-                    <td className="px-3 py-2">{l.name}</td>
-                    <td><Tag value={ls.label} severity={ls.severity} /></td>
-                    <td><Tag value={rs.label} severity={rs.severity} />{l.currentVersion > 0 ? <span className="text-xs text-gray-500 ml-2">v{l.currentVersion}</span> : null}</td>
-                    <td className="text-right pr-3"><Button label={act.label} size="small" icon="pi pi-pencil" disabled={!act.enabled || o.status === "cancelled" && l.resultStatus === "none"} tooltip={act.why} onClick={() => setOpen({ txId: o.transactionId, lineNo: l.lineNo })} /></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ))}
+            </div>)} />
+          <Column header="Test" body={({ l }) => l.name} />
+          <Column header="Sample" body={({ l }) => { const ls = LINE_STATUS[l.lineStatus] || { label: l.lineStatus, severity: "info" }; return <Tag value={ls.label} severity={ls.severity} />; }} />
+          <Column header="Result" body={({ l }) => { const rs = RESULT_STATUS[l.resultStatus]; return <div className="flex items-center gap-2"><Tag value={rs.label} severity={rs.severity} />{l.currentVersion > 0 ? <span className="text-xs text-gray-500">v{l.currentVersion}</span> : null}</div>; }} />
+          <Column header="Desk" body={({ o }) => o.deskName || o.deskId} />
+          <Column header="Ordered" body={({ o }) => <span className="whitespace-nowrap">{fmtTime(o.orderedAt)}</span>} />
+          <Column header="Actions" body={({ o, l }) => {
+            const act = lineAction(l, can);
+            return <Button label={act.label} size="small" icon="pi pi-pencil" disabled={!act.enabled || (o.status === "cancelled" && l.resultStatus === "none")} tooltip={act.why} tooltipOptions={{ showOnDisabled: true }} onClick={() => setOpen({ txId: o.transactionId, lineNo: l.lineNo })} data-testid={`enter-result-${o.orderNumber}-${l.lineNo}`} />;
+          }} />
+        </DataTable>
+      </div>
 
       {open && <ResultEntryDialog txId={open.txId} lineNo={open.lineNo} can={can} onHide={() => { setOpen(null); if (orders !== null) search(); loadWaiting(); }} onChanged={() => { loadWaiting(); }} />}
-    </div>
+    </>
   );
 };

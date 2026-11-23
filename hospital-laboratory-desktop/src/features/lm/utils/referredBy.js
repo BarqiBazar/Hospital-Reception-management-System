@@ -24,10 +24,27 @@ export const REFERRAL_FILTER_TYPES = [
 export const referredByTypeLabel = (type) => (REFERRAL_TYPES.find((t) => t.value === type) || {}).label || "";
 
 const isRecorded = (r) => !!r && typeof r === "object" && ["internal", "external", "self"].includes(r.type);
-const doctorLabel = (name) => {
+export const doctorLabel = (name) => {
   const n = String(name || "").trim();
   if (!n) return "";
   return /^dr\b\.?/i.test(n) ? n : `Dr. ${n}`;
+};
+
+/**
+ * What the laboratory TOKEN prints about the referral, as label/value rows. One decision used by the on-screen slip, the printed
+ * slip and the raw receipt-printer output, so they can never disagree:
+ *   referring doctor's name  ("Referred by:")  and, for an outside referral, the referring hospital's name ("Hospital:").
+ * An internal referral prints the doctor only (the hospital is this hospital, already in the slip header); the doctor's specialty is
+ * kept in the record but not on the token. Walk-in / self prints "Walk-in / Self". Nothing recorded prints nothing.
+ */
+export const tokenReferralLines = (r) => {
+  if (!isRecorded(r)) return [];
+  if (r.type === "self") return [{ label: "Referred by:", value: "Walk-in / Self" }];
+  const out = [];
+  const doctor = doctorLabel(r.doctorName);
+  if (doctor) out.push({ label: "Referred by:", value: doctor });
+  if (r.type === "external" && String(r.hospitalName || "").trim()) out.push({ label: "Hospital:", value: String(r.hospitalName).trim() });
+  return out;
 };
 
 /** One line, e.g. "Internal – Dr. Ali Khan (Cardiology)", "External – City Hospital · Dr. Sara", "Walk-in / Self", "Not recorded". */

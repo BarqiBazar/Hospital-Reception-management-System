@@ -2,6 +2,8 @@
  * Pure helpers for the result-entry screens (no React, no network). No medical values: only wording, formatting
  * and small decisions about what to show.
  */
+import { fmtDateTime } from "./labFormat.js";
+
 export const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /** The current month in UTC as YYYY-MM: the basis HMS uses to number tokens. */
@@ -29,12 +31,21 @@ export const flagOf = (e) => {
 
 export const groupMessages = ({ errors = [], warnings = [], notices = [], evaluations = [] } = {}) => {
   const out = {};
-  const add = (kind, list) => { for (const m of list) { if (!m.fieldCode) continue; (out[m.fieldCode] = out[m.fieldCode] || { errors: [], warnings: [], notices: [] })[kind].push(m.message); } };
+  const slot = (code) => (out[code] = out[code] || { errors: [], warnings: [], notices: [] });
+  const add = (kind, list) => { for (const m of list) { if (!m.fieldCode) continue; slot(m.fieldCode)[kind].push(m.message); } };
+  // A missing REQUIRED value is not an error to flash in red while the technician is still typing: it is remembered as `missing` and the
+  // screen asks for it kindly (see missingRequired). Real problems (a wrong format, too many decimals) stay in `errors`.
+  for (const m of errors) if (m.fieldCode && m.kind === "required") slot(m.fieldCode).missing = true;
+  errors = errors.filter((m) => m.kind !== "required");
   add("errors", errors); add("warnings", warnings); add("notices", notices);
   // The flag follows the latest server evaluation, so it updates with every change of the value.
   for (const e of evaluations) { const f = flagOf(e); if (f && e.fieldCode) (out[e.fieldCode] = out[e.fieldCode] || { errors: [], warnings: [], notices: [] }).flag = f; }
   return out;
 };
+
+/** The codes of the required fields that are still empty (in form order) and how many real, red-worthy problems there are. */
+export const missingRequired = (messages, fields = []) => fields.map((f) => f.code).filter((c) => messages && messages[c] && messages[c].missing);
+export const realProblemCount = (messages) => Object.values(messages || {}).reduce((n, m) => n + (m.errors || []).length, 0);
 
 export const RESULT_STATUS = {
   none: { label: "Not started", severity: "secondary" },
@@ -118,4 +129,4 @@ export const submitReview = ({ warnings = [], notices = [] } = {}) => ({
     : "No value is outside its reference range.",
 });
 
-export const fmtTime = (iso) => { if (!iso) return ""; const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(); };
+export const fmtTime = (iso) => fmtDateTime(iso, "");

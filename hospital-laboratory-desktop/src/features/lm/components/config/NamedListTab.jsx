@@ -12,7 +12,7 @@ import { lmApi, errorText } from "../../api/lmApi";
  * A simple Super Admin maintained list: sample types and rejection reasons. Code + name + description + active.
  * Starts empty; nothing is preloaded. Entries are deactivated, never deleted.
  */
-export const NamedListTab = ({ path, listKey, singular, hint }) => {
+export const NamedListTab = ({ path, listKey, singular, hint, extended = false }) => {
   const { showGlobalToast } = useContext(GlobalToastContext);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -28,9 +28,10 @@ export const NamedListTab = ({ path, listKey, singular, hint }) => {
   const save = async () => {
     setError("");
     try {
-      const { isNew, code, name, description } = editing;
-      if (isNew) await lmApi.config.create(path, { code, name, description });
-      else await lmApi.config.update(path, code, { name, description });
+      const { isNew, code, name, description, container, collectionInstructions } = editing;
+      const extra = extended ? { container, collectionInstructions } : {};
+      if (isNew) await lmApi.config.create(path, { code, name, description, ...extra });
+      else await lmApi.config.update(path, code, { name, description, ...extra });
       setEditing(null); await load();
     } catch (e) { setError(errorText(e)); }
   };
@@ -42,16 +43,18 @@ export const NamedListTab = ({ path, listKey, singular, hint }) => {
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm text-gray-500">{hint}</p>
-        <Button label={`New ${singular}`} icon="pi pi-plus" onClick={() => { setError(""); setEditing({ isNew: true, code: "", name: "", description: "" }); }} />
+        <Button label={`New ${singular}`} icon="pi pi-plus" onClick={() => { setError(""); setEditing({ isNew: true, code: "", name: "", description: "", container: "", collectionInstructions: "" }); }} />
       </div>
       <DataTable value={items} size="small" stripedRows loading={loading} emptyMessage={`No ${singular.toLowerCase()}s yet. Add the first one.`} dataKey="code">
         <Column field="code" header="Code" style={{ width: "9rem" }} body={(i) => <span className="font-mono">{i.code}</span>} />
         <Column field="name" header="Name" />
         <Column field="description" header="Description" />
+        {extended && <Column field="container" header="Container" />}
+        {extended && <Column field="collectionInstructions" header="Collection instructions" />}
         <Column header="Status" style={{ width: "8rem" }} body={(i) => <Tag value={i.active ? "Active" : "Inactive"} severity={i.active ? "success" : "secondary"} />} />
         <Column header="" style={{ width: "11rem" }} body={(i) => (
           <div className="flex gap-1">
-            <Button icon="pi pi-pencil" text onClick={() => { setError(""); setEditing({ isNew: false, code: i.code, name: i.name, description: i.description || "" }); }} tooltip="Edit" />
+            <Button icon="pi pi-pencil" text onClick={() => { setError(""); setEditing({ isNew: false, code: i.code, name: i.name, description: i.description || "", container: i.container || "", collectionInstructions: i.collectionInstructions || "" }); }} tooltip="Edit" />
             <Button icon={i.active ? "pi pi-ban" : "pi pi-check"} text severity={i.active ? "danger" : "success"} onClick={() => toggle(i)} tooltip={i.active ? "Deactivate" : "Reactivate"} />
           </div>
         )} />
@@ -65,6 +68,8 @@ export const NamedListTab = ({ path, listKey, singular, hint }) => {
             <div><label className="block text-sm font-medium mb-1">Code</label><InputText value={editing.code} disabled={!editing.isNew} onChange={(e) => setEditing({ ...editing, code: e.target.value })} className="w-full font-mono" placeholder="Letters, digits, dash" /></div>
             <div><label className="block text-sm font-medium mb-1">Name</label><InputText value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} className="w-full" /></div>
             <div><label className="block text-sm font-medium mb-1">Description (optional)</label><InputText value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} className="w-full" /></div>
+            {extended && <div><label className="block text-sm font-medium mb-1">Container (optional)</label><InputText value={editing.container} onChange={(e) => setEditing({ ...editing, container: e.target.value })} className="w-full" maxLength={200} /></div>}
+            {extended && <div><label className="block text-sm font-medium mb-1">Collection instructions (optional)</label><InputText value={editing.collectionInstructions} onChange={(e) => setEditing({ ...editing, collectionInstructions: e.target.value })} className="w-full" maxLength={600} /></div>}
           </div>
         )}
       </Dialog>

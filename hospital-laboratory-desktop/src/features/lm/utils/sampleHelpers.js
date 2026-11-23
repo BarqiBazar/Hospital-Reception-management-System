@@ -61,5 +61,5 @@ export const classifyScan = (text) => {
   const v = `${text || ""}`.trim();
   if (!v) return { kind: "empty", value: "" };
   const id = v.toUpperCase();   // typed by hand, case does not matter
-  return /^L-\d{6}-\d{4,}$/.test(id) ? { kind: "sample", value: id } : { kind: "order", value: v };
+  return /^L(?:-\d{6}-\d{4,}|\d{1,9})$/.test(id) ? { kind: "sample", value: id } : { kind: "order", value: v };
 };

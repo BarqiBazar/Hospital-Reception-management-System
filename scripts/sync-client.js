@@ -1,30 +1,45 @@
 #!/usr/bin/env node
 /**
- * Mirror the desktop app's interface source into the reception-desk client.
+ * Mirror the server app's interface source into the two screen-only desks.
+ *
+ *   SOURCE (the only place screens are edited):  hospital-reception-management-desktop/interface/src
+ *   TARGETS (generated, never edited by hand):
+ *     client  hospital-reception-management-desktop-client/interface/src   Reception Desk
+ *     lab     hospital-laboratory-desktop/src                               Laboratory Desk
  *
  * WHY THIS EXISTS
- * The two Electron apps share their entire React interface — 249 files, byte for byte, with nothing
- * of the client's own. That was kept in step BY HAND, and the failure mode is silent and serious: one
- * forgotten copy and the reception desks run different pricing rules from the server station, with no
- * error anywhere and nothing on screen to say so.
+ * The apps share their React interface byte for byte, with nothing of their own. That was kept in step BY HAND, and
+ * the failure mode is silent and serious: one forgotten copy and a desk runs old screens and old pricing rules while
+ * the server station shows the new ones, with no error anywhere. (The Laboratory Desk did exactly that: its copy
+ * stayed frozen at 13 Nov while the server's lab screens moved on.)
  *
- * So the copy is no longer a thing anyone has to remember. `build:client` runs this first, which means
- * the client cannot be built from stale source.
+ * So the copy is no longer a thing anyone has to remember. Every build and start runs this first, which means a desk
+ * cannot be built from stale source.
  *
- * Only `interface/src` is mirrored. Everything else (package.json, main.js, electron config) is the
- * client's own and is never touched.
+ * Only the interface source folder is mirrored. Everything else (package.json, main.js, electron config) is each
+ * desk's own and is never touched.
  *
- *   node scripts/sync-client.js          mirror, reporting what changed
- *   node scripts/sync-client.js --check  report drift and exit 1 — for CI / a pre-release gate
+ *   node scripts/sync-client.js                  mirror to every target, reporting what changed
+ *   node scripts/sync-client.js --check          report drift and exit 1 (CI / pre-release gate)
+ *   node scripts/sync-client.js --only=lab       just one target (client | lab); combine with --check
  */
 const fs = require("fs");
 const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
 const SRC = path.join(ROOT, "hospital-reception-management-desktop", "interface", "src");
-const DEST = path.join(ROOT, "hospital-reception-management-desktop-client", "interface", "src");
+const TARGETS = {
+  client: { label: "reception client", dest: path.join(ROOT, "hospital-reception-management-desktop-client", "interface", "src"), fix: "npm run sync:client" },
+  lab: { label: "laboratory desk", dest: path.join(ROOT, "hospital-laboratory-desktop", "src"), fix: "npm run sync:lab" },
+};
 const CHECK = process.argv.includes("--check");
+const onlyArg = process.argv.find((a) => a.startsWith("--only="));
+const only = onlyArg ? onlyArg.slice("--only=".length) : "";
 
+if (only && !TARGETS[only]) {
+  console.error(`[sync-client] unknown target "${only}" (use: ${Object.keys(TARGETS).join(" | ")})`);
+  process.exit(1);
+}
 if (!fs.existsSync(SRC)) {
   console.error(`[sync-client] source interface not found: ${SRC}`);
   process.exit(1);
@@ -40,38 +55,6 @@ const walk = (dir, base = dir, out = []) => {
   return out;
 };
 
-const srcFiles = walk(SRC);
-const destFiles = fs.existsSync(DEST) ? walk(DEST) : [];
-
-const added = [];
-const updated = [];
-const removed = [];
-
-for (const rel of srcFiles) {
-  const from = path.join(SRC, rel);
-  const to = path.join(DEST, rel);
-  if (!fs.existsSync(to)) {
-    added.push(rel);
-  } else if (!fs.readFileSync(from).equals(fs.readFileSync(to))) {
-    updated.push(rel);
-  } else {
-    continue; // identical — nothing to do
-  }
-  if (!CHECK) {
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(from, to);
-  }
-}
-
-// A file deleted from the desktop app must not linger in the client, still importable and stale.
-const srcSet = new Set(srcFiles);
-for (const rel of destFiles) {
-  if (srcSet.has(rel)) continue;
-  removed.push(rel);
-  if (!CHECK) fs.rmSync(path.join(DEST, rel), { force: true });
-}
-
-const drift = added.length + updated.length + removed.length;
 const list = (label, arr) => {
   if (!arr.length) return;
   console.log(`  ${label} (${arr.length}):`);
@@ -79,18 +62,56 @@ const list = (label, arr) => {
   if (arr.length > 12) console.log(`    …and ${arr.length - 12} more`);
 };
 
-if (!drift) {
-  console.log(`[sync-client] client interface already matches the desktop app (${srcFiles.length} files).`);
-  process.exit(0);
+const srcFiles = walk(SRC);
+const srcSet = new Set(srcFiles);
+let outOfStep = 0;
+
+for (const [name, target] of Object.entries(TARGETS)) {
+  if (only && only !== name) continue;
+  const { dest, label } = target;
+  const destFiles = fs.existsSync(dest) ? walk(dest) : [];
+  const added = [];
+  const updated = [];
+  const removed = [];
+
+  for (const rel of srcFiles) {
+    const from = path.join(SRC, rel);
+    const to = path.join(dest, rel);
+    if (!fs.existsSync(to)) {
+      added.push(rel);
+    } else if (!fs.readFileSync(from).equals(fs.readFileSync(to))) {
+      updated.push(rel);
+    } else {
+      continue; // identical — nothing to do
+    }
+    if (!CHECK) {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(from, to);
+    }
+  }
+
+  // A file deleted from the server app must not linger in the desk, still importable and stale.
+  for (const rel of destFiles) {
+    if (srcSet.has(rel)) continue;
+    removed.push(rel);
+    if (!CHECK) fs.rmSync(path.join(dest, rel), { force: true });
+  }
+
+  const drift = added.length + updated.length + removed.length;
+  if (!drift) {
+    console.log(`[sync-client] ${label} interface already matches the server app (${srcFiles.length} files).`);
+    continue;
+  }
+  console.log(`[sync-client] ${label}: ${CHECK ? "DRIFT DETECTED" : "syncing"} — ${drift} file(s):`);
+  list("added", added);
+  list("updated", updated);
+  list("removed", removed);
+  if (CHECK) {
+    console.error(`[sync-client] the ${label} is out of step with the server app. Run: ${target.fix}`);
+    outOfStep += 1;
+  } else {
+    console.log(`[sync-client] done — ${label} now matches (${srcFiles.length} files).`);
+  }
 }
 
-console.log(`[sync-client] ${CHECK ? "DRIFT DETECTED" : "syncing"} — ${drift} file(s):`);
-list("added", added);
-list("updated", updated);
-list("removed", removed);
-
-if (CHECK) {
-  console.error("[sync-client] the reception client is out of step with the desktop app. Run: npm run sync:client");
-  process.exit(1);
-}
-console.log(`[sync-client] done — client now matches (${srcFiles.length} files).`);
+process.exit(outOfStep ? 1 : 0);
