@@ -11,12 +11,13 @@ const { designIds, isDesign, DEFAULT_DESIGN } = require("../reports/reportDesign
 
 const ID = "lms:cfg:report";
 const TYPE = "lms_config";
-const FIELDS = { hospitalName: 120, labName: 120, address: 200, phone: 60, email: 120, footerNote: 200 };
+// The HOSPITAL name is not stored here: it always comes from the system configuration (Hospital Name). An old client may still send it; it is ignored.
+const FIELDS = { labName: 120, address: 200, phone: 60, email: 120, footerNote: 200 };
 const LATIN = /^[\x20-\x7E -ÿ]*$/;
 
 const clean = (body) => {
   if (!isObj(body)) throw bad("report", "Report settings must be an object.");
-  for (const k of Object.keys(body)) if (!(k in FIELDS)) throw bad(k, `Unknown report setting ${k}.`);
+  for (const k of Object.keys(body)) if (!(k in FIELDS) && k !== "hospitalName") throw bad(k, `Unknown report setting ${k}.`);
   const out = {};
   for (const [k, max] of Object.entries(FIELDS)) {
     const v = body[k] === undefined || body[k] === null ? "" : body[k];
@@ -47,7 +48,7 @@ const cleanDesigns = (body) => {
   return { defaultDesign: def, enabledDesigns: list };
 };
 
-const createReportConfigService = ({ store, audit, now = () => new Date() }) => {
+const createReportConfigService = ({ store, audit, hospitalNameOf = async () => "", now = () => new Date() }) => {
   const empty = () => Object.fromEntries(Object.keys(FIELDS).map((k) => [k, ""]));
   const designsOf = (doc) => {
     const enabled = doc && Array.isArray(doc.enabledDesigns) ? designIds().filter((id) => doc.enabledDesigns.includes(id)) : designIds();
@@ -57,8 +58,10 @@ const createReportConfigService = ({ store, audit, now = () => new Date() }) => 
   };
   const get = async (hospitalId) => {
     const doc = await store.get(ID);
-    if (doc && doc.hospitalId === hospitalId) return { ...empty(), ...Object.fromEntries(Object.keys(FIELDS).map((k) => [k, doc[k] || ""])), ...designsOf(doc), isDefault: false };
-    return { ...empty(), ...designsOf(null), isDefault: true };
+    let hospitalName = "";
+    try { hospitalName = unwrapBrackets(String((await hospitalNameOf(hospitalId)) || "")); } catch (e) { hospitalName = ""; }   // never block a report on the settings lookup
+    if (doc && doc.hospitalId === hospitalId) return { ...empty(), ...Object.fromEntries(Object.keys(FIELDS).map((k) => [k, doc[k] || ""])), hospitalName, ...designsOf(doc), isDefault: false };
+    return { ...empty(), hospitalName, ...designsOf(null), isDefault: true };
   };
   const save = async ({ hospitalId, user, body }) => {
     const c = clean(body);

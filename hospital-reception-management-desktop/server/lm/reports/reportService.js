@@ -71,7 +71,9 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
 
   /** The design a report is built with: the requested one (must be a known, ACTIVE design) or the hospital's default. */
   const resolveDesign = (cfg, requested, orderSelected = null) => {
-    if (requested === undefined || requested === null || requested === "") return orderSelected && cfg.enabledDesigns.includes(orderSelected) ? orderSelected : cfg.defaultDesign;
+    // No design asked for: ALWAYS the Administrator's current default (Configuration > Laboratory > Report Templates). A design saved for an order
+    // earlier is not used any more: otherwise changing the default would seem to do nothing for those orders.
+    if (requested === undefined || requested === null || requested === "") return cfg.defaultDesign;
     if (!isDesign(requested)) throw new LmError("LMS_BAD_DESIGN", "Unknown report design.", 400);
     if (!cfg.enabledDesigns.includes(requested)) throw new LmError("LMS_BAD_DESIGN", "That report design is not active.", 400);
     return requested;
@@ -99,7 +101,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const selected = doc ? doc.design : null;
     const usable = !!selected && cfg.enabledDesigns.includes(selected);
     return {
-      design: usable ? selected : cfg.defaultDesign, selected, selectedAvailable: usable, needsChoice: !usable,
+      design: cfg.defaultDesign, selected, selectedAvailable: usable, needsChoice: false,
       defaultDesign: cfg.defaultDesign, designs: describeDesigns().filter((d) => cfg.enabledDesigns.includes(d.id)),
       selectedBy: doc ? doc.selectedBy || null : null, selectedAt: doc ? doc.selectedAt || null : null,
     };

@@ -57,7 +57,7 @@ test("EVERY design carries the official letterhead: both supplied emblems embedd
       assert.equal(count(out.buffer, "/Im2 Do"), out.pages, `${d}: right emblem drawn on every page`);
       const t = pdfText(out.buffer);
       assert.equal(t.filter((x) => x === GOVT_LINE).length, out.pages, `${d}: government heading on every page`);
-      assert.equal(t.filter((x) => x === HOSPITAL_LINE).length >= out.pages, true, `${d}: hospital heading on every page`);
+      assert.equal(t.filter((x) => x === SETTINGS.hospitalName).length >= out.pages, true, `${d}: hospital heading on every page`);
       if (n === 70) assert.ok(out.pages >= 2, "long report continues onto more pages");
     }
   }
@@ -93,10 +93,12 @@ test("unapproved reports stay marked NOT APPROVED on every design and never clai
   for (const d of designIds()) {
     const un = pdfText(buildReportPdf({ ...input(6, false), design: d }).buffer).join("\n");
     assert.match(un, /NOT APPROVED/, d);
-    assert.ok(!/Approved \(manual approval recorded\)/.test(un), `${d} must not claim approval`);
+    assert.ok(!/Approved/.test(un), `${d} must not claim approval`);
     assert.ok(!/not a finalised report|preliminary preview/.test(un), `${d}: the footer notice is gone`);
     const ok = pdfText(buildReportPdf({ ...input(6, true), design: d }).buffer).join("\n");
-    assert.match(ok, /Approved \(manual approval recorded\)/, `${d}: the approved status label stays`);
+    assert.match(ok, /Approved/, `${d}: the approved status label stays`);
+    assert.ok(!/manual approval/i.test(ok), `${d}: no "manual approval" wording on an approved report`);
+    assert.match(ok, /Doctor's signature/, `${d}: blank signature space at the bottom`);
     assert.ok(!/Manual approval completed/.test(ok), `${d}: the approval notice is gone`);
     assert.ok(!/NOT APPROVED/.test(ok), d);
   }
@@ -223,7 +225,7 @@ test("after approval the preview shows the approval; an unknown or inactive desi
   await s.reports.approve({ ...s.r("tx-1", 1), expectedVersion: 1 });
   const ok = await s.reports.preview({ ...s.r("tx-1", 1), design: "blue-corporate" });
   assert.equal(ok.approved, true);
-  assert.match(pdfText(ok.buffer).join("\n"), /Approved \(manual approval recorded\)/, "the approved status label");
+  assert.match(pdfText(ok.buffer).join("\n"), /Approved/, "the approved status label");
   assert.ok(!/Manual approval completed|recorded by|Result entered/.test(pdfText(ok.buffer).join("\n")), "no approval notice, no who / when");
   assert.equal(await code(s.reports.preview({ ...s.r("tx-1", 1), design: "nope" })), "LMS_BAD_DESIGN");
   assert.equal(await code(s.reports.generate({ ...s.r("tx-1", 1), design: "nope" })), "LMS_BAD_DESIGN");
@@ -308,12 +310,12 @@ test("before result entry: the order starts on the hospital default and must be 
   await s.settings.saveDesigns({ hospitalId: H, user: T, body: { reset: true } });
   await s.orders.syncFromTransaction(mkTx({ _id: "tx-d1", orderNumber: "R-D1", tokenNumber: 21, fee: { tests: [{ id: "alpha", name: "Test Alpha" }, { id: "beta", name: "Test Beta" }] } }));
   const first = await s.reports.orderDesign({ ...ODC, txId: "tx-d1" });
-  assert.equal(first.needsChoice, true); assert.equal(first.selected, null); assert.equal(first.design, DEFAULT_DESIGN);
+  assert.equal(first.needsChoice, false); assert.equal(first.selected, null); assert.equal(first.design, DEFAULT_DESIGN);
   assert.equal(first.designs.length, 5);
   const saved = await s.reports.setOrderDesign({ ...ODC, user: USERS.tech, txId: "tx-d1", design: "blue-modern" });
-  assert.equal(saved.selected, "blue-modern"); assert.equal(saved.needsChoice, false); assert.equal(saved.design, "blue-modern");
+  assert.equal(saved.selected, "blue-modern"); assert.equal(saved.needsChoice, false); assert.equal(saved.design, DEFAULT_DESIGN, "the Administrator default decides the design");
   const reopened = await s.reports.orderDesign({ ...ODC, txId: "tx-d1" });
-  assert.equal(reopened.design, "blue-modern"); assert.equal(reopened.selectedBy.name, "t-1");
+  assert.equal(reopened.design, DEFAULT_DESIGN); assert.equal(reopened.selectedBy.name, "t-1");
   assert.equal(await code(s.reports.setOrderDesign({ ...ODC, user: USERS.tech, txId: "tx-d1", design: "nope" })), "LMS_BAD_DESIGN");
   assert.equal(await code(s.reports.setOrderDesign({ ...ODC, user: USERS.tech, txId: "tx-d1", design: "" })), "LMS_BAD_DESIGN");
   assert.equal(await code(s.reports.orderDesign({ ...ODC, txId: "tx-none" })), "LMS_NOT_FOUND");
@@ -332,11 +334,11 @@ test("the saved design is kept apart from clinical data, is used by preview and 
   for (const k of ["values", "evaluations", "fieldConfig", "templateCode", "definition"]) assert.ok(!(k in dd), `design document has no ${k}`);
   assert.ok(!("design" in (await s.store.get("lms:order:tx-d1"))), "the synced order document is not modified");
   // no explicit design: the order's choice is used (preview and generation), for both tests of the order
-  assert.equal((await s.reports.preview({ ...s.r("tx-d1", 1) })).design, "blue-modern");
-  assert.equal((await s.reports.preview({ ...s.r("tx-d1", 2) })).design, "blue-modern");
+  assert.equal((await s.reports.preview({ ...s.r("tx-d1", 1) })).design, DEFAULT_DESIGN);
+  assert.equal((await s.reports.preview({ ...s.r("tx-d1", 2) })).design, DEFAULT_DESIGN);
   await s.reports.approve({ ...s.r("tx-d1", 1), expectedVersion: 1 });
   await s.reports.generate(s.r("tx-d1", 1));
-  assert.equal((await s.store.get(s.reports.verId("tx-d1", 1, 1))).design, "blue-modern");
+  assert.equal((await s.store.get(s.reports.verId("tx-d1", 1, 1))).design, DEFAULT_DESIGN);
   // technician switches the order to Blue Classic: the next report uses it, the earlier one keeps its stored design and file
   const fileBefore = (await s.store.get(s.reports.verId("tx-d1", 1, 1))).file.sha256;
   await s.reports.setOrderDesign({ ...ODC, user: USERS.tech, txId: "tx-d1", design: "blue-classic" });
@@ -344,7 +346,7 @@ test("the saved design is kept apart from clinical data, is used by preview and 
   await s.reports.approve({ ...s.r("tx-d1", 2), expectedVersion: 1 });
   await s.reports.generate(s.r("tx-d1", 2));
   assert.equal((await s.store.get(s.reports.verId("tx-d1", 2, 1))).design, "blue-classic");
-  assert.equal((await s.store.get(s.reports.verId("tx-d1", 1, 1))).design, "blue-modern", "historical report design unchanged");
+  assert.equal((await s.store.get(s.reports.verId("tx-d1", 1, 1))).design, DEFAULT_DESIGN, "historical report design unchanged");
   assert.equal((await s.store.get(s.reports.verId("tx-d1", 1, 1))).file.sha256, fileBefore, "historical report file unchanged");
   // an explicit design for one request still wins and changes only the look
   const modern = pdfText((await s.reports.preview({ ...s.r("tx-d1", 1), design: "blue-modern" })).buffer).join(" ");
@@ -357,7 +359,7 @@ test("a disabled design cannot be selected; a saved design that becomes disabled
   await s.settings.saveDesigns({ hospitalId: H, user: T, body: { defaultDesign: "blue-clinical", enabledDesigns: ["blue-clinical", "blue-premium"] } });
   assert.equal(await code(s.reports.setOrderDesign({ ...ODC, user: USERS.tech, txId: "tx-d1", design: "blue-classic" })), "LMS_BAD_DESIGN", "disabled design refused");
   const st = await s.reports.orderDesign({ ...ODC, txId: "tx-d1" });          // saved: blue-classic, now disabled
-  assert.equal(st.selected, "blue-classic"); assert.equal(st.selectedAvailable, false); assert.equal(st.needsChoice, true);
+  assert.equal(st.selected, "blue-classic"); assert.equal(st.selectedAvailable, false); assert.equal(st.needsChoice, false);
   assert.equal(st.design, "blue-clinical", "falls back to the default meanwhile");
   assert.deepEqual(st.designs.map((d) => d.id), ["blue-premium", "blue-clinical"]);
   assert.equal((await s.reports.preview({ ...s.r("tx-d1", 1) })).design, "blue-clinical", "no explicit design: default is used, nothing breaks");

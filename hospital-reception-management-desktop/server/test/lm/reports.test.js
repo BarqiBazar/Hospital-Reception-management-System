@@ -185,10 +185,10 @@ test("a tampered or missing stored file is never served", async () => {
 
 test("report settings appear on the PDF; header text is validated (Latin only)", async () => {
   assert.equal((await s.settings.get(H)).isDefault, true);
-  assert.equal(await code(s.settings.save({ hospitalId: H, user: admin, body: { hospitalName: "ا" } })), "LMS_VALIDATION");
+  assert.equal(await code(s.settings.save({ hospitalId: H, user: admin, body: { labName: "ا" } })), "LMS_VALIDATION");
   assert.equal(await code(s.settings.save({ hospitalId: H, user: admin, body: { bogus: "x" } })), "LMS_VALIDATION");
   assert.equal(await code(s.settings.save({ hospitalId: H, user: admin, body: { labName: "x".repeat(121) } })), "LMS_VALIDATION");
-  await s.settings.save({ hospitalId: H, user: admin, body: { hospitalName: "Header Hospital", footerNote: "Footer words" } });
+  await s.settings.save({ hospitalId: H, user: admin, body: { labName: "Header Lab", footerNote: "Footer words" } });
   await s.orders.syncFromTransaction(require("./phase5Env").tx({ _id: "tx-9", orderNumber: "R-9009", tokenNumber: 9, fee: { tests: [{ id: "alpha", name: "Test Alpha" }] } }));
   await s.sample("tx-9", [1], "received");
   const dr = await s.draft(GOOD, "tx-9", 1);
@@ -196,7 +196,7 @@ test("report settings appear on the PDF; header text is validated (Latin only)",
   await s.reports.approve({ ...s.r("tx-9", 1), expectedVersion: 1 });
   const g = await s.reports.generate(s.r("tx-9", 1));
   const t = pdfText((await s.reports.downloadForLab(s.r("tx-9", 1))).buffer).join("\n");
-  assert.ok(t.includes("Header Hospital") && t.includes("Footer words"));
+  assert.ok(t.includes("Header Lab") && t.includes("Footer words"));
   assert.equal(g.warnings.length, 0);
 });
 
@@ -244,3 +244,15 @@ test("concurrent approvals and generations create one of each", async () => {
   assert.equal(docs.length, 1);
 });
 void recep; void admin;
+
+test("the hospital name on the report always comes from the system configuration, never from the laboratory report header", async () => {
+  const { createReportConfigService } = require("../../lm/config/reportConfig");
+  let current = "[Hospital From System]";
+  const svc = createReportConfigService({ store: s.store, audit: s.audit, hospitalNameOf: async () => current });
+  await svc.save({ hospitalId: H, user: admin, body: { hospitalName: "Typed In Lab Header", labName: "Some Lab" } });   // an old client may still send it: ignored
+  assert.equal((await svc.get(H)).hospitalName, "Hospital From System");
+  current = "Renamed Hospital";
+  assert.equal((await svc.get(H)).hospitalName, "Renamed Hospital", "a later rename in the system configuration is used at once");
+  const failing = createReportConfigService({ store: s.store, audit: s.audit, hospitalNameOf: async () => { throw new Error("db down"); } });
+  assert.equal((await failing.get(H)).hospitalName, "", "a settings failure never blocks a report");
+});

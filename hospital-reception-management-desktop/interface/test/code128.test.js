@@ -87,28 +87,31 @@ const data = (over = {}) => ({
 });
 const fakeSvg = (v) => `<svg data-value="${v}"></svg>`;
 
-test("the label uses the configured size and shows the barcode value in readable form", () => {
-  const html = buildLabelHtml(data({ label: { widthMm: 80, heightMm: 40, show: data().label.show } }), fakeSvg);
+test("the label uses the configured size and prints only the ticked details: no barcode and no sample id", () => {
+  const html = buildLabelHtml(data({ label: { widthMm: 80, heightMm: 40, show: data().label.show } }));
   assert.match(html, /@page \{ size: 80mm 40mm; margin: 0; \}/);
   assert.match(html, /width: 80mm; height: 40mm;/);
-  assert.match(html, /<svg data-value="L-261112-0001"><\/svg>/);
-  assert.match(html, /<div class="id">L-261112-0001<\/div>/);
-  assert.match(html, /P-000001/); assert.match(html, /Order R-1001/); assert.match(html, /Sample A/); assert.match(html, /TA, TB/); assert.match(html, /12\/11\/2026 09:05/);
+  assert.ok(!html.includes("<svg"), "no barcode");
+  assert.ok(!html.includes("L-261112-0001"), "no sample id");
+  assert.match(html, /<div class="big">P-000001<\/div>/); assert.match(html, /<div class="big">Order R-1001<\/div>/);
+  assert.match(html, /Sample A/); assert.match(html, /TA, TB/); assert.match(html, /12\/11\/2026 09:05/);
 });
 
-test("the label hides what the Super Admin switched off, and always keeps the barcode", () => {
+test("the label hides what the Super Admin switched off", () => {
   const show = { patientName: false, patientId: false, orderNumber: false, sampleType: false, collectedAt: false, tests: false };
-  const html = buildLabelHtml(data({ label: { widthMm: 50, heightMm: 30, show } }), fakeSvg);
-  for (const gone of ["Fixture", "P-000001", "R-1001", "Sample A", "TA, TB", "2026"]) assert.ok(!html.includes(gone), `${gone} is hidden`);
-  assert.match(html, /<svg data-value="L-261112-0001">/);
+  const html = buildLabelHtml(data({ label: { widthMm: 50, heightMm: 30, show } }));
+  for (const gone of ["Fixture", "P-000001", "R-1001", "Sample A", "TA, TB", "2026", "<svg"]) assert.ok(!html.includes(gone), `${gone} is hidden`);
+});
+
+test("only the patient ID and the order number: the simple label", () => {
+  const show = { patientName: false, patientId: true, orderNumber: true, sampleType: false, collectedAt: false, tests: false };
+  const html = buildLabelHtml(data({ label: { widthMm: 50, heightMm: 30, show } }));
+  assert.match(html, /P-000001/); assert.match(html, /Order R-1001/);
+  for (const gone of ["Fixture", "Sample A", "TA, TB", "<svg", "L-261112-0001"]) assert.ok(!html.includes(gone), `${gone} is hidden`);
 });
 
 test("label text is HTML-escaped (a patient name cannot inject markup)", () => {
-  const html = buildLabelHtml(data({ patientName: '"><script>alert(1)</script>' }), fakeSvg);
+  const html = buildLabelHtml(data({ patientName: '"><script>alert(1)</script>' }));
   assert.ok(!html.includes("<script>"));
   assert.match(html, /&lt;script&gt;/);
-});
-
-test("the real barcode is embedded when no stub is given (smoke): it needs a DOM, so only the failure mode is checked here", () => {
-  assert.throws(() => buildLabelHtml(data()), /document/);   // no DOM in node: barcodeSvg needs one; the browser build is covered by the build + the decode tests
 });

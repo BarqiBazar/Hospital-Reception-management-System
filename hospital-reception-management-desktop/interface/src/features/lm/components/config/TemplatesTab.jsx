@@ -11,6 +11,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../../api/lmApi";
 import { FormRenderer } from "../FormRenderer";
 import { FIELD_TYPES, allFieldCodes, newField, newSection, typeLabel } from "../../utils/templateHelpers";
+import { IconAction, TABLE_PROPS, withSerial } from "../LabPage";
 
 /**
  * Result-template structures. A template is sections of fields (code, label, type, required). Units, precision,
@@ -63,23 +64,25 @@ export const TemplatesTab = () => {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <DataTable value={withSerial(templates)} header={<div className="flex flex-col gap-3"><span className="m-0 text-xl font-semibold">Templates</span>
+<div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-gray-500">A template is the structure of a result form. Units, decimals, options and reference ranges are set per test. Editing a template creates a new version; existing tests keep the version they use.</p>
         <div className="flex gap-2">
           <Button label="From starter layout" icon="pi pi-clone" outlined onClick={openStarter} />
           <Button label="New template" icon="pi pi-plus" onClick={openNew} />
         </div>
       </div>
-      <DataTable value={templates} size="small" stripedRows loading={loading} emptyMessage="No templates yet. Create one, or copy a generic starter layout." dataKey="code">
+      </div>} {...TABLE_PROPS} loading={loading} emptyMessage="No templates yet. Create one, or copy a generic starter layout." dataKey="code">
+        <Column field="_sn" header="S. No" />
         <Column header="Code" style={{ width: "9rem" }} body={(t) => <span className="font-mono">{t.code}</span>} />
         <Column field="name" header="Name" />
         <Column header="Sections / fields" style={{ width: "10rem" }} body={(t) => `${t.definition.sections.length} / ${t.definition.sections.reduce((n, s) => n + s.fields.length, 0)}`} />
         <Column header="Version" style={{ width: "6rem" }} body={(t) => `v${t.version}`} />
         <Column header="Status" style={{ width: "8rem" }} body={(t) => <Tag value={t.active ? "Active" : "Inactive"} severity={t.active ? "success" : "secondary"} />} />
-        <Column header="" style={{ width: "11rem" }} body={(t) => (
-          <div className="flex gap-1">
-            <Button icon="pi pi-pencil" text tooltip="Edit structure" onClick={() => openEdit(t)} />
-            <Button icon={t.active ? "pi pi-ban" : "pi pi-check"} text severity={t.active ? "danger" : "success"} tooltip={t.active ? "Deactivate" : "Reactivate"} onClick={() => toggle(t)} />
+        <Column header="Actions" body={(t) => (
+          <div className="flex items-center gap-2">
+            <IconAction icon="pi-pencil" severity="warning" tip="Edit structure" onClick={() => openEdit(t)} />
+            <IconAction icon={t.active ? "pi-ban" : "pi-check"} severity={t.active ? "danger" : "success"} tip={t.active ? "Deactivate" : "Reactivate"} onClick={() => toggle(t)} />
           </div>
         )} />
       </DataTable>

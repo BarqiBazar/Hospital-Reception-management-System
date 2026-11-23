@@ -41,12 +41,19 @@ export const rowHasPrice = (t) => (t.fieldPriced ? t.price !== null : hasPrice(t
 
 export const STATUS_FILTERS = [{ label: "All tests", value: "all" }, { label: "Active", value: "active" }, { label: "Draft / inactive", value: "inactive" }, { label: "No price set", value: "noprice" }];
 
+/** The Hospital Setup test this laboratory test was linked to no longer exists: it cannot be ordered. */
+export const notInHospitalSetup = (t) => !t.priceItem;
+/** Active tests that can be removed (deactivated) because they are no longer in Hospital Setup. */
+export const removable = (rows) => rows.filter((t) => t.active && notInHospitalSetup(t));
+
 const matches = (t, { query, status }) => {
   const q = String(query || "").trim().toLowerCase();
   if (q && !`${t.code} ${t.name} ${t.hmsTestName || ""}`.toLowerCase().includes(q)) return false;
   if (status === "active") return !!t.active;
   if (status === "inactive") return !t.active;
   if (status === "noprice") return !rowHasPrice(t);
+  // A removed test (inactive and gone from Hospital Setup) stays out of the normal list; "Draft / inactive" still shows it so it can be restored.
+  if (!t.active && notInHospitalSetup(t)) return false;
   return true;
 };
 

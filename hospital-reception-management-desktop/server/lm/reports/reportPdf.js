@@ -36,7 +36,7 @@ const buildReportPdf = ({ design, watermark = null, ...input }) => {
     title: `Laboratory report ${m.reportRef}`, subject: `${m.test.name} - order ${input.order.orderNumber}`, createdAt: input.generatedAt,
     margin: MARGIN, footerHeight: d.footerHeight, drawFooter: d.footer(m),
   });
-  const letterhead = createLetterhead(b);
+  const letterhead = createLetterhead(b, m.hospital.hospitalName);
   // The watermark (DEMO samples only) is drawn first on each page so it sits behind everything else.
   b.setPageHeader(watermark ? () => { b.canvas().rotatedText(watermark, { cx: b.pageW / 2, cy: b.pageH / 2 - 20, size: 58 }); letterhead(); } : letterhead);   // official letterhead on EVERY page; also draws the first one
   d.render(b, m);

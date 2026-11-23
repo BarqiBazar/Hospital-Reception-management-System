@@ -149,3 +149,28 @@ test("a corrupt cycle in the data never hangs the screen", () => {
   const rows = flattenTree([cat("A", "B"), cat("B", "A"), cat("C")]);
   assert.deepEqual(rows.map((r) => r.code), ["C"], "cyclic nodes are unreachable from the top and are simply not listed");
 });
+
+// ---- tests that are no longer in Hospital Setup ---------------------------------------------------------------------
+import { filterTests as _filterTests, joinTests as _joinTests, notInHospitalSetup, removable } from "../src/features/lm/utils/priceListHelpers.js";
+
+test("a laboratory test whose Hospital Setup test is gone is detected; only ACTIVE ones can be removed", () => {
+  const tests = [
+    { code: "A", name: "Alive", hmsTestId: "i-a", active: true, categoryCode: "c" },
+    { code: "B", name: "Gone", hmsTestId: "i-b", active: true, categoryCode: "c" },
+    { code: "C", name: "Gone and already removed", hmsTestId: "i-c", active: false, categoryCode: "c" },
+    { code: "D", name: "Draft, still in Hospital Setup", hmsTestId: "i-d", active: false, categoryCode: "c" },
+  ];
+  const rows = _joinTests(tests, [{ id: "i-a", price: 100 }, { id: "i-d", price: 50 }]);
+  assert.deepEqual(rows.filter(notInHospitalSetup).map((t) => t.code), ["B", "C"]);
+  assert.deepEqual(removable(rows).map((t) => t.code), ["B"], "an already-removed test is not offered again");
+});
+
+test("a removed test leaves the normal lists but is still found under Draft / inactive (so it can be restored)", () => {
+  const rows = _joinTests([
+    { code: "A", name: "Alive", hmsTestId: "i-a", active: true }, { code: "C", name: "Removed", hmsTestId: "i-c", active: false }, { code: "D", name: "Draft", hmsTestId: "i-d", active: false },
+  ], [{ id: "i-a", price: 100 }, { id: "i-d", price: 50 }]);
+  const codes = (status) => _filterTests(rows, [], { status }).map((t) => t.code);
+  assert.deepEqual(codes("all"), ["A", "D"], "removed C is hidden, an ordinary draft D is not");
+  assert.deepEqual(codes("inactive"), ["C", "D"], "but the inactive filter still lists it");
+  assert.deepEqual(codes("active"), ["A"]);
+});

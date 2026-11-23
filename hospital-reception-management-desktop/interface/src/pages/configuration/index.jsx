@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Message } from "primereact/message";
 import { useAuth } from "@/hooks/useAuth";
 import { OpdDataTable } from "@/features/opds/components/OpdDataTable";
@@ -7,6 +8,7 @@ import { LocationDataTable } from "@/features/locations/components/LocationDataT
 import { DoctorDataTable } from "@/features/doctors/components/DoctorDataTable";
 import { PrintSettingsEditor } from "@/features/settings/components/PrintSettingsEditor";
 import { PrinterSelector } from "@/features/system/components/PrinterSelector";
+import { LabConfiguration } from "@/features/lm/components/LabConfiguration";
 
 /**
  * ONE "Hospital Configuration" screen — the same sidebar-and-content layout as System Config, so the
@@ -25,6 +27,8 @@ const SECTIONS = [
   { key: "doctors", label: "Doctors", icon: "pi pi-user-plus", hint: "Consultants & specialities", perm: "doctors" },
   { key: "printing", label: "Printing", icon: "pi pi-print", hint: "Desk doc types & printers", perm: "opds" },
   { key: "receipt", label: "Receipt Text", icon: "pi pi-pencil", hint: "Header & footer lines", perm: "opds" },
+  // Laboratory setup (tests, templates, sample types, report layout...). Super Admin only: the server refuses everyone else.
+  { key: "laboratory", label: "Laboratory", icon: "pi pi-flask", hint: "Tests, templates, sample types, reports", superAdminOnly: true },
 ];
 
 const ConfigurationPage = () => {
@@ -33,19 +37,22 @@ const ConfigurationPage = () => {
   const can = (m) => isAdmin || userPermissions?.[m]?.view;
   const tableProps = { userPermissions: perms, userRole, isAdmin };
 
-  const visible = SECTIONS.filter((s) => can(s.perm));
-  const [active, setActive] = useState(visible[0]?.key || "opds");
-  const activeSection = visible.find((s) => s.key === active) || visible[0];
+  const visible = SECTIONS.filter((s) => (s.superAdminOnly ? userRole === "admin" : can(s.perm)));
+  const [params] = useSearchParams();                    // /configuration?section=laboratory opens that section (the old Laboratory > Configuration address redirects here)
+  const wanted = params.get("section");
+  // Decided on every render, not frozen in the first one: the account (and so the list of sections) may not be loaded yet when the page first draws.
+  const [picked, setPicked] = useState(null);           // the section the user clicked, if any
+  const activeSection = visible.find((s) => s.key === (picked ?? wanted)) || visible[0];
   if (!activeSection) return null;
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className={activeSection.key === "laboratory" ? "w-full" : "max-w-7xl mx-auto"}>      {/* the laboratory tables are wide: use the whole page for them */}
       <div className="text-2xl font-bold mb-3">Hospital Configuration</div>
       {/* The reception desks read their lab prices, specialty fees and patient categories from Hospital
           Setup — never from here. The old "Categories" and "Lab Tests" tabs edited separate collections
           nothing charges against, so a price changed there simply never reached a desk. */}
       <Message className="w-full justify-start mb-3" severity="info"
-        text="Lab test prices, specialty fees and patient categories are set in Hospital Setup — that is what the reception desks charge against." />
+        text="Laboratory tests and their prices (including what each patient category pays) are set in the Laboratory section below. Specialty fees and patient categories are set in Hospital Setup. Reception charges against both." />
 
       <div className="w-full flex flex-col lg:flex-row gap-4 items-start">
         {/* ===== Side nav — the SystemAdmin pattern verbatim: solid accent bar + tint on the selected
@@ -56,7 +63,7 @@ const ConfigurationPage = () => {
             {visible.map((s) => {
               const on = activeSection.key === s.key;
               return (
-                <button key={s.key} type="button" onClick={() => setActive(s.key)}
+                <button key={s.key} type="button" onClick={() => setPicked(s.key)}
                   aria-current={on ? "page" : undefined}
                   title={`${s.label} — ${s.hint}`}
                   className={`w-full flex items-center gap-3 pl-3.5 pr-3 py-2.5 rounded-lg text-left mb-1 transition-colors
@@ -104,6 +111,7 @@ const ConfigurationPage = () => {
             {activeSection.key === "doctors" && <DoctorDataTable {...tableProps} />}
             {activeSection.key === "printing" && <PrinterSelector />}
             {activeSection.key === "receipt" && <PrintSettingsEditor />}
+            {activeSection.key === "laboratory" && <LabConfiguration embedded />}
           </div>
         </div>
       </div>

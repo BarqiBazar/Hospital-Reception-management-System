@@ -42,7 +42,7 @@ export const PriceEditDialog = ({ item, onHide, onSaved }) => {
           {parsed.ok && parsed.zero && (
             <label className="flex items-start gap-2 text-sm text-amber-800"><Checkbox checked={zeroOk} onChange={(e) => setZeroOk(!!e.checked)} /><span>I confirm this test is free of charge (PKR 0).</span></label>
           )}
-          <p className="text-xs text-gray-500">This updates the price in Hospital Setup, so billing uses the new price for new visits. Visits already billed keep the price they were billed at.</p>
+          <p className="text-xs text-gray-500">This is the price reception charges. New visits use the new price; visits already billed keep the price they were billed at.</p>
         </div>
       )}
     </Dialog>

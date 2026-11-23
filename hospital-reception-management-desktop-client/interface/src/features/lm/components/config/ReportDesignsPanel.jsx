@@ -53,7 +53,7 @@ export const ReportDesignsPanel = () => {
         <Button label="Save report designs" icon="pi pi-check" onClick={() => persist({ defaultDesign: state.defaultDesign, enabledDesigns: state.enabledDesigns }, "Report design settings saved.")} disabled={!!problem || busy} />
         <Button label="Restore default designs" icon="pi pi-undo" outlined onClick={() => persist({ reset: true }, "Defaults restored: all five active, Blue Classic is the default.")} disabled={busy} />
       </div>
-      <p className="text-xs text-gray-500">Hospital name, laboratory name, address, contact and footer note printed on every design are set in the <em>Report header</em> tab. Previews use invented data and create no records.</p>
+      <p className="text-xs text-gray-500">Laboratory name, address, contact and footer note printed on every design are set in the <em>Report header</em> tab. Previews use invented data and create no records.</p>
       {previewing && <DesignSampleDialog designId={previewing} designs={state.designs} fetchSample={lmApi.config.reportDesignSample} onHide={() => setPreviewing(null)} />}
     </div>
   );

@@ -82,7 +82,8 @@ test("the technician view has no administrator sections; no prices and no result
   const t = (await get("/lms/dashboard", "tech")).json;
   assert.equal(t.scope, "technician");
   for (const k of ["last30Days", "daily", "activityByUser", "configuration", "backup"]) assert.equal(k in t.dashboard, false, `${k} is administrator-only`);
-  const text = JSON.stringify([t, (await get("/lms/dashboard", "superadmin")).json]);
+  // timestamps are stripped first: a time such as "…:29.005Z" contains "9.00" by chance and is not a result value
+  const text = JSON.stringify([t, (await get("/lms/dashboard", "superadmin")).json]).replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, "");
   assert.ok(!/price|fee|amount/i.test(text), "no money");
   assert.ok(!text.includes("9.00"), "no result values");
 });

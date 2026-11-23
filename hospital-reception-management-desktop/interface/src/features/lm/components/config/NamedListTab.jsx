@@ -7,6 +7,7 @@ import { Column } from "primereact/column";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../../api/lmApi";
+import { IconAction, TABLE_PROPS, withSerial } from "../LabPage";
 
 /**
  * A simple Super Admin maintained list: sample types and rejection reasons. Code + name + description + active.
@@ -41,21 +42,23 @@ export const NamedListTab = ({ path, listKey, singular, hint, extended = false }
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
+      <DataTable value={withSerial(items)} header={<div className="flex flex-col gap-3"><span className="m-0 text-xl font-semibold">{singular}s</span>
+<div className="flex items-center justify-between gap-3">
         <p className="text-sm text-gray-500">{hint}</p>
         <Button label={`New ${singular}`} icon="pi pi-plus" onClick={() => { setError(""); setEditing({ isNew: true, code: "", name: "", description: "", container: "", collectionInstructions: "" }); }} />
       </div>
-      <DataTable value={items} size="small" stripedRows loading={loading} emptyMessage={`No ${singular.toLowerCase()}s yet. Add the first one.`} dataKey="code">
+      </div>} {...TABLE_PROPS} loading={loading} emptyMessage={`No ${singular.toLowerCase()}s yet. Add the first one.`} dataKey="code">
+        <Column field="_sn" header="S. No" />
         <Column field="code" header="Code" style={{ width: "9rem" }} body={(i) => <span className="font-mono">{i.code}</span>} />
         <Column field="name" header="Name" />
         <Column field="description" header="Description" />
         {extended && <Column field="container" header="Container" />}
         {extended && <Column field="collectionInstructions" header="Collection instructions" />}
         <Column header="Status" style={{ width: "8rem" }} body={(i) => <Tag value={i.active ? "Active" : "Inactive"} severity={i.active ? "success" : "secondary"} />} />
-        <Column header="" style={{ width: "11rem" }} body={(i) => (
-          <div className="flex gap-1">
-            <Button icon="pi pi-pencil" text onClick={() => { setError(""); setEditing({ isNew: false, code: i.code, name: i.name, description: i.description || "", container: i.container || "", collectionInstructions: i.collectionInstructions || "" }); }} tooltip="Edit" />
-            <Button icon={i.active ? "pi pi-ban" : "pi pi-check"} text severity={i.active ? "danger" : "success"} onClick={() => toggle(i)} tooltip={i.active ? "Deactivate" : "Reactivate"} />
+        <Column header="Actions" body={(i) => (
+          <div className="flex items-center gap-2">
+            <IconAction icon="pi-pencil" severity="warning" onClick={() => { setError(""); setEditing({ isNew: false, code: i.code, name: i.name, description: i.description || "", container: i.container || "", collectionInstructions: i.collectionInstructions || "" }); }} tip="Edit" />
+            <IconAction icon={i.active ? "pi-ban" : "pi-check"} severity={i.active ? "danger" : "success"} onClick={() => toggle(i)} tip={i.active ? "Deactivate" : "Reactivate"} />
           </div>
         )} />
       </DataTable>

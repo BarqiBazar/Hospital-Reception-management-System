@@ -9,6 +9,7 @@ import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../../api/lmApi";
 import { MAX_DEPTH, descendantsOf, flattenTree } from "../../utils/categoryTree";
+import { IconAction, TABLE_PROPS, withSerial } from "../LabPage";
 
 /** Categories, subcategories and subgroups (up to 3 levels). Starts empty. */
 export const CategoriesTab = () => {
@@ -43,19 +44,21 @@ export const CategoriesTab = () => {
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
+      <DataTable value={withSerial(rows)} header={<div className="flex flex-col gap-3"><span className="m-0 text-xl font-semibold">Categories</span>
+<div className="flex items-center justify-between gap-3">
         <p className="text-sm text-gray-500">Organise tests as category → subcategory → subgroup (three levels at most). Codes are unique. Categories are deactivated, never deleted.</p>
         <Button label="New category" icon="pi pi-plus" onClick={() => { setError(""); setEditing({ isNew: true, code: "", name: "", description: "", parentCode: "" }); }} />
       </div>
-      <DataTable value={rows} size="small" stripedRows loading={loading} emptyMessage="No categories yet. Add the first one." dataKey="code">
+      </div>} {...TABLE_PROPS} loading={loading} emptyMessage="No categories yet. Add the first one." dataKey="code">
+        <Column field="_sn" header="S. No" />
         <Column header="Name" body={(c) => <span style={{ paddingLeft: `${(c.depth - 1) * 1.25}rem` }}>{c.depth > 1 ? "└ " : ""}{c.name}</span>} />
         <Column header="Code" style={{ width: "9rem" }} body={(c) => <span className="font-mono">{c.code}</span>} />
         <Column header="Level" style={{ width: "8rem" }} body={(c) => ["", "Category", "Subcategory", "Subgroup"][c.depth]} />
         <Column header="Status" style={{ width: "8rem" }} body={(c) => <Tag value={c.active ? "Active" : "Inactive"} severity={c.active ? "success" : "secondary"} />} />
-        <Column header="" style={{ width: "11rem" }} body={(c) => (
-          <div className="flex gap-1">
-            <Button icon="pi pi-pencil" text tooltip="Edit" onClick={() => { setError(""); setEditing({ isNew: false, code: c.code, name: c.name, description: c.description || "", parentCode: c.parentCode || "" }); }} />
-            <Button icon={c.active ? "pi pi-ban" : "pi pi-check"} text severity={c.active ? "danger" : "success"} tooltip={c.active ? "Deactivate" : "Reactivate"} onClick={() => toggle(c)} />
+        <Column header="Actions" body={(c) => (
+          <div className="flex items-center gap-2">
+            <IconAction icon="pi-pencil" severity="warning" tip="Edit" onClick={() => { setError(""); setEditing({ isNew: false, code: c.code, name: c.name, description: c.description || "", parentCode: c.parentCode || "" }); }} />
+            <IconAction icon={c.active ? "pi-ban" : "pi-check"} severity={c.active ? "danger" : "success"} tip={c.active ? "Deactivate" : "Reactivate"} onClick={() => toggle(c)} />
           </div>
         )} />
       </DataTable>

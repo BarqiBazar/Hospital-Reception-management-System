@@ -148,7 +148,7 @@ const cleanPricing = (body, stored, tplFields) => {
   return { fieldPrices, minPricePercent, inForce };
 };
 
-const createTestService = ({ store, audit, categories, sampleTypes, templates, fetchCatalogue, now = () => new Date() }) => {
+const createTestService = ({ store, audit, categories, sampleTypes, templates, fetchCatalogue, ordersUsing, now = () => new Date() }) => {
   const idFor = (code) => `lms:test:${code}`;
   const verIdFor = (code, n) => `lms:testver:${code}:${n}`;
 
@@ -279,9 +279,9 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
     const code = normalizeCode(body && body.code);
     const hmsTestId = str(body.hmsTestId, "hmsTestId", { max: 200 });
     const item = await catalogueItem(hospitalId, hmsTestId);
-    if (!item) throw bad("hmsTestId", "That test is not in Hospital Setup. Add it there first (with its price), then configure it here.");
+    if (!item) throw bad("hmsTestId", "That test is not on the price list. Add it with New test (with its price), then configure it here.");
     const existing = (await list(hospitalId)).find((t) => t.hmsTestId === hmsTestId);
-    if (existing) throw new LmError("LMS_ALREADY_MAPPED", `That Hospital Setup test is already configured as ${existing.code}.`, 409, { field: "hmsTestId" });
+    if (existing) throw new LmError("LMS_ALREADY_MAPPED", `That test is already configured as ${existing.code}.`, 409, { field: "hmsTestId" });
     const wantActive = bool(body.active, "active", false);
     const { content, tplFields } = await buildContent(hospitalId, {}, body, { wantActive });
     const pricing = cleanPricing(body, {}, tplFields);
@@ -305,7 +305,7 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
     const code = normalizeCode(rawCode);
     const current = await get(hospitalId, code);
     if (!current) throw new LmError("LMS_NOT_FOUND", "Test not found.", 404);
-    if (body.hmsTestId !== undefined && body.hmsTestId !== current.hmsTestId) throw bad("hmsTestId", "The Hospital Setup link cannot be changed. Deactivate this test and create a new one.");
+    if (body.hmsTestId !== undefined && body.hmsTestId !== current.hmsTestId) throw bad("hmsTestId", "The link to the price list cannot be changed. Deactivate this test and create a new one.");
     if (body.expectedVersion !== undefined && body.expectedVersion !== current.version) throw new LmError("LMS_VERSION_CONFLICT", "The test was changed by someone else. Reload it and try again.", 409);
     const wantActive = body.active !== undefined ? bool(body.active, "active", current.active) : current.active;
     const { content, tplFields } = await buildContent(hospitalId, current, body, { wantActive });
@@ -436,7 +436,26 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
     return update({ hospitalId, user, code: rawCode, body: { active: flag } });
   };
 
-  return { list, get, getVersion, create, update, priceAllByField, applyResultOptions, setActive, resolveForLine, countActiveInCategory, countActiveUsingTemplate, countActiveUsingSampleType, validateFieldConfig, NUMERIC_TYPES };
+  /**
+   * Delete a test for good. Allowed ONLY when the test is inactive, no longer on the price list and was never used on any order: a test that was
+   * ever ordered is needed by those orders' results and reports, so it stays (hidden) and this refuses with the number of orders. The head and all
+   * its versions go; nothing else (category, template, sample type) is touched.
+   */
+  const purge = async ({ hospitalId, user, code: rawCode }) => {
+    const t = await get(hospitalId, rawCode);
+    if (!t) throw new LmError("LMS_NOT_FOUND", "That test does not exist.", 404);
+    if (t.active) throw new LmError("LMS_STILL_ACTIVE", "This test is still active. Deactivate it first.", 409);
+    if (!ordersUsing || !store.removeTestDefinition) throw new LmError("LMS_UNAVAILABLE", "Deleting tests is not available.", 503);
+    if (fetchCatalogue && (await fetchCatalogue(hospitalId)).some((i) => i.id === t.hmsTestId)) throw new LmError("LMS_ON_PRICE_LIST", "This test is still on the price list. Delete it from the price list first.", 409);
+    const used = await ordersUsing(hospitalId, t);
+    if (used > 0) throw new LmError("LMS_TEST_IN_USE", `${t.name} has been used on ${used} order${used === 1 ? "" : "s"}, so it cannot be deleted for good: its results and reports need it. It stays hidden.`, 409, { orders: used });
+    await store.removeTestDefinition(idFor(t.code));                       // the head first: from here on the test is gone from every list
+    for (let n = t.version; n >= 1; n -= 1) await store.removeTestDefinition(verIdFor(t.code, n));
+    if (audit) await audit.record({ hospitalId, user, action: "tests.purge", target: { type: TYPE, id: t.code, ref: t.name }, detail: { versions: t.version } });
+    return { code: t.code, name: t.name };
+  };
+
+  return { list, get, getVersion, create, update, priceAllByField, applyResultOptions, setActive, purge, resolveForLine, countActiveInCategory, countActiveUsingTemplate, countActiveUsingSampleType, validateFieldConfig, NUMERIC_TYPES };
 };
 
 module.exports = { createTestService, validateFieldConfig };

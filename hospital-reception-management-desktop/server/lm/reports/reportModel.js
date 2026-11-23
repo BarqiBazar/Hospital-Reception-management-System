@@ -61,7 +61,7 @@ const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fi
     title: "LABORATORY REPORT",
     reportRef, generatedAt, approved,
     demo,
-    statusLabel: demo ? "DEMO - sample report, not a real report" : approved ? "Approved (manual approval recorded)" : "NOT APPROVED - preliminary",
+    statusLabel: demo ? "DEMO - sample report, not a real report" : approved ? "Approved" : "NOT APPROVED - preliminary",
     corrected: version.version > 1 ? `Corrected report - version ${version.version} replaces version ${version.previousVersion}.${version.reason ? ` Reason: ${version.reason}` : ""}` : "",
     // Configured header texts only: placeholder brackets are removed; clinical content is never touched.
     hospital: { hospitalName: unwrapBrackets(settings.hospitalName), labName: unwrapBrackets(settings.labName), address: unwrapBrackets(settings.address), phone: unwrapBrackets(settings.phone), email: unwrapBrackets(settings.email), footerNote: unwrapBrackets(settings.footerNote) },

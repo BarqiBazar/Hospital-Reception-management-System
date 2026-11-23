@@ -191,7 +191,18 @@ const createLmStore = ({ db, configDb } = {}) => {
     try { await getDb().remove(cur); return true; } catch (e) { if (isConflict(e) || isNotFound(e)) return false; throw e; }
   };
 
-  return { get, create, update, query, allLmDocs, countLmDocs, removeOperation };
+  /**
+   * Permanent removal of a laboratory TEST DEFINITION (`lms_test` head or `lms_test_version`): laboratory SETUP, never a medical record.
+   * Nothing else can be removed this way. Only the test service calls it, and only after proving the test is inactive, off the price list
+   * and was never used on any order (so no result or report can need it).
+   */
+  const removeTestDefinition = async (id) => {
+    const cur = await get(id);
+    if (!cur || (cur.type !== "lms_test" && cur.type !== "lms_test_version")) return false;
+    try { await dbFor(id).remove(cur); return true; } catch (e) { if (isConflict(e) || isNotFound(e)) return false; throw e; }
+  };
+
+  return { get, create, update, query, allLmDocs, countLmDocs, removeOperation, removeTestDefinition };
 };
 
 module.exports = { createLmStore, assertLmDoc, isLmId, isConfigId, CONFIG_ID_PREFIXES, CONFIG_VIEWS, ID_PREFIX, TYPE_PREFIX, DESIGN_ID, FORBIDDEN_FIELDS };

@@ -10,7 +10,7 @@ import { pkr } from "../utils/priceListHelpers";
 /**
  * Read-only view of the laboratory catalogue as a hierarchy: Group -> Subgroup -> Test -> Attributes with prices. Search by test or
  * attribute name or code, narrow by group and subgroup, expand or collapse. Nothing is edited here: whole-test prices are edited in
- * Hospital Setup (Base Prices) and the price of each field (its "attribute") in Laboratory -> Configuration -> Tests -> Edit test.
+ * Configuration > Laboratory > Price list and the price of each field (its "attribute") in Tests > Edit test.
  */
 export const LabCatalogueTree = () => {
   const [rows, setRows] = useState(null);

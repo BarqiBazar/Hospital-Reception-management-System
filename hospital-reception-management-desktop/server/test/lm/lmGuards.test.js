@@ -38,7 +38,7 @@ test("lmStore opens only dbLabTests and dbLabConfig; index.js opens dbTransactio
   assert.ok(!/config\.dbSettings\.(bulkDocs|remove|post|destroy)/.test(wiring), "LM never bulk-writes or removes Hospital Setup");
   assert.equal((wiring.match(/config\.dbSettings\.put/g) || []).length, 1, "exactly one Hospital Setup write (the price change)");
   assert.ok(/const saveCatalogue[\s\S]*?config\.dbSettings\.put\(doc\)/.test(wiring), "the write lives inside saveCatalogue (the shared price-edit / add-test path)");
-  assert.equal((wiring.match(/saveCatalogue\(/g) || []).length, 3, "saveCatalogue is used only by the price edit, the add-test action and the default-package install");
+  assert.equal((wiring.match(/saveCatalogue\(/g) || []).length, 4, "saveCatalogue is used only by the price edit, the add-test action, the delete-test action and the default-package install");
   assert.ok(/update: \(hospitalId, mutate\) => saveCatalogue\(hospitalId, mutate\)/.test(wiring), "the default package reaches Hospital Setup only through saveCatalogue");
 });
 

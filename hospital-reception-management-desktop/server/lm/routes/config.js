@@ -91,6 +91,7 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
   // Super Admin only; { dryRun } only reports. Never changes a field the Administrator already set up.
   router.post("/tests/result-options", manage, asyncHandler(async (req, res) => res.status(200).json(await tests.applyResultOptions({ ...ctx(req), dryRun: bodyOf(req).dryRun === true }))));
   router.put("/tests/:code", manage, asyncHandler(async (req, res) => res.status(200).json({ test: await tests.update({ ...ctx(req), code: code(req), body: bodyOf(req) }) })));
+  router.delete("/tests/:code", manage, asyncHandler(async (req, res) => res.status(200).json({ removed: await tests.purge({ ...ctx(req), code: code(req) }) })));
   router.post("/tests/:code/active", manage, asyncHandler(async (req, res) => res.status(200).json({ test: await tests.setActive({ ...ctx(req), code: code(req), active: bodyOf(req).active }) })));
 
   // Field pricing. There are no separate attribute records: a test's priced template fields (`fieldPrices`, saved with the test via
@@ -129,6 +130,7 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
   // Hospital Setup catalogue (prices read-only) and its mapping status: Super Admin only
   router.post("/catalogue", manage, asyncHandler(async (req, res) => res.status(201).json({ item: await catalogue.addTest({ ...bodyOf(req), ...ctx(req) }) })));
   router.put("/catalogue/:id/price", manage, asyncHandler(async (req, res) => res.status(200).json({ item: await catalogue.setPrice({ ...bodyOf(req), ...ctx(req), id: req.params.id }) })));
+  router.delete("/catalogue/:id", manage, asyncHandler(async (req, res) => res.status(200).json({ removed: await catalogue.removeTest({ ...ctx(req), id: req.params.id }) })));
   router.get("/catalogue", manage, asyncHandler(async (req, res) => res.status(200).json(await catalogue.overview(req.lm.hospitalId))));
 
   void audit;

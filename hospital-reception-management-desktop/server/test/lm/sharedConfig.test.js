@@ -80,7 +80,7 @@ const configure = async (c) => {
   const mk = (cd, hms, cat) => c.tests.create({ ...ctx, body: { code: cd, name: `Lab ${cd}`, hmsTestId: hms, categoryCode: cat, sampleRequirements: [{ sampleTypeCode: "SA" }], templateCode: "TPL-BASIC", fieldConfig: FIELD_CONFIG, active: true } });
   await mk("TA", "alpha", "HEM-BASIC"); await mk("TB", "beta", "CHEM");
   await c.label.save({ ...ctx, body: { widthMm: 50, heightMm: 30 } });
-  await c.reportSettings.save({ ...ctx, body: { hospitalName: "DHQ Test Hospital", labName: "Central Laboratory" } });
+  await c.reportSettings.save({ ...ctx, body: { labName: "Central Laboratory" } });
   // A real hospital also edits things over time: a test and a template each get a second version.
   await c.tests.update({ ...ctx, code: "TA", body: { name: "Lab TA (revised)", fieldConfig: { ...FIELD_CONFIG, N: { validation: { min: 0, max: 20 } } } } });
   const def2 = JSON.parse(JSON.stringify(DEFINITION)); def2.sections[0].title = "Section v2";
@@ -176,7 +176,7 @@ test("TWO COMPUTERS: A migrates and syncs; a brand-new B loads every test, categ
   assert.equal((await b.templates.get(H, "TPL-BASIC")).version, 2);
   assert.equal((await b.sampleTypes.list(H)).length, 1); assert.equal((await b.reasons.list(H)).length, 1);
   assert.equal((await b.label.get(H)).widthMm, 50);
-  assert.equal((await b.reportSettings.get(H)).hospitalName, "DHQ Test Hospital");
+  assert.equal((await b.reportSettings.get(H)).labName, "Central Laboratory");
   // The immutable versions a result refers to are present too.
   assert.equal((await b.tests.getVersion(H, "TA", 1)).name, "Lab TA");
   assert.equal((await b.tests.getVersion(H, "TA", 2)).name, "Lab TA (revised)");

@@ -109,9 +109,9 @@ test("MATRIX - report settings: anyone with lab view reads, only the Super Admin
     else if (u === "otherHospital") assert.equal(w.status, 404, "another hospital cannot overwrite the singleton settings");
     else assert.equal(w.status, 403, `write as ${u} -> ${w.status}`);
   }
-  assert.equal((await call("PUT", "/config/report", "superadmin", { hospitalName: "\u0627" })).status, 400);
-  assert.equal((await call("PUT", "/config/report", "superadmin", { hospitalName: "Router Hospital" })).json.report.hospitalName, "Router Hospital");
-  assert.equal((await call("GET", "/config/report", "superadmin")).json.report.hospitalName, "Router Hospital");
+  assert.equal((await call("PUT", "/config/report", "superadmin", { labName: "\u0627" })).status, 400);
+  assert.equal((await call("PUT", "/config/report", "superadmin", { labName: "Router Lab" })).json.report.labName, "Router Lab");
+  assert.equal((await call("GET", "/config/report", "superadmin")).json.report.labName, "Router Lab");
 });
 
 test("no route edits or deletes a report or a report version", async () => {

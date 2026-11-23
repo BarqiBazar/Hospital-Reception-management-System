@@ -32,17 +32,20 @@ const load = () => {
  * Registers the emblems with a builder and returns `draw()`, which paints the letterhead at the top of the CURRENT
  * page and moves the flow cursor below it. Called for every page (the builder's page header).
  */
-const createLetterhead = (b) => {
+const createLetterhead = (b, hospitalName = "") => {
   const { left, right } = load();
   const L = b.addImage(left); const R = b.addImage(right);
   const lw = (EMBLEM_HEIGHT * L.width) / L.height; const rw = (EMBLEM_HEIGHT * R.width) / R.height;
+  // The big line is the hospital name from the system configuration (Hospital Name); a long name is drawn smaller so it stays between the emblems.
+  const name = String(hospitalName || "").replace(/\s+/g, " ").trim() || HOSPITAL_LINE;
+  const nameSize = Math.max(11, Math.min(20, Math.floor(380 / (name.length * 0.6))));
   return () => {
     const c = b.canvas();
     const top = b.pageH - 30;
     c.image(L.id, b.margin, top - EMBLEM_HEIGHT, lw, EMBLEM_HEIGHT);
     c.image(R.id, b.pageW - b.margin - rw, top - EMBLEM_HEIGHT, rw, EMBLEM_HEIGHT);
     c.text(GOVT_LINE, { x: b.margin, y: top - 19, size: 11.5, bold: true, align: "center", width: b.pageW - 2 * b.margin });
-    c.text(HOSPITAL_LINE, { x: b.margin, y: top - 43, size: 20, bold: true, align: "center", width: b.pageW - 2 * b.margin });
+    c.text(name, { x: b.margin, y: top - 43, size: nameSize, bold: true, align: "center", width: b.pageW - 2 * b.margin });
     b.setPos(top - LETTERHEAD_DROP);
   };
 };

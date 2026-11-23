@@ -54,7 +54,7 @@ export const PriceField = ({ value, own, disabled, onCommit, width = "8.5rem" })
   const commit = () => { if (Number(draft) !== Number(value)) onCommit(Number(draft) || 0); };
   return (
     <InputNumber value={draft} onValueChange={(e) => setDraft(e.value ?? 0)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      onKeyDown={(e) => { if (e.key === "Enter") { const el = e.target || e.currentTarget; setTimeout(() => el.blur(), 0); } }}   /* one tick later: the box takes the typed value on Enter AFTER this handler, and the blur commits it */
       min={0} disabled={disabled} mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK"
       minFractionDigits={0} maxFractionDigits={0}
       inputClassName="w-full text-right font-semibold"
@@ -66,7 +66,7 @@ export const PriceField = ({ value, own, disabled, onCommit, width = "8.5rem" })
 
 export const CategoryPricing = ({
   type, generalBase, generalLabel, opdUniversal, onUnlockOpd,
-  specialtyTypes, labTests, onPatch, onRename, onDelete, canDelete,
+  specialtyTypes, onPatch, onRename, onDelete, canDelete,
   // Per-row saving: every price here can be committed on its own, without waiting for the whole screen.
   isRowDirty = () => false, onSaveRow = () => {}, savingKey = null,
 }) => {
@@ -244,10 +244,9 @@ export const CategoryPricing = ({
           right={<span className="text-lg font-extrabold shrink-0" style={{ color: "#b4413c" }}>FREE</span>} />
       </div>
 
-      {/* ===== The two priced catalogues ===== */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-2 xl:grid-rows-1 gap-3">
+      {/* ===== The priced catalogue (laboratory prices live in Configuration > Laboratory) ===== */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 gap-3">
         {listBox("specialist", "Specialist OPD", "pi pi-user-plus", specialtyTypes, "fee", `What ${type.name} pays each specialist`)}
-        {listBox("laboratory", "Laboratory", "pi pi-flask", labTests, "price", `What ${type.name} pays for each test`)}
       </div>
     </div>
   );

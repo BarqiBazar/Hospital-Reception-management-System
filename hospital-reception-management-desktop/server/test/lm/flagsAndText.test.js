@@ -78,6 +78,6 @@ test("report header settings: placeholder brackets are cleaned when saved, other
   try {
     await s.settings.save({ hospitalId: H, user: admin, body: { hospitalName: "[LAB]", labName: "[LAB1]", address: "[skdksjd]", footerNote: "Open [24 h]" } });
     const cfg = await s.settings.get(H);
-    assert.equal(cfg.hospitalName, "LAB"); assert.equal(cfg.labName, "LAB1"); assert.equal(cfg.address, "skdksjd"); assert.equal(cfg.footerNote, "Open [24 h]");
+    assert.equal(cfg.hospitalName, "", "the hospital name is not stored here: it comes from the system configuration"); assert.equal(cfg.labName, "LAB1"); assert.equal(cfg.address, "skdksjd"); assert.equal(cfg.footerNote, "Open [24 h]");
   } finally { await s.cleanup(); }
 });

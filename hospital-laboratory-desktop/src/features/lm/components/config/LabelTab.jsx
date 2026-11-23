@@ -40,14 +40,14 @@ export const LabelTab = () => {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div className="space-y-3">
-        <p className="text-sm text-gray-500">Each sample prints one label with a Code 128 barcode of the sample ID. Set the label size that matches your label stock. {form.isDefault && <strong>(Default size shown; save to keep your own.)</strong>}</p>
+        <p className="text-sm text-gray-500">Each sample prints one label with the details ticked below (no barcode). Set the label size that matches your label stock. {form.isDefault && <strong>(Default size shown; save to keep your own.)</strong>}</p>
         {error && <div className="p-2 rounded bg-red-50 text-red-700 text-sm">{error}</div>}
         <div className="grid grid-cols-2 gap-3">
           <div><label className="block text-sm font-medium mb-1">Width (mm, 20-120)</label><InputText value={form.widthMm} onChange={(e) => setForm({ ...form, widthMm: e.target.value })} className="w-full" inputMode="numeric" /></div>
           <div><label className="block text-sm font-medium mb-1">Height (mm, 10-100)</label><InputText value={form.heightMm} onChange={(e) => setForm({ ...form, heightMm: e.target.value })} className="w-full" inputMode="numeric" /></div>
         </div>
         <div>
-          <div className="text-sm font-medium mb-1">Printed on the label (the barcode and sample ID are always printed)</div>
+          <div className="text-sm font-medium mb-1">Printed on the label</div>
           <div className="grid grid-cols-2 gap-2">{SHOW.map(([k, t]) => (
             <label key={k} className="flex items-center gap-2 text-sm"><Checkbox checked={!!form.show[k]} onChange={(e) => setForm({ ...form, show: { ...form.show, [k]: e.checked } })} />{t}</label>
           ))}</div>

@@ -21,7 +21,7 @@ const checkPrice = (price, confirmZero) => {
   return rounded;
 };
 
-const createCatalogueService = ({ fetchCatalogue, tests, updatePrice, addItem, audit }) => {
+const createCatalogueService = ({ fetchCatalogue, tests, updatePrice, addItem, removeItem, audit }) => {
   /** Super Admin: add a new billable test (name + price) to Hospital Setup. */
   const addTest = async ({ hospitalId, user, name, price, confirmZero }) => {
     const n = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : "";
@@ -46,6 +46,26 @@ const createCatalogueService = ({ fetchCatalogue, tests, updatePrice, addItem, a
     return { id, name: r.name, price: r.after };
   };
 
+  /**
+   * Super Admin: DELETE a billable test. It leaves the price list at once, so reception can no longer order it, and every patient category's
+   * own price for it goes with it. The laboratory side (template, field settings, versions) is DEACTIVATED, not erased, and orders and reports
+   * already made keep their own snapshot of the name and price: nothing that was billed or reported changes.
+   */
+  const removeTest = async ({ hospitalId, user, id }) => {
+    if (typeof id !== "string" || !id || id.length > 200) throw new LmError("LMS_VALIDATION", "Choose a test.", 400, { field: "id" });
+    if (!removeItem) throw new LmError("LMS_UNAVAILABLE", "Removing tests is not available.", 503);
+    const r = await removeItem(hospitalId, id);
+    const deactivated = [];
+    if (tests) {
+      for (const t of (await tests.list(hospitalId)).filter((x) => x.hmsTestId === id && x.active)) {
+        await tests.setActive({ hospitalId, user, code: t.code, active: false });
+        deactivated.push(t.code);
+      }
+    }
+    if (audit) await audit.record({ hospitalId, user, action: "catalogue.remove", target: { type: "hospital_setup_test", id, ref: r.name }, detail: { deactivated } });
+    return { id, name: r.name, deactivated };
+  };
+
   const overview = async (hospitalId) => {
     const [items, defs] = await Promise.all([fetchCatalogue(hospitalId), tests.list(hospitalId)]);
     const byHmsId = new Map(defs.map((t) => [t.hmsTestId, t]));
@@ -63,7 +83,7 @@ const createCatalogueService = ({ fetchCatalogue, tests, updatePrice, addItem, a
     const removed = defs.filter((t) => !ids.has(t.hmsTestId)).map((t) => ({ testCode: t.code, name: t.name, hmsTestId: t.hmsTestId, hmsTestName: t.hmsTestName, active: t.active }));
     return { catalogue, removedFromHospitalSetup: removed };
   };
-  return { overview, setPrice, addTest };
+  return { overview, setPrice, addTest, removeTest };
 };
 
 module.exports = { createCatalogueService };

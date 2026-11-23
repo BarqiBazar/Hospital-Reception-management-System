@@ -75,7 +75,7 @@ const paragraph = (b, t, opts = {}) => b.text(t, { size: 8.5, gap: 4, ...opts })
 /** Hospital / laboratory identity below the letterhead (first page): from the existing report settings. */
 const infoBlock = (b, m, { color = null } = {}) => {
   const h = m.hospital;
-  if (h.hospitalName && h.hospitalName.trim().toLowerCase() !== HOSPITAL_LINE.toLowerCase()) b.text(h.hospitalName, { size: 9.5, bold: true, align: "center", gap: 1, color });
+  // the hospital name is the big letterhead line (system configuration); only the laboratory name and contact are repeated here
   if (h.labName) b.text(h.labName, { size: 11, bold: true, align: "center", gap: 1, color });
   const contact = [h.address, h.phone ? `Tel: ${h.phone}` : "", h.email ? `Email: ${h.email}` : ""].filter(Boolean).join("   |   ");
   if (contact) b.text(contact, { size: 8.5, align: "center", gap: 1 });
@@ -99,12 +99,24 @@ const tableRows = (m, { tint = false } = {}) => m.rows.map((r) => {
 const notes = (b, m) => {
   if (m.criticalNote) b.text(m.criticalNote, { size: 8.5, bold: true, gap: 2, color: RED });
   if (m.flagNote) paragraph(b, m.flagNote);
+  signature(b);
+};
+
+/** Blank space at the bottom of the report with a line for the doctor to sign by hand. Kept together on one page. */
+const signature = (b) => {
+  b.need(80);
+  b.space(34);
+  const c = b.canvas(); const y = b.pos();
+  const w = 170; const x = b.margin + b.contentWidth - w;
+  c.line(x, y, x + w, y, GREY, 0.8);
+  c.text("Doctor's signature", { x, y: y - 11, size: 8.5, bold: true, color: GREY, align: "center", width: w });
+  b.setPos(y - 16);
 };
 
 // ---- footers ----------------------------------------------------------------------------------------------------
 const footerLines = (m) => {
   const h = m.hospital;
-  const a = [HOSPITAL_LINE, h.labName, h.address, h.phone ? `Tel: ${h.phone}` : "", h.email ? `Email: ${h.email}` : ""].filter(Boolean).join("  |  ");
+  const a = [h.hospitalName || HOSPITAL_LINE, h.labName, h.address, h.phone ? `Tel: ${h.phone}` : "", h.email ? `Email: ${h.email}` : ""].filter(Boolean).join("  |  ");
   const bLine = [h.footerNote, `Report ${m.reportRef}`, m.approved ? "" : "NOT APPROVED"].filter(Boolean).join("  |  ");
   return [a, bLine];
 };

@@ -80,7 +80,7 @@ const build = (injected) => {
       const { withItemIds } = require("../utils/patientBilling");
       const res = await config.dbSettings.query("settings/byUserId", { key: hospitalId, include_docs: true });
       const doc = res.rows.length ? res.rows[0].doc : null;
-      if (!doc) throw new LmError("LMS_NOT_FOUND", "Hospital Setup has not been saved yet.", 404);
+      if (!doc) throw new LmError("LMS_NOT_FOUND", "The price list has not been created yet.", 404);
       const list = withItemIds(doc.labTests);
       const result = mutate(list, LmError, doc);       // edits ONE item of the list (price), appends ONE new item, or (default package install) merges the package catalogue; throws a LmError to refuse
       if (result && result.noWrite) return result;     // nothing to change: Hospital Setup is not saved again
@@ -97,7 +97,7 @@ const build = (injected) => {
   };
   const setCataloguePrice = (hospitalId, itemId, value) => saveCatalogue(hospitalId, (list, LmError) => {
     const idx = list.findIndex((t) => t.id === itemId);
-    if (idx < 0) throw new LmError("LMS_NOT_FOUND", "That test is not in Hospital Setup.", 404);
+    if (idx < 0) throw new LmError("LMS_NOT_FOUND", "That test is not on the price list.", 404);
     const before = Number(list[idx].price) || 0;
     list[idx] = { ...list[idx], price: value };
     return { name: list[idx].name, before, after: value };
@@ -105,11 +105,27 @@ const build = (injected) => {
   /** Super Admin adds a NEW billable test (name + price) to Hospital Setup from the Tests screen. Existing items are never changed. */
   const addCatalogueItem = (hospitalId, name, value) => saveCatalogue(hospitalId, (list, LmError) => {
     const { slugId } = require("../utils/patientBilling");
-    if (list.some((t) => String(t.name).trim().toLowerCase() === name.toLowerCase())) throw new LmError("LMS_DUPLICATE", "A test with this name already exists in Hospital Setup.", 409);
+    if (list.some((t) => String(t.name).trim().toLowerCase() === name.toLowerCase())) throw new LmError("LMS_DUPLICATE", "A test with this name is already on the price list.", 409);
     const id = slugId(name);
-    if (!id || list.some((t) => t.id === id)) throw new LmError("LMS_DUPLICATE", "A test with a similar name already exists in Hospital Setup.", 409);
+    if (!id || list.some((t) => t.id === id)) throw new LmError("LMS_DUPLICATE", "A test with a similar name is already on the price list.", 409);
     list.push({ id, name, price: value });
     return { id, name, price: value };
+  });
+  /**
+   * Super Admin deletes a billable test: it leaves settings.labTests and every patient category's own price for it (billing.laboratory.items)
+   * is dropped in the SAME save, so no category keeps a price for a test that no longer exists.
+   */
+  const removeCatalogueItem = (hospitalId, itemId) => saveCatalogue(hospitalId, (list, LmError, doc) => {
+    const { itemKey } = require("../utils/patientBilling");
+    const idx = list.findIndex((t) => t.id === itemId);
+    if (idx < 0) throw new LmError("LMS_NOT_FOUND", "That test is not in the price list.", 404);
+    const [gone] = list.splice(idx, 1);
+    const keys = new Set([itemKey(gone), gone.id, gone.name].filter(Boolean));
+    for (const p of Array.isArray(doc.patientTypes) ? doc.patientTypes : []) {
+      const lab = p && p.billing && p.billing.laboratory;
+      if (lab && lab.items && typeof lab.items === "object") for (const k of Object.keys(lab.items)) if (keys.has(k)) delete lab.items[k];
+    }
+    return { id: gone.id, name: gone.name, price: Number(gone.price) || 0 };
   });
   /** What the patient was charged and paid for one HMS transaction (read-only; never stored by LM). */
   const fetchPayment = async (txId) => {
@@ -125,9 +141,9 @@ const build = (injected) => {
   const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Rejection reason" });
   const categories = createCategoryService({ store, audit, testsUsingCategory: (h, c) => testSvc.countActiveInCategory(h, c) });
   const templates = createTemplateService({ store, audit, activeTestsUsing: (h, c) => testSvc.countActiveUsingTemplate(h, c) });
-  testSvc = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue });
+  testSvc = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue, ordersUsing: require("./config/testUsage").createTestUsage({ store }) });
   const attributes = createAttributeService({ store, audit, tests: testSvc, templates });
-  const catalogue = createCatalogueService({ fetchCatalogue, tests: testSvc, updatePrice: setCataloguePrice, addItem: addCatalogueItem, audit });
+  const catalogue = createCatalogueService({ fetchCatalogue, tests: testSvc, updatePrice: setCataloguePrice, addItem: addCatalogueItem, removeItem: removeCatalogueItem, audit });
   const label = createLabelConfigService({ store, audit });
   const samples = createSampleService({ store, audit, orders, tests: testSvc, sampleTypes, reasons, labelConfig: label, recovery });
   // Reception read-only views: the registration catalogue (group / subgroup / test / price) and the live sample-submission state for the token.
@@ -149,7 +165,11 @@ const build = (injected) => {
     return findInactive({ tests, defs, cats });
   };
   const results = createResultService({ store, audit, orders, tests: testSvc, templates, samples, attributes, recovery });
-  const reportSettings = createReportConfigService({ store, audit });
+  // The hospital name printed on every report is the system configuration's Hospital Name (settings.clinicName), read on every report.
+  const reportSettings = createReportConfigService({
+    store, audit,
+    hospitalNameOf: async (hospitalId) => { const r = await config.dbSettings.query("settings/byUserId", { key: hospitalId, include_docs: true }); return r.rows.length ? r.rows[0].doc.clinicName : ""; },
+  });
   let backupRef;   // set below: a backup is requested (debounced) after each report is generated
   let backupTimer;
   const reports = createReportService({

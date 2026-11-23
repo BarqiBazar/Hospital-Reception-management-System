@@ -126,6 +126,8 @@ export const lmApi = {
         setPrice: async (id, price, confirmZero = false) => (await apiClient.put(`lms/config/catalogue/${enc(id)}/price`, { price, confirmZero })).data,
         /** Add a NEW billable test (name + price) to Hospital Setup. */
         addCatalogueItem: async (name, price, confirmZero = false) => (await apiClient.post("lms/config/catalogue", { name, price, confirmZero })).data.item,
+        removeCatalogueItem: async (id) => (await apiClient.delete(`lms/config/catalogue/${enc(id)}`)).data.removed,
+        deleteTest: async (code) => (await apiClient.delete(`lms/config/tests/${enc(code)}`)).data.removed,
     },
 
     // ---- Super Admin: backup monitoring and control ----

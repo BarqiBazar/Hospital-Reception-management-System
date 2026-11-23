@@ -5,7 +5,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../../api/lmApi";
 
 const FIELDS = [
-  ["hospitalName", "Hospital name", 120], ["labName", "Laboratory name", 120], ["address", "Address line", 200], ["phone", "Contact number", 60], ["email", "Email", 120], ["footerNote", "Footer note", 200],
+  ["labName", "Laboratory name", 120], ["address", "Address line", 200], ["phone", "Contact number", 60], ["email", "Email", 120], ["footerNote", "Footer note", 200],
 ];
 
 /** Header and footer text printed on every report PDF. Empty until entered here; nothing is invented. Latin characters only (PDF fonts). */
@@ -25,7 +25,7 @@ export const ReportTab = () => {
   if (!form) return error ? <div className="p-2 rounded bg-red-50 text-red-700 text-sm">{error}</div> : <div className="text-sm text-gray-500">Loading…</div>;
   return (
     <div className="max-w-2xl space-y-3">
-      <p className="text-sm text-gray-500">The official Government of AJK / District Headquarter Hospital letterhead and both emblems are built in. These lines are printed below it and in the footer of every laboratory report. Reports already generated keep the text they were made with. Use Latin letters, digits and common punctuation only (the PDF fonts cannot show other scripts).</p>
+      <p className="text-sm text-gray-500">The Government of AJK letterhead and both emblems are built in. The hospital name at the top of every report is taken from the system configuration (Hospital Name){form.hospitalName ? <>: <strong>{form.hospitalName}</strong></> : null}. The lines below are printed under it and in the footer of every laboratory report. Reports already generated keep the text they were made with. Use Latin letters, digits and common punctuation only (the PDF fonts cannot show other scripts).</p>
       {error && <div className="p-2 rounded bg-red-50 text-red-700 text-sm">{error}</div>}
       {FIELDS.map(([k, t, max]) => (
         <div key={k}><label className="block text-sm font-medium mb-1">{t}</label><InputText value={form[k] || ""} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className="w-full" maxLength={max} /></div>

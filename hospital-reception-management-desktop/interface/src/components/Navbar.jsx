@@ -273,11 +273,9 @@ export default function Navbar() {
     // Admin — so that control existed but was unreachable. Fees stay read-only for them.
     // Laboratory module: Super Admin only (the Medical Superintendent has no laboratory access).
     if (userRole === "admin") {
-      items.push({
-        label: "Laboratory", icon: "pi pi-flask",
-        // Lab Orders / Samples / Results / Reports are the technician's work: not offered to the Super Admin (nav() drops them too).
-        items: [nav("Dashboard", "pi pi-chart-bar", "/lms/dashboard"), nav("Configuration", "pi pi-sliders-h", "/lms/config"), nav("Lab Backup", "pi pi-shield", "/lms/backup")].filter(Boolean),
-      });
+      // One page, so a plain link (no dropdown). Lab Orders / Samples / Results / Reports are the technician's work: not offered to the
+      // Super Admin (nav() drops them too). Lab Backup is in System Config > Data & Backup; laboratory configuration in Configuration.
+      items.push(nav("Laboratory", "pi pi-flask", "/lms/dashboard"));
     }
     if (userRole === "admin" || staffRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));
     if (userRole === "admin") items.push(nav("User Management", "pi pi-user-edit", "/staff"));

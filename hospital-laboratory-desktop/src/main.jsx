@@ -10,7 +10,7 @@ import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 import ErrorBoundary from "./providers/ErrorBoundary.jsx";
 import ErrorPage from "./pages/Error/ErrorPage.jsx";
-import { createHashRouter, RouterProvider } from "react-router-dom";
+import { createHashRouter, Navigate, RouterProvider } from "react-router-dom";
 import SettingsProvider from "./providers/SettingsProvider.jsx";
 import { AuthLayout } from "./components/index.js";
 
@@ -57,7 +57,6 @@ import PatientFlowPage from "./pages/patient-flow/index.jsx";
 import LabOrdersPage from "./pages/lm/orders/index.jsx";
 import LabBackupPage from "./pages/lm/backup/index.jsx";
 import LabSamplesPage from "./pages/lm/samples/index.jsx";
-import LabConfigPage from "./pages/lm/config/index.jsx";
 import LabResultsPage from "./pages/lm/results/index.jsx";
 import LabReportsPage from "./pages/lm/reports/index.jsx";
 import LabDashboardPage from "./pages/lm/dashboard/index.jsx";
@@ -226,11 +225,8 @@ const router = createHashRouter([
           {
             // Laboratory configuration: Super Admin only (no staff permission maps to this path)
             path: "/lms/config",
-            element: (
-              <AuthLayout path="/lms/config">
-                <LabConfigPage />
-              </AuthLayout>
-            ),
+            // The laboratory configuration now lives inside Hospital Configuration (its "Laboratory" section); old links and bookmarks land there.
+            element: <Navigate to="/configuration?section=laboratory" replace />,
           },
           {
             // Laboratory backup status: Super Admin only (no staff permission maps to this path)
