@@ -248,7 +248,8 @@ export default function Login() {
         showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Laboratory Technician signs in to the Laboratory app." });
         return;
       }
-      if (!stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
+      // The Laboratory app is not a reception desk: its own rule is the check just above.
+      if (!IS_LAB_APP && !stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
         showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only Receptionist and Accountant sign in on a reception desk." });
         return;
       }
