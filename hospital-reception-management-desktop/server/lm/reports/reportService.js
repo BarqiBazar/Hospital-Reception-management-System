@@ -30,6 +30,7 @@ const { buildReportPdf } = require("./reportPdf");
 const { buildReportModel } = require("./reportModel");
 const { describeDesigns, isDesign } = require("./reportDesigns");
 const { buildSamplePdf } = require("./sampleReport");
+const { mergePdfs } = require("./pdfMerge");
 const { sha256 } = require("../files/fileStore");
 const { NOOP } = require("../recovery/recoveryService");
 const { isSuperAdmin } = require("../authorization/access");
@@ -530,6 +531,46 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     });
   };
 
+  // ---- the PATIENT's link (QR code on the receipt) ------------------------------------------------------------------
+  const PATIENT = { _id: "patient-link", name: "Patient (report link)", staffRole: "patient" };
+
+  /** Ready only when EVERY test of the order has a released, current report and no correction is open. Reads only. */
+  const releaseState = async (hospitalId, txId) => {
+    const order = await orders.get({ hospitalId, orderId: orderIdFor(txId) });
+    if (!order || order.status === STATUS.CANCELLED || !order.tests.length) return { ready: false };
+    const lines = [];
+    for (const line of order.tests) {
+      const result = await getResultHead(hospitalId, txId, line.lineNo);
+      const report = await getReportHead(hospitalId, txId, line.lineNo);
+      if (!result || !report || result.status !== "submitted") return { ready: false };
+      const d = describe(order, result, report);
+      if (d.outdated || !PUBLISHED.includes(d.stage) || !report.currentReport) return { ready: false };
+      lines.push({ lineNo: line.lineNo, reportNo: report.currentReport });
+    }
+    return { ready: true, order, lines };
+  };
+
+  /**
+   * The order's released report(s) as ONE PDF: the stored file itself for a single test, the stored pages joined for
+   * several. Never a preview or an unapproved copy, and it does not mark the report "viewed" (that is the reception
+   * desk's hand-over). The caller has already checked the link and the payment.
+   */
+  const releasedBundle = async ({ hospitalId, txId, record = true }) => {
+    const before = await releaseState(hospitalId, txId);
+    if (!before.ready) return { ready: false };
+    const parts = [];
+    for (const l of before.lines) parts.push(await readFile(hospitalId, txId, l.lineNo, l.reportNo));     // integrity checked
+    // A correction or cancellation recorded while the files were being read: nothing is handed out.
+    const after = await releaseState(hospitalId, txId);
+    if (!after.ready || JSON.stringify(after.lines) !== JSON.stringify(before.lines)) return { ready: false };
+    const orderNo = String(before.order.hmsOrderNumber || "").replace(/[^A-Za-z0-9-]/g, "");
+    const out = parts.length === 1
+      ? { buffer: parts[0].buffer, filename: parts[0].filename }
+      : { buffer: mergePdfs(parts.map((p) => p.buffer), { title: `Laboratory reports ${orderNo}` }).buffer, filename: `Lab-Reports-${orderNo || "order"}.pdf` };
+    if (record) for (const l of before.lines) await log(hospitalId, PATIENT, "report.download", before.order, l.lineNo, txId, { reportNo: l.reportNo, audience: "patient" });
+    return { ready: true, ...out, count: parts.length };
+  };
+
   const confirm = async ({ hospitalId, user, txId, lineNo: raw }) => {
     const lineNo = parseLine(raw);
     return withLock(headId(txId, lineNo), async () => {
@@ -829,7 +870,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     return preview({ hospitalId, user, txId, lineNo });
   };
 
-  return { adminDetail, downloadForAdmin, deskSearch, getReport, designs, orderDesign, setOrderDesign, sample, preview, worklist, approve, revoke, generate, publish, downloadForLab, downloadForReception, confirm, deskList, headId, verId, describe, recoverGeneration, recoverPublish, recoverMarker, auditFor };
+  return { releasedBundle, adminDetail, downloadForAdmin, deskSearch, getReport, designs, orderDesign, setOrderDesign, sample, preview, worklist, approve, revoke, generate, publish, downloadForLab, downloadForReception, confirm, deskList, headId, verId, describe, recoverGeneration, recoverPublish, recoverMarker, auditFor };
 };
 
 module.exports = { createReportService, PUBLISHED };

@@ -2,8 +2,10 @@ import { useState, useEffect, useMemo } from "react";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Tag } from "primereact/tag";
+import { Button } from "primereact/button";
 import { claimApi } from "@/features/healthcard/api/claimApi";
 import { referredByLine, referredByTitle } from "@/features/lm/utils/referredBy";
+import { outstandingOf, receivedOf } from "@/utils/balance";
 
 /**
  * PatientRecordPanel — "who is this patient, and what have they been here for".
@@ -36,7 +38,7 @@ const Stat = ({ label, value, ink = "#111827", hint }) => (
   </div>
 );
 
-export const PatientRecordPanel = ({ patient, history, loading, bare = false, expanded = false }) => {
+export const PatientRecordPanel = ({ patient, history, loading, bare = false, expanded = false, onCollect }) => {
   const [showVisits, setShowVisits] = useState(true);
   const [claims, setClaims] = useState(null);
 
@@ -49,11 +51,12 @@ export const PatientRecordPanel = ({ patient, history, loading, bare = false, ex
    */
   const stats = useMemo(() => {
     const byDesk = {};
-    let paid = 0, free = 0, scheme = 0;
+    let paid = 0, free = 0, scheme = 0, owing = 0;
     for (const v of visits) {
       const desk = v.category?.name || v.opd?.name || "Visit";
       const amount = Number(v.grandTotal ?? v.fee?.total) || 0;
-      const collected = Number(v.fee?.collected ?? v.paidAmount) || 0;
+      const collected = receivedOf(v);
+      owing += outstandingOf(v);
       const programme = Number(v.fee?.programme) || 0;
       byDesk[desk] = byDesk[desk] || { desk, visits: 0, paid: 0 };
       byDesk[desk].visits += 1;
@@ -66,7 +69,7 @@ export const PatientRecordPanel = ({ patient, history, loading, bare = false, ex
     const first = visits[visits.length - 1]?.createdAt;
     const ranked = Object.values(byDesk).sort((a, b) => b.visits - a.visits);
     return {
-      total: visits.length, paid, free, scheme, last, first,
+      total: visits.length, paid, free, scheme, owing, last, first,
       sinceLast: last ? daysBetween(new Date(), last) : null,
       // "Comes about every N days" is the honest form — an average over the span they have been coming.
       everyDays: visits.length > 1 && first ? Math.round(daysBetween(last, first) / (visits.length - 1)) : null,
@@ -179,6 +182,12 @@ export const PatientRecordPanel = ({ patient, history, loading, bare = false, ex
       <div className="rounded-xl border overflow-hidden" style={{ borderColor: "#dbeafe" }}>{identity}</div>
 
       {/* THE MONEY THE PATIENT MIGHT BE HERE TO ASK ABOUT — first, because it is time-critical. */}
+      {stats.owing > 0 && (
+        <div className="rounded-lg p-3 flex items-center gap-3" style={{ background: "#fffbeb", border: "1px solid #fde68a" }}>
+          <i className="pi pi-wallet text-lg" style={{ color: "#b45309" }} />
+          <div className="font-semibold text-sm" style={{ color: "#b45309" }}>This patient has {pkr(stats.owing)} outstanding</div>
+        </div>
+      )}
       {refundDue > 0 && (
         <div className="rounded-lg p-3 flex items-center gap-3" style={{ background: "#fef2f2", border: "1px solid #fecaca" }}>
           <i className="pi pi-replay text-lg" style={{ color: "#b91c1c" }} />
@@ -256,6 +265,17 @@ export const PatientRecordPanel = ({ patient, history, loading, bare = false, ex
             body={(v) => {
               const amt = Number(v.grandTotal ?? v.fee?.total) || 0;
               return <b className="text-xs" style={{ color: amt > 0 ? "#111827" : "#16a34a" }}>{amt > 0 ? pkr(amt) : "Free"}</b>;
+            }} />
+          <Column header="Due" style={{ width: "9rem" }}
+            body={(v) => {
+              const due = outstandingOf(v);
+              if (!due) return <span className="text-gray-300">—</span>;
+              return (
+                <div className="flex flex-col items-start gap-1">
+                  <b className="text-xs" style={{ color: "#b45309" }}>{pkr(due)}</b>
+                  {onCollect ? <Button label="Collect" icon="pi pi-wallet" size="small" severity="warning" className="py-1 px-2 text-xs" onClick={() => onCollect(v)} /> : null}
+                </div>
+              );
             }} />
         </DataTable>
       </div>

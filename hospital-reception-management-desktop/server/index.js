@@ -58,6 +58,7 @@ const { authenticateToken } = requireFromBase('./middlewares/auth');
 const { setupDesignDocs } = requireFromBase('./utils/setupDesignDocs');
 const systemState = requireFromBase('./utils/systemState');
 const security = requireFromBase('./utils/security');
+const reportRoutes = requireFromBase('./routes/publicReport.routes');
 const app = express();
 
 // Ensure a strong JWT secret exists before any token is signed/verified.
@@ -65,6 +66,11 @@ security.ensureJwtSecret();
 
 const PORT = process.env.PORT || 8100;
 let server;
+// The patient report link on its own listener, for a public tunnel / reverse proxy (see routes/publicReport.routes).
+// 0 switches it off. It listens on this computer only unless REPORT_PUBLIC_HOST says otherwise.
+const REPORT_PUBLIC_PORT = Number(process.env.REPORT_PUBLIC_PORT ?? 8180);
+const REPORT_PUBLIC_HOST = process.env.REPORT_PUBLIC_HOST || '127.0.0.1';
+let publicReportServer;
 
 const killProcessOnPort = (port) => {
   try {
@@ -89,6 +95,9 @@ const killProcessOnPort = (port) => {
 };
 
 app.use(security.securityHeaders);
+// PUBLIC patient report link (QR code on laboratory receipts). Before the device monitor and authentication: a patient's
+// phone is not a hospital device and has no login. It serves only /r/:txId/:token and checks everything itself.
+app.use(reportRoutes.createReportRouter());
 // Gzip every JSON response over the LAN — a 1000-row transactions page is ~1.2 MB raw and ~100 KB
 // compressed, which is the difference between instant and sluggish on hospital wiring. The live
 // event stream (/events, SSE) must NOT be compressed: compression buffers it, and a buffered event
@@ -195,6 +204,8 @@ async function warmViews() {
     await Promise.allSettled([
       db.dbTransactions.query('transactions/listByDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/byCategoryDate', { limit: 1, reduce: false }),
+      // Later payments of lab balances: every revenue report reads it. Its first build walks the whole ledger.
+      db.dbTransactions.query('collections/byDate', { limit: 1 }),
       // Patient-category filter on the ledger. Measured cold on 250k rows: ~3 MINUTES to build — so the
       // first person to pick a patient type must never be the one who triggers it.
       db.dbTransactions.query('transactions/byPatientTypeDate', { limit: 1, reduce: false }),
@@ -310,6 +321,7 @@ async function startServer() {
         // runs its own automatic backups (records + PDF files, integrity check, restore test) and an order
         // catch-up job.
         try { requireFromBase('./lm').startLm(); } catch (e) { console.error('[LM] failed to start (non-fatal):', e.message); }
+        startPublicReportServer();
         resolve();
       });
       server.on('error', (error) => {
@@ -324,8 +336,22 @@ async function startServer() {
   }
 }
 
+/** Never fatal: if its port is busy the rest of HMS runs normally and the link still works on the hospital network. */
+function startPublicReportServer() {
+  if (!REPORT_PUBLIC_PORT || publicReportServer) return;
+  try {
+    const listener = http.createServer(reportRoutes.createPublicReportApp());
+    listener.on('error', (e) => { console.error(`[Report link] listener on port ${REPORT_PUBLIC_PORT} could not start: ${e.message}`); publicReportServer = null; });
+    listener.listen(REPORT_PUBLIC_PORT, REPORT_PUBLIC_HOST, () => console.log(`[Report link] public listener on ${REPORT_PUBLIC_HOST}:${REPORT_PUBLIC_PORT} (report downloads only)`));
+    publicReportServer = listener;
+  } catch (e) {
+    console.error('[Report link] listener could not start:', e.message);
+  }
+}
+
 function stopServer(killProcess = false) {
   return new Promise((resolve, reject) => {
+    if (publicReportServer) { try { publicReportServer.close(); } catch (e) { /* non-fatal */ } publicReportServer = null; }
     if (server) {
       console.log('Shutting down server...');
       try { requireFromBase('./lm').stopLm(); } catch (e) { /* non-fatal */ }

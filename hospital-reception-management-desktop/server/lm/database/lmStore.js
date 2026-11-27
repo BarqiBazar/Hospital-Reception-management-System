@@ -174,6 +174,13 @@ const createLmStore = ({ db, configDb } = {}) => {
     return [...docs.filter((d) => !isConfigId(d._id)), ...cfg.rows.map((r) => r.doc).filter((d) => d && isLmId(d._id) && isConfigId(d._id))];
   };
 
+  /** Every configuration document whose id starts with `prefix` (a CONFIG_ID_PREFIXES family), from the shared database. */
+  const listConfig = async (prefix) => {
+    if (!isConfigId(prefix)) throw new LmError("LMS_DOC_ID", "Not a configuration id prefix", 500);
+    const res = await getConfigDb().allDocs({ startkey: prefix, endkey: `${prefix}￰`, include_docs: true });
+    return res.rows.map((r) => r.doc).filter(Boolean);
+  };
+
   const countLmDocs = async () => {
     const res = await getDb().allDocs(RANGE);
     if (!separate()) return res.rows.length;
@@ -202,7 +209,7 @@ const createLmStore = ({ db, configDb } = {}) => {
     try { await dbFor(id).remove(cur); return true; } catch (e) { if (isConflict(e) || isNotFound(e)) return false; throw e; }
   };
 
-  return { get, create, update, query, allLmDocs, countLmDocs, removeOperation, removeTestDefinition };
+  return { get, create, update, query, listConfig, allLmDocs, countLmDocs, removeOperation, removeTestDefinition };
 };
 
 module.exports = { createLmStore, assertLmDoc, isLmId, isConfigId, CONFIG_ID_PREFIXES, CONFIG_VIEWS, ID_PREFIX, TYPE_PREFIX, DESIGN_ID, FORBIDDEN_FIELDS };

@@ -61,6 +61,7 @@ const { locationDesignDoc } = require("../designDocs/location.design");
 const { ledgerDesignDoc } = require("../designDocs/ledger.design");
 const { claimDesignDoc } = require("../designDocs/claim.design");
 const { auditDesignDoc } = require("../designDocs/audit.design");
+const { collectionsDesignDoc } = require("../designDocs/collections.design");
 const { logInfo, logError } = require("./logger");
 
 /**
@@ -79,6 +80,7 @@ async function setupDesignDocs() {
     { db: dbPatientsId, doc: patientIdDesignDoc },
     { db: dbSettings, doc: settingsDesignDoc },
     { db: dbTransactions, doc: transactionDesignDoc },
+    { db: dbTransactions, doc: collectionsDesignDoc },   // money received after billing (lab balances), by date received
     { db: dbTransactionsRef, doc: transactionRefDesignDoc },
     { db: dbExpenses, doc: expenseDesignDoc },
     { db: dbExpenseCategories, doc: expensecategoryDesignDoc },

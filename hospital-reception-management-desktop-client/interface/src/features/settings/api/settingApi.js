@@ -49,6 +49,12 @@ export const settingsApi = {
     return response.data;
   },
 
+  // The web address the report QR code on laboratory receipts uses right now — Super Admin + MS.
+  getReportAddress: async () => {
+    const response = await apiClient.get('settings/report-address');
+    return response.data;
+  },
+
   // Fixed OPD fee + specialty types + patient types — Super Admin only.
   updateFeeConfig: async (payload) => {
     const response = await apiClient.post('settings/feeconfig', payload);

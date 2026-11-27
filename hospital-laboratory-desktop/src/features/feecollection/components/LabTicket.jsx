@@ -5,6 +5,7 @@ import { submissionSummary } from "@/utils/submissionSummary";
 import { testLabel } from "@/utils/testLabel";
 import { tokenReferralLines } from "@/features/lm/utils/referredBy";
 import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, PatientBlock, scale } from "@/components/common/thermalSlip";
+import { labQrValue } from "@/utils/labReceiptQr";
 
 const th = { fontWeight: 800, textTransform: "uppercase", padding: "2px 4px", border: "1px solid #000" };
 const td = { padding: "2px 4px", border: "1px solid #666" };
@@ -17,7 +18,8 @@ const td = { padding: "2px 4px", border: "1px solid #666" };
  * catalogue price change never alters a printed or reprinted token), then the payment summary (total, discount, net payable,
  * paid, remaining, status) and the receipt / cashier. Payment status and laboratory status are different things: the token shows
  * the laboratory status as it was AT ISSUE ("Not submitted"); the laboratory screens show the live one. No results are printed.
- * Carries the scannable patient-ID QR, so a lab slip pulls the patient up like any other ticket.
+ * Carries ONE scannable QR beside the patient rows: the report download link or the patient ID, as the Super Admin chose
+ * (utils/labReceiptQr).
  *
  * `compact` shrinks it for the on-screen preview; `preview` shows "on register" hints.
  */
@@ -48,7 +50,7 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
         left={<KV label="ID:" value={t.patient_ref || ""} placeholder={autoHint} s={s} />}
         right={<KV label="Receipt:" value={t.receiptNumber || t.orderNumber || ""} placeholder={autoHint} s={s} />} />
 
-      <QrRow value={t.patient_ref} s={s}>
+      <QrRow value={labQrValue(t, settings)} s={s}>
         <PatientBlock t={t} settings={settings} s={s} />
       </QrRow>
 

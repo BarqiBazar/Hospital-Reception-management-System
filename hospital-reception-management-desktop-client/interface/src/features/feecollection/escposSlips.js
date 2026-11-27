@@ -4,7 +4,8 @@ import { submissionSummary } from "@/utils/submissionSummary";
 import { testLabel } from "@/utils/testLabel";
 import { tokenReferralLines } from "@/features/lm/utils/referredBy";
 import { DOONKHAV_NAME, DOONKHAV_PHONE } from "@/components/common/SlipBrandFooter";
-import { detailBandRaster, bandTextCols, headerBandRaster } from "@/utils/escposRaster";
+import { detailBandRaster, bandTextCols, headerBandRaster, qrMatrix } from "@/utils/escposRaster";
+import { labQrMode, labQrValue, SAMPLE_REPORT_LINK } from "@/utils/labReceiptQr";
 
 /**
  * The three reception slips as raw ESC/POS byte streams.
@@ -50,6 +51,9 @@ import { detailBandRaster, bandTextCols, headerBandRaster } from "@/utils/escpos
  * the Printer screen if that turns out to be more paper than the hospital wants to spend.
  */
 const LAYOUT = { qrBeside: true, qrModule: 4, qrModuleStacked: 6, writingInches: 8 };
+
+/** Modules across the patient ID code (QR version 1): what fixes the space the code takes on the slip. */
+const ID_QR_MODULES = 21;
 
 /** Printer resolution. ESC J feeds in dots, and the writing area is specified in inches. */
 const DPI = 203;
@@ -198,23 +202,30 @@ const serialRow = (p, label, value, right, at = 14) => {
  * `head` lines always print full width: they carry long receipt numbers that the narrower band
  * column would have to wrap.
  */
-const detailBlock = (p, head, lines, ref, opts) => {
+const detailBlock = (p, head, lines, ref, opts, { fit = false } = {}) => {
   head.forEach((l) => p.line(l));
+  // `fit`: a longer payload (the laboratory report link) prints in the SAME space as the patient ID code, with smaller
+  // modules, so the text beside it wraps the same way and the slip keeps its size.
+  const box = fit ? (ID_QR_MODULES + 8) * opts.qrModule : undefined;
 
   if (opts.qrBeside && ref) {
     // Lay the lines out to the width that is actually left of the symbol, then hand the whole band to
     // the rasteriser. Wrapping happens HERE, not in the image, so a long name still reads.
-    const cols = bandTextCols(ref, { width: COLS * CHAR_W, module: opts.qrModule, charW: CHAR_W });
+    const cols = bandTextCols(ref, { width: COLS * CHAR_W, module: opts.qrModule, charW: CHAR_W, box });
     const rows = lines.flatMap((l) => (ascii(l).length <= cols ? [ascii(l)] : wrap(l, cols)));
     const raster = detailBandRaster(rows, ref, {
-      width: COLS * CHAR_W, module: opts.qrModule, charW: CHAR_W, lineH: LINE_H,
+      width: COLS * CHAR_W, module: opts.qrModule, charW: CHAR_W, lineH: LINE_H, box,
     });
     if (raster) return p.raw(...raster).markDrawn();
     // Composition failed (no canvas, or an unencodable payload) - never drop the details silently.
   }
 
   lines.forEach((l) => p.line(l));
-  if (ref) p.center().qr(ref, opts.qrModuleStacked, "M").left();
+  if (ref) {
+    // The printer draws this one itself: the module size that keeps it closest to the ID code's height.
+    const module = fit ? Math.min(6, Math.max(2, Math.round((ID_QR_MODULES * opts.qrModuleStacked) / qrMatrix(ref, "M").size))) : opts.qrModuleStacked;
+    p.center().qr(ref, module, "M").left();
+  }
   return p;
 };
 
@@ -329,7 +340,10 @@ export const labReceiptEscpos = (t, settings, options) => {
   const head = [
     fieldPair("ID:", t.patient_ref, "Receipt:", t.receiptNumber || t.orderNumber, 18),
   ];
-  detailBlock(p, head, patientLines(t, settings), t.patient_ref, opts);
+  // One QR beside the patient block: the report link or the patient ID (utils/labReceiptQr).
+  const reportCode = labQrMode(settings) === "report";
+  const qr = labQrValue(t, settings) || (reportCode && !t._id ? SAMPLE_REPORT_LINK : "");
+  detailBlock(p, head, patientLines(t, settings), qr, opts, { fit: reportCode });
   // The referring doctor's name and (outside referral) hospital name, full width below the patient block, wrapped, never cut.
   for (const l of tokenReferralLines(t.referredBy)) {
     const parts = wrap(field(l.label, l.value), COLS);

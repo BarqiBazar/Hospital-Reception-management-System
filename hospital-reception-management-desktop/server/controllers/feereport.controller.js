@@ -2,6 +2,8 @@ const { dbTransactions, dbRefund } = require("../db/config");
 const { logError } = require("../utils/logger");
 const { startOfDay, endOfDay, parseISO } = require("date-fns");
 const rollup = require("../utils/rollup");
+const { hasBalance, outstandingOf, reportAmountOf } = require("../utils/balance");
+const { readCollections, collectorIdOf, collectorNameOf } = require("../utils/collections");
 // Report window reads never materialise more than this many ledger rows (mirrors the transaction
 // controller's WINDOW_MAX_ROWS discipline). Reports over larger windows report themselves capped.
 const DEPT_WINDOW_MAX_ROWS = 60000;
@@ -20,17 +22,25 @@ const ymdLocal = (d) => { const p = (n) => `${n}`.padStart(2, "0"); return `${d.
  * can be BOTH (a card patient with a charged exception), and putting the whole amount in one bucket
  * overstated a receptionist's expected cash — the figure the daily closing reconciles against.
  */
-const bump = (map, key, label, amount, method, programAmt, collected) => {
-  if (!map[key]) {
-    map[key] = { key, name: label, count: 0, total: 0, cash: 0, digital: 0, program: 0 };
-  }
-  const row = map[key];
+const rowOf = (map, key, label) => map[key] || (map[key] = { key, name: label, count: 0, total: 0, cash: 0, digital: 0, program: 0, later: 0, outstanding: 0 });
+
+const bump = (map, key, label, amount, method, programAmt, collected, outstanding = 0) => {
+  const row = rowOf(map, key, label);
   row.count += 1;
   row.total += amount;
+  row.outstanding += outstanding;
   const prog = programAmt === undefined ? (method === "health_card" ? amount : 0) : (Number(programAmt) || 0);
   const got = collected === undefined ? Math.max(0, amount - prog) : (Number(collected) || 0);
   row.program += prog;
   if (got > 0) { if (method === "cash") row.cash += got; else row.digital += got; }
+};
+
+/** A later payment of a laboratory balance: money only, counted on the day received; never another visit. */
+const addMoney = (map, key, label, amount, method) => {
+  const row = rowOf(map, key, label);
+  row.total += amount;
+  row.later += amount;
+  if (method === "cash") row.cash += amount; else row.digital += amount;
 };
 
 /**
@@ -123,7 +133,7 @@ const getFeeReport = async (req, res) => {
     const byReceptionist = {};
     const byDoctor = {};
     const byMethod = {};
-    let revenue = 0, cash = 0, digital = 0, program = 0;
+    let revenue = 0, cash = 0, digital = 0, program = 0, later = 0, outstanding = 0;
 
     // Desk type comes from the category CODE, which is always set correctly (general/emergency/
     // specialist/laboratory) — unlike the opd record, which can fall back to General when a desk's
@@ -131,28 +141,50 @@ const getFeeReport = async (req, res) => {
     const DESK_LABELS = { general: "General OPD", emergency: "Emergency OPD", specialist: "Specialist OPD", laboratory: "Laboratory OPD" };
 
     for (const t of txns) {
-      const amount = Number(t.grandTotal ?? t.fee?.total) || 0;
+      const billed = Number(t.grandTotal ?? t.fee?.total) || 0;
       const method = t.paymentMethod || "cash";
       // Scheme receivable vs money actually taken. A bill can be both (a card patient with a charged
       // exception), so the split is stored on the transaction; older rows fall back to the method.
-      const programAmt = t.fee?.programme != null ? Number(t.fee.programme) || 0 : (method === "health_card" ? amount : 0);
-      const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - programAmt);
+      const programAmt = t.fee?.programme != null ? Number(t.fee.programme) || 0 : (method === "health_card" ? billed : 0);
+      const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, billed - programAmt);
+      // An unpaid or part-paid visit counts only the money received that day; the rest is shown as outstanding.
+      const amount = reportAmountOf(t, billed, programAmt, collected);
+      const due = hasBalance(t) ? outstandingOf(t) : 0;
+      outstanding += due;
 
       program += programAmt;
       if (collected > 0) { if (method === "cash") cash += collected; else digital += collected; }
       revenue += collected; // collected money — never the scheme's receivable
 
       const deskCode = t.category?.code || "other";
-      bump(byCategory, t.category?.code || t.category?.name || "other", t.category?.name || "Other", amount, method, programAmt, collected);
-      bump(byDesk, deskCode, DESK_LABELS[deskCode] || t.category?.name || "Other", amount, method, programAmt, collected);
-      bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method, programAmt, collected);
+      bump(byCategory, t.category?.code || t.category?.name || "other", t.category?.name || "Other", amount, method, programAmt, collected, due);
+      bump(byDesk, deskCode, DESK_LABELS[deskCode] || t.category?.name || "Other", amount, method, programAmt, collected, due);
+      bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method, programAmt, collected, due);
       bump(
         byReceptionist,
         t.createdByUser?._id || t.createdBy || "unknown",
         t.createdByUser?.name || "Unknown",
-        amount, method, programAmt, collected);
-      if (t.doctor?.id) bump(byDoctor, t.doctor.id, t.doctor?.name || "Doctor", amount, method, programAmt, collected);
-      bump(byMethod, method, method, amount, method, programAmt, collected);
+        amount, method, programAmt, collected, due);
+      if (t.doctor?.id) bump(byDoctor, t.doctor.id, t.doctor?.name || "Doctor", amount, method, programAmt, collected, due);
+      bump(byMethod, method, method, amount, method, programAmt, collected, due);
+    }
+
+    // Balances received in the window, filtered by who RECEIVED them (and the visit's OPD).
+    const payments = (await readCollections(adminId, startMs, endMs))
+      .filter((c) => !receptionistFilter || collectorIdOf(c) === receptionistFilter)
+      .filter((c) => !opdFilter || (c.opd?.id || "none") === opdFilter);
+    for (const c of payments) {
+      const amount = Number(c.amount) || 0;
+      const method = c.method || "cash";
+      const deskCode = c.category?.code || "other";
+      revenue += amount; later += amount;
+      if (method === "cash") cash += amount; else digital += amount;
+      addMoney(byCategory, c.category?.code || c.category?.name || "other", c.category?.name || "Other", amount, method);
+      addMoney(byDesk, deskCode, DESK_LABELS[deskCode] || c.category?.name || "Other", amount, method);
+      addMoney(byOpd, c.opd?.id || "none", c.opd?.name || "Unassigned", amount, method);
+      addMoney(byReceptionist, collectorIdOf(c), collectorNameOf(c), amount, method);
+      if (c.doctor?.id) addMoney(byDoctor, c.doctor.id, c.doctor?.name || "Doctor", amount, method);
+      addMoney(byMethod, method, method, amount, method);
     }
 
     const sortDesc = (o) => Object.values(o).sort((a, b) => b.total - a.total);
@@ -166,6 +198,11 @@ const getFeeReport = async (req, res) => {
       const prog = t.fee?.programme != null ? Number(t.fee.programme) || 0 : ((t.paymentMethod || "cash") === "health_card" ? amount : 0);
       s.revenue += t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - prog);
       s.visits += 1;
+    }
+    for (const c of payments) {
+      const day = ymdLocal(new Date(c.receivedAt));
+      const s = seriesMap[day] || (seriesMap[day] = { date: day, revenue: 0, visits: 0 });
+      s.revenue += Number(c.amount) || 0;
     }
     const series = [];
     for (let d = new Date(start); d.getTime() <= endMs; d.setDate(d.getDate() + 1)) {
@@ -182,6 +219,8 @@ const getFeeReport = async (req, res) => {
         digital,
         program, // health-card / non-cash
         visits: txns.length,
+        later,
+        outstanding,
         refunds: rf.amount,
         refundCount: rf.count,
         net: revenue - rf.amount,
@@ -260,6 +299,7 @@ const getDepartmentReport = async (req, res) => {
           key, name,
           visits: 0, patients: new Set(),
           revenue: 0, programme: 0, refunds: 0,
+          later: 0, outstanding: 0,
           freeVisits: 0, cardVisits: 0,
           handedOver: 0, pending: 0,
           byCategory: {},
@@ -279,11 +319,19 @@ const getDepartmentReport = async (req, res) => {
       const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - programme);
       d.revenue += collected;
       d.programme += programme;
+      d.outstanding += hasBalance(t) ? outstandingOf(t) : 0;
       if ((t.paymentStatus || "") === "free" || (amount === 0 && collected === 0 && programme === 0)) d.freeVisits += 1;
       if (programme > 0) d.cardVisits += 1;
       if (t.handedOver) d.handedOver += 1; else d.pending += 1;
       const cat = t.category?.name || t.category?.code || "Other";
       d.byCategory[cat] = (d.byCategory[cat] || 0) + 1;
+    }
+    // Balances received in the window belong to the department of their visit (even when the visit itself is older).
+    for (const c of await readCollections(adminId, startMs, endMs)) {
+      const d = deptOf(c);
+      txDept[c.transactionId] = d.key;
+      d.revenue += Number(c.amount) || 0;
+      d.later += Number(c.amount) || 0;
     }
     for (const [txId, amt] of Object.entries(refundsByTx)) {
       const key = txDept[txId];
@@ -306,12 +354,14 @@ const getDepartmentReport = async (req, res) => {
         programme: a.programme + d.programme,
         refunds: a.refunds + d.refunds,
         net: a.net + d.net,
+        later: a.later + d.later,
+        outstanding: a.outstanding + d.outstanding,
         freeVisits: a.freeVisits + d.freeVisits,
         cardVisits: a.cardVisits + d.cardVisits,
         handedOver: a.handedOver + d.handedOver,
         pending: a.pending + d.pending,
       }),
-      { visits: 0, patients: 0, revenue: 0, programme: 0, refunds: 0, net: 0, freeVisits: 0, cardVisits: 0, handedOver: 0, pending: 0 }
+      { visits: 0, patients: 0, revenue: 0, programme: 0, refunds: 0, net: 0, later: 0, outstanding: 0, freeVisits: 0, cardVisits: 0, handedOver: 0, pending: 0 }
     );
 
     return res.status(200).json({
@@ -379,7 +429,7 @@ const getLabReport = async (req, res) => {
       .reduce((s, d) => s + (Number(d.amount) || 0), 0);
 
     const byTest = {};
-    const totals = { labVisits: 0, testsPerformed: 0, revenue: 0, programme: 0, refunds: labRefunds, patients: new Set() };
+    const totals = { labVisits: 0, testsPerformed: 0, revenue: 0, programme: 0, later: 0, outstanding: 0, refunds: labRefunds, patients: new Set() };
     for (const t of labs) {
       totals.labVisits += 1;
       if (t.patient_ref) totals.patients.add(t.patient_ref);
@@ -388,6 +438,7 @@ const getLabReport = async (req, res) => {
       const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - programme);
       totals.revenue += collected;
       totals.programme += programme;
+      totals.outstanding += hasBalance(t) ? outstandingOf(t) : 0;
       for (const x of t.fee?.tests || []) {
         const name = `${x?.name || "Unknown test"}`;
         totals.testsPerformed += 1;
@@ -395,6 +446,14 @@ const getLabReport = async (req, res) => {
         byTest[name].count += 1;
         byTest[name].amount += Number(x?.price) || 0;
       }
+    }
+
+    // Balances of laboratory visits received in the window.
+    for (const c of await readCollections(adminId, startMs, endMs)) {
+      if (!(c.category?.code === "laboratory" || (c.testNames || []).length)) continue;
+      if (testFilter && !(c.testNames || []).some((n) => `${n}`.toLowerCase() === testFilter)) continue;
+      totals.revenue += Number(c.amount) || 0;
+      totals.later += Number(c.amount) || 0;
     }
 
     return res.status(200).json({

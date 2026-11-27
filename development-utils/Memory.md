@@ -1739,6 +1739,20 @@ User: the four old tests (Dengue NS1, Malaria ICT, Widal, Thyroid Profile) were 
 - Report design: with no explicit design the Administrator's current default is ALWAYS used (a design saved earlier for an order is ignored; `orderDesign.needsChoice` is always false). Already published reports keep the design they were made with.
 - Tests updated (reportDesigns, reports, flagsAndText, routesPhase5, sharedConfig, deskSearch); server 718 pass, interface 196 pass. Desktop app rebuilt and restarted. Nothing committed.
 
+## 2026-11-26 - QR report download on laboratory receipts + laboratory balances
+- Every lab receipt (thermal, raw ESC/POS, A5/A4, View receipt) has a second QR to `GET /r/:txId/:token`; the patient ID QR stays. Payment checked, then every report released, then the stored PDF (combined for several tests). Public listener `127.0.0.1:8180` serves only that route. Address: Configuration > Receipt Text (empty = server LAN address). Operations: LM-Operations.md sections 7 and 8.
+- Decided with the user: scan from anywhere (needs their domain / tunnel to 8180); ADD balance billing for lab fees; one combined PDF when all tests are ready.
+- Money: `paidAmount` / `fee.collected` = at billing only; later payments in `collections[]`; `balance` marker; reports add them by receipt date and receiver (`collections/byDate`).
+- Verified: server 753, interface 200, lint 0 errors on changed files, all three interfaces build, desks synced; isolated live runs 42 + 17 checks (QR decoded from the screen, scanned after each step, combined PDF opened with pdf.js). NOT done: a real phone scan of a printed slip, a public tunnel, a real thermal printer. Nothing committed.
+- Known, not changed: `getTransactionsReport` formats `refunds[].createdAt`, but the refund stamp stores `at` (a window containing a refunded visit would throw). Predates this work.
+- Test trap: never junction a test copy's node_modules to the repository (an npm command run in the copy writes through it). `_live-test/start-qr.ps1` copies them.
+
+## 2026-11-27 - ONE QR on the laboratory receipt, chosen by the Super Admin
+- User: the lab receipt had two codes; wanted one, in the old place. Super Admin toggle (Configuration > Receipt Text): "Report QR" (default) or "Patient ID QR" (`settings.labReceiptQr`). Supersedes the "second QR" note of 2026-11-26.
+- Report link made compact (`/R/<52 base32>`; long form still accepted) so it fits the old space. Extra QR blocks removed. Other desks unchanged.
+- Verified: patient choice byte-identical to the original receipts (thermal, ESC/POS 42/32 cols, A5, A4, View; 152 comparison checks incl. report choice); live isolated run 37 pass + 2 expected diffs (the A5/A4 line under the code: REPORT vs patient ID). NOT done: real phone scan, real printer.
+- A second Claude session edited the repo at the same time (external referral "Referral ID"): at 00:12 on 2026-11-27 its unfinished change left 3 interface and 7 server referral tests failing (they pass with its files reverted). Also `lm/phase6.test.js` "today is the last bar" fails when run just after local midnight.
+
 ## 2026-11-27 - External referral: Referral ID, hospital and doctor, all optional
 - Supersedes the Hospital / Doctor toggles of 2026-11-21: External Hospital now shows three optional boxes at once; all blank is accepted. New `referredBy.referralId` (max 60, external records only). Internal and Walk-in / Self unchanged.
 - User chose: the ID shows wherever the referral shows (screens, text filter, A4/A5, token, raw receipt text).

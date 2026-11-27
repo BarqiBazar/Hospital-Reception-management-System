@@ -28,7 +28,9 @@ const paymentSummary = (tx) => {
   const net = r2(tx.grandTotal !== undefined ? tx.grandTotal : totalCharges);
   const discount = r2(tx.discount !== undefined ? tx.discount : Math.max(0, totalCharges - net));
   const programme = r2(tx.fee && tx.fee.programme);
-  const paid = r2(tx.paidAmount);
+  const paid = r2(r2(tx.paidAmount) + r2(tx.collectedLater));
+  // The later payments of a balance, in the order received. Absent for a visit settled once at the desk.
+  const payments = (Array.isArray(tx.collections) ? tx.collections : []).map((c) => ({ amount: r2(c && c.amount), method: (c && c.method) || "", ref: (c && c.ref) || "", at: (c && c.receivedAt) || null, by: (c && c.receivedBy && c.receivedBy.name) || "" }));
   const outstanding = Math.max(0, r2(net - paid - programme));
   const reversed = ["void", "delete", "refund"].includes(tx.status) ? tx.status : null;
 
@@ -46,6 +48,7 @@ const paymentSummary = (tx) => {
     receivedBy: (tx.createdByUser && tx.createdByUser.name) || "",
     at: tx.createdAt || null,
     tests: tests.map((t) => ({ ...t, paymentStatus: status })),
+    ...(payments.length ? { payments } : {}),
   };
 };
 

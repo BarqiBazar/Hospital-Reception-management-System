@@ -5,12 +5,13 @@
  * transaction the server priced and wrote at the desk (the test prices in `fee.tests` are SNAPSHOTS taken at that moment,
  * so a later change of the catalogue price cannot alter them).
  *
- * HMS records a visit as a single settlement at the desk (record-only fee collection): the patient pays the net amount, or a
- * Health Card programme owes part of it. There are no instalments and no per-test payments, so every test of an order shares
- * the order's payment status; `allocation` says so.
+ * HMS records fees (record-only): the patient pays the net amount, or a Health Card programme owes part of it. A laboratory
+ * fee may also be saved unpaid or part paid and the balance collected later (utils/balance). There are no per-test payments,
+ * so every test of an order shares the order's payment status; `allocation` says so.
  *
  *   net payable   = total test charges - discount                       (the stored grandTotal)
- *   outstanding   = net payable - paid by patient - covered by programme, never below zero
+ *   amount paid   = paid at billing (`paidAmount`) + balances received later (`collectedLater`)
+ *   outstanding   = net payable - amount paid - covered by programme, never below zero
  */
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -25,7 +26,9 @@ const paymentSummary = (tx) => {
   const net = r2(tx.grandTotal !== undefined ? tx.grandTotal : totalCharges);
   const discount = r2(tx.discount !== undefined ? tx.discount : Math.max(0, totalCharges - net));
   const programme = r2(tx.fee && tx.fee.programme);
-  const paid = r2(tx.paidAmount);
+  const paid = r2(r2(tx.paidAmount) + r2(tx.collectedLater));
+  // The later payments of a balance, in the order received. Absent for a visit settled once at the desk.
+  const payments = (Array.isArray(tx.collections) ? tx.collections : []).map((c) => ({ amount: r2(c && c.amount), method: (c && c.method) || "", ref: (c && c.ref) || "", at: (c && c.receivedAt) || null, by: (c && c.receivedBy && c.receivedBy.name) || "" }));
   const outstanding = Math.max(0, r2(net - paid - programme));
   const reversed = ["void", "delete", "refund"].includes(tx.status) ? tx.status : null;
 
@@ -43,6 +46,7 @@ const paymentSummary = (tx) => {
     receivedBy: (tx.createdByUser && tx.createdByUser.name) || "",
     at: tx.createdAt || null,
     tests: tests.map((t) => ({ ...t, paymentStatus: status })),
+    ...(payments.length ? { payments } : {}),
   };
 };
 

@@ -11,6 +11,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { FeeReceipt } from "@/features/feecollection/components/FeeReceipt";
 import { PrescriptionSlip } from "@/features/feecollection/components/PrescriptionSlip";
 import { OutDoorTicket } from "@/features/feecollection/components/OutDoorTicket";
+import { ReportAddressCard } from "./ReportAddressCard";
 
 // A representative transaction so the preview shows real-looking content.
 const SAMPLE = {
@@ -182,6 +183,9 @@ export const PrintSettingsEditor = () => {
             <Field {...fieldProps} label="Signature label (when no doctor is named)" k="signatureLabel"
               autoFilled={autoFilled("signatureLabel")} hint="Doctor's Signature" />
           </div>
+
+          {/* Saved on its own (Super Admin only): it is not print text. */}
+          <ReportAddressCard />
 
           {/* Desk doc types, page preferences and printers live in ONE place — the Printing section —
               so there is exactly one source of truth for the print policy. */}

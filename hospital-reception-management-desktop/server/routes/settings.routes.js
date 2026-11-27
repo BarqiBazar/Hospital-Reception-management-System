@@ -9,7 +9,7 @@
  */
 
 const express = require("express");
-const { createSettings, getSettings, updateHospitalNiche, updatePrintSettings, updateFeeConfig, updateClosingConfig } = require("../controllers/settings.controller");
+const { createSettings, getSettings, updateHospitalNiche, updatePrintSettings, updateFeeConfig, updateClosingConfig, getReportAddress } = require("../controllers/settings.controller");
 const router = express.Router();
 
 //
@@ -26,6 +26,9 @@ const router = express.Router();
  * @access Private
  */
 router.get("/settings", getSettings);
+
+/** @route GET /settings/report-address — the web address the report QR codes use right now (Super Admin + MS) */
+router.get("/settings/report-address", getReportAddress);
 
 /**
  * POST Routes

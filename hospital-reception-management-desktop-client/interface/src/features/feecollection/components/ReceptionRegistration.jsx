@@ -38,6 +38,9 @@ import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { PatientRecordPanel } from "./PatientRecordPanel";
 import { patientApi } from "@/features/patients/api/patientApi";
 import { newRequestId } from "@/utils/idempotency";
+import { CollectBalanceDialog } from "./CollectBalanceDialog";
+import { attachReportLink } from "@/utils/reportLink";
+import { outstandingOf } from "@/utils/balance";
 import {
   normalizePatientTypes, ruleFor, ruleForItem, opdRuleFor, priceLine, priceItems, settle,
   describeRule, methodLabel, cardFieldLabel, resolvePatientTypeName,
@@ -70,6 +73,8 @@ const emptyForm = {
   // What the desk found on the card today: "" (not answered yet) | "active" | "inactive".
   cardStatus: "",
   specialtyName: "", doctorName: "", level: "", tests: [], attrs: {},   // attrs: { [test name]: [attribute id] } for tests priced by attribute
+  // Laboratory: money received now. null = the full amount; a number = a part payment (0 = pay later); "" = box cleared.
+  amountPaid: null,
   // Laboratory "Referred By": walk-in / self until the desk says otherwise (see features/lm/utils/referredBy).
   ...EMPTY_REFERRAL,
   // How the patient hands over their share, and the slip/transfer reference for a non-cash one.
@@ -153,6 +158,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const [history, setHistory] = useState(null);   // loaded patient's past visits (null = nobody loaded)
   const [historyLoading, setHistoryLoading] = useState(false);
   const [showRecord, setShowRecord] = useState(false); // the patient-record dialog
+  const [collecting, setCollecting] = useState(null);  // { transaction } while the collect-balance window is open
   const [search, setSearch] = useState("");
   const debounced = useDebounce(search, 400);
   const [results, setResults] = useState([]);
@@ -389,6 +395,14 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   // What the category took off the list price — kept on the transaction for reporting.
   const feeDiscount = Math.max(0, baseAmount - fee);
   const isProgramPaid = programme > 0;
+  // ---- Laboratory balance billing: the desk may receive less than the patient's share and collect the rest later.
+  // Not for an inactive card (that money is refunded to the patient from the claim, so it must have been paid).
+  const mayDefer = isLaboratory && collected > 0 && !(recovery > 0);
+  const receivedNow = mayDefer && typeof form.amountPaid === "number" ? Math.min(form.amountPaid, collected) : collected;
+  const partPayment = mayDefer && receivedNow < collected;
+  const dueAfter = partPayment ? Math.round((collected - receivedNow) * 100) / 100 : 0;
+  // A different bill starts again at "paid in full": an amount typed for other tests must never carry over.
+  useEffect(() => { setForm((f) => (f.amountPaid === null ? f : { ...f, amountPaid: null })); }, [collected]);
   // True when the selected tender came from this patient's own record rather than the default.
   const tenderFromRecord = !!existing && isTenderMethod(existing.lastPaymentMethod) && existing.lastPaymentMethod === form.tender;
   // Lab bills can be mixed — some tests scheme-billed or waived, others charged by an exception.
@@ -424,6 +438,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   if (isLaboratory && selectedTests.some((t) => pickerRows.find((r) => r.name === t.name)?.pricing === "attributes" && !(t.attributeIds || []).length)) missing.push("at least one field for each test billed by field");
   if (isEmergency && !form.level) missing.push("triage level");
   if (!phoneOk) missing.push("a valid phone (or clear it)");
+  if (mayDefer && form.amountPaid === "") missing.push("the amount received now (0 if nothing)");
   const canSubmit = !patientBusy && !feeBusy && missing.length === 0;
   // Tells the user exactly what's blocking submission when the button is disabled.
   const missingHint = (!canSubmit && !patientBusy && !feeBusy && missing.length) ? (
@@ -458,6 +473,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       cardNumber: p.cardNumber || "",
       cardHolderName: p.cardHolderName || "", cardHolderRelation: p.cardHolderRelation || "",
       employerDepartment: p.employerDepartment || "", employeeDesignation: p.employeeDesignation || "",
+      amountPaid: null,
       // The last answer, offered again — the desk still confirms it against the card in their hand.
       cardStatus: p.cardStatus === "active" || p.cardStatus === "inactive" ? p.cardStatus : "",
       // Open on how this patient last paid — a regular card payer should not have to pick it again.
@@ -476,6 +492,12 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const scanPatient = async (raw) => {
     const code = `${raw || ""}`.trim().replace(/\s+/g, "").toUpperCase();
     if (!code) return;
+    // A lab slip may carry the patient's report link instead of the patient ID. It is for the patient's phone, not this desk.
+    if (/^HTTPS?:\/\/\S+\/R\//.test(code)) {
+      setScanCode("");
+      showGlobalToast({ severity: "info", summary: "That is the report QR", detail: "It is for the patient's phone. Find the patient by name or patient ID.", life: 4500 });
+      return;
+    }
     setScanning(true);
     try {
       // Fast path: exact lookup by the printed ID.
@@ -555,6 +577,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       paymentMethod: collected > 0 ? form.tender : paymentMethod,
       paymentRef: collected > 0 && form.tender !== "cash" ? form.paymentRef.trim() : "",
       paymentStatus,
+      // Only sent for a part payment; without it the server records the visit as paid in full, as before.
+      ...(partPayment ? { amountPaid: receivedNow } : {}),
       // Carry the card whenever the scheme is billed OR the patient fronted the money for an inactive
       // one: both raise a claim, and the second one owes the patient a refund when it is paid.
       healthCard: (isProgramPaid || recovery > 0) && form.cardNumber.trim()
@@ -685,9 +709,13 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     if (!txn?._id) return;
     setDoneBusy(true);
     try {
+      // Laboratory: the report link goes on the slip before it is rendered or printed. Never blocks the print.
+      const { transaction: slip, warning } = await attachReportLink(txn, settings);
+      if (slip !== txn) setSaved((cur) => (cur && cur._id === slip._id ? slip : cur));
+      if (warning) showGlobalToast({ severity: "warn", summary: "No report QR", detail: warning, life: 6000 });
       // Let the offscreen slip render with the saved record before asking the browser to print it.
       await new Promise((r) => setTimeout(r, 50));
-      const printed = await printTransactionSlip(txn, settings, {
+      const printed = await printTransactionSlip(slip, settings, {
         htmlEl: printRef.current,
         // The operator's active pick on the preview toolbar (Thermal / A5 / A4) is exactly what
         // prints — the desk sees the format it selected, not only the configured default.
@@ -697,12 +725,12 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
           detail: "Fell back to page printing — the slip may not format correctly.", life: 5000,
         }),
       });
-      setLastSlip(txn);   // also reachable later, once this one has been closed with Done
+      setLastSlip(slip);   // also reachable later, once this one has been closed with Done
       showGlobalToast({
         severity: printed ? "success" : "warn",
         summary: printed ? "Registered & printed" : "Registered — not printed",
         detail: printed
-          ? `${txn.patient_name || "Patient"} · ${txn.receiptNumber || ""}`
+          ? `${txn.patient_name || "Patient"} · ${txn.receiptNumber || ""}${txn.balance ? ` · due ${pkr(outstandingOf(txn))}` : ""}`
           : "The visit is saved. Use Print in the window to try again.",
         life: printed ? 2500 : 6000,
       });
@@ -790,6 +818,26 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
         <span className="text-sm font-semibold text-gray-600 flex items-center gap-2"><i className="pi pi-money-bill" style={{ color: "#2563eb" }} /> Amount to collect</span>
         <span className="text-2xl font-extrabold" style={{ color: collected === 0 && baseAmount > 0 ? "#15803d" : "#2563eb" }}>{amountValue}</span>
       </div>
+      {/* PAY NOW OR LATER (laboratory). Opens on the full amount; the rest can be collected at any desk later. */}
+      {mayDefer && (
+        <div className="mt-2 pt-2" style={{ borderTop: "1px dashed #e5e7eb" }}>
+          <div className="flex items-center gap-2">
+            <label htmlFor="amount-received" className="text-xs font-semibold text-gray-600 shrink-0">Received now</label>
+            <InputNumber inputId="amount-received" value={form.amountPaid === null ? collected : form.amountPaid === "" ? null : receivedNow}
+              onChange={(e) => set({ amountPaid: e.value === null || e.value === undefined ? "" : e.value >= collected ? null : Math.max(0, e.value) })}
+              min={0} max={collected} maxFractionDigits={2} prefix="PKR " className="flex-1" inputClassName="w-full"
+              inputStyle={{ padding: "0.3rem 0.55rem", fontSize: "0.85rem" }} />
+            <Button type="button" label="Full" size="small" text={partPayment} outlined={!partPayment} onClick={() => set({ amountPaid: null })} />
+            <Button type="button" label="Pay later" size="small" severity="warning" text={receivedNow !== 0} outlined={receivedNow === 0} onClick={() => set({ amountPaid: 0 })} />
+          </div>
+          {partPayment && (
+            <div className="text-xs font-semibold mt-1 flex justify-between" style={{ color: "#b45309" }}>
+              <span><i className="pi pi-clock mr-1" />{receivedNow > 0 ? "Part payment" : "Payment pending"} — the report link stays locked until paid</span>
+              <span>Remaining {pkr(dueAfter)}</span>
+            </div>
+          )}
+        </div>
+      )}
       {/* The scheme's share is a receivable, not a discount — it is shown as its own line. */}
       {programme > 0 && (
         <div className="flex items-center justify-between text-xs mt-1">
@@ -839,7 +887,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
 
       {/* HOW the patient hands it over. Only shown when there is actually cash to take — a visit the
           card covers has nothing to tender. It opens on however this patient last paid. */}
-      {collected > 0 && (
+      {receivedNow > 0 && (
         <div className="mt-2 pt-2" style={{ borderTop: "1px dashed #e5e7eb" }}>
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <span className="text-xs font-semibold text-gray-600">Paying by</span>
@@ -1201,6 +1249,11 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
             : scanCode ? <Button label="Find" icon="pi pi-search" size="small" onClick={() => scanPatient(scanCode)} /> : null}
         </div>
 
+        {isLaboratory && (
+          <Button className="shrink-0" size="small" outlined severity="warning" icon="pi pi-wallet" label="Collect balance"
+            tooltip="Receive an unpaid lab fee by its receipt number" tooltipOptions={{ position: "bottom" }}
+            onClick={() => setCollecting({ transaction: null })} />
+        )}
         <Button className="shrink-0" size="small" outlined
           icon={showPreview ? "pi pi-eye-slash" : "pi pi-eye"}
           label={showPreview ? "Hide preview" : "Show preview"}
@@ -1577,7 +1630,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
             {existing ? <span className="text-sm font-normal text-gray-500">· {existing.name} ({existing.patient_id})</span> : null}
           </span>
         }>
-        <PatientRecordPanel patient={existing} history={history} loading={historyLoading} expanded />
+        <PatientRecordPanel patient={existing} history={history} loading={historyLoading} expanded
+          onCollect={(v) => { setShowRecord(false); setCollecting({ transaction: v }); }} />
       </Dialog>
 
 
@@ -1732,6 +1786,9 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       </Dialog>
 
       <ConfirmDialog />
+
+      <CollectBalanceDialog visible={!!collecting} transaction={collecting?.transaction || null}
+        onClose={(collectedNow) => { setCollecting(null); if (collectedNow && existing) loadHistory(existing); }} />
 
       {/*
         THE PRINT MODULE. It opens by itself on a saved visit — the slip has already been sent to the

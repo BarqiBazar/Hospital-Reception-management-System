@@ -26,6 +26,7 @@ const { createRegistrationCatalogue, buildTokenStatus, pathOf, findInactive } = 
 const { createResultService } = require("./results/resultService");
 const { createReportConfigService } = require("./config/reportConfig");
 const { createReportService } = require("./reports/reportService");
+const { createReportLinks } = require("./reports/reportLinks");
 const { createDashboardService } = require("./dashboard/dashboardService");
 const { createRecoveryService } = require("./recovery/recoveryService");
 const { registerRecoveryHandlers } = require("./recovery/handlers");
@@ -180,6 +181,7 @@ const build = (injected) => {
       if (backupTimer.unref) backupTimer.unref();
     },
   });
+  const reportLinks = createReportLinks({ store });       // the token in the QR code on a laboratory receipt
   const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, attributes, label, reportSettings, catalogue };
 
   // DEFAULT LABORATORY PACKAGE: a new hospital starts with our master configuration (see defaults/defaultsService.js).
@@ -271,7 +273,7 @@ const build = (injected) => {
     return r;
   };
   configServices.shared = { status: sharedConfigStatus, migrate: migrateConfig };
-  return { sharedConfigStatus, migrateConfig, defaults, rawDatabases: { patient: config.dbLabTests, config: config.dbLabConfig }, notify, fetchTransaction, fetchPayment, inactiveBilledTests, attributePricing: (hospitalId) => attributes.pricingByHmsTest(hospitalId), registrationCatalogue, tokenStatus, store, audit, recovery, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, dashboard };
+  return { sharedConfigStatus, migrateConfig, defaults, rawDatabases: { patient: config.dbLabTests, config: config.dbLabConfig }, notify, fetchTransaction, fetchPayment, inactiveBilledTests, attributePricing: (hospitalId) => attributes.pricingByHmsTest(hospitalId), registrationCatalogue, tokenStatus, store, audit, recovery, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, reportLinks, dashboard };
 };
 
 const getServices = () => {

@@ -2,10 +2,15 @@ const { v4: uuidv4 } = require("uuid");
 const { dbSettings, dbAppointments } = require("../db/config");
 const { DEFAULT_PATIENT_TYPES, normalizePatientTypes, withItemIds } = require("../utils/patientBilling");
 const eventBus = require("../utils/eventBus");
+const { normalizeBaseUrl, reportBase } = require("../utils/reportUrl");
 
 // Fees, categories and print text drive what every desk charges and prints. Push the change out so
 // open desk clients refetch instead of running on a cache until they are restarted.
 const announceSettings = () => { try { eventBus.broadcast("settings"); } catch (e) { /* non-fatal */ } };
+
+// The one QR code on a laboratory receipt: the patient's report download link (default) or the patient ID.
+const LAB_RECEIPT_QR = ["report", "patient"];
+const labReceiptQrOf = (settings) => (settings?.labReceiptQr === "patient" ? "patient" : "report");
 
 // Ensure the fee/type config always has sensible values for the client (back-fills older settings docs).
 const withFeeDefaults = (s) => {
@@ -255,8 +260,26 @@ const updatePrintSettings = async (req, res) => {
     if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
       return res.status(403).json({ message: "Not allowed to edit print settings." });
     }
-    const { receiptFooter, receiptHeaderLine, slipLogos, invoiceFooter, slipFooter, emergencyText, signatureLabel, printPolicy } = req.body;
+    const { receiptFooter, receiptHeaderLine, slipLogos, invoiceFooter, slipFooter, emergencyText, signatureLabel, printPolicy, reportBaseUrl, labReceiptQr } = req.body;
     const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    // The laboratory receipt's QR: which code it holds, and the web address inside the report code. Patients' private
+    // links are sent to that address, so only the Super Admin may CHANGE either (re-saving the stored value is not a
+    // change); only a plain http(s) address and one of the two choices are accepted.
+    let reportAddress;
+    if (reportBaseUrl !== undefined) {
+      reportAddress = normalizeBaseUrl(reportBaseUrl);
+      if (reportAddress === null) return res.status(400).json({ message: "Enter the report link address as http(s)://name-or-address, with nothing after it." });
+    }
+    let labQr = labReceiptQr;
+    if (labQr !== undefined && !LAB_RECEIPT_QR.includes(labQr)) return res.status(400).json({ message: "Choose the report QR or the patient ID QR." });
+    if (req.user.role !== "admin" && (reportAddress !== undefined || labQr !== undefined)) {
+      const current = (await dbSettings.query("settings/byUserId", { key, include_docs: true })).rows[0]?.doc;
+      if (reportAddress !== undefined && reportAddress !== (current?.reportBaseUrl || "")) return res.status(403).json({ message: "Only the Super Admin can change the report link web address." });
+      if (labQr !== undefined && labQr !== labReceiptQrOf(current)) return res.status(403).json({ message: "Only the Super Admin can choose the QR code on laboratory receipts." });
+      reportAddress = undefined;
+      labQr = undefined;
+    }
 
     // Apply ONLY this request's fields onto whatever doc is current — used fresh on every retry, so
     // a concurrent editor's unrelated changes are never clobbered by a stale in-memory copy.
@@ -269,6 +292,8 @@ const updatePrintSettings = async (req, res) => {
       if (slipFooter !== undefined) doc.slipFooter = clip(slipFooter);
       if (emergencyText !== undefined) doc.emergencyText = clip(emergencyText);
       if (signatureLabel !== undefined) doc.signatureLabel = clip(signatureLabel);
+      if (reportAddress !== undefined) doc.reportBaseUrl = reportAddress;
+      if (labQr !== undefined) doc.labReceiptQr = labQr;
       // Central per-desk SLIP FORMAT policy: which output every desk type prints its slip on —
       // "thermal" (80mm raw/HTML, the default), "a5" or "a4" (silent page print). Values are clamped
       // to the whitelist so a bad client can never write an unprintable format; an absent policy
@@ -411,7 +436,26 @@ const updateClosingConfig = async (req, res) => {
   }
 };
 
+/**
+ * GET /settings/report-address — what the report QR codes on laboratory receipts point at right now: the configured web
+ * address, else this server's network address (hospital network only). Super Admin and MS.
+ */
+const getReportAddress = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) return res.status(403).json({ message: "Not allowed." });
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    const configured = result.rows[0]?.doc?.reportBaseUrl || "";
+    const { base, source } = reportBase({ configured });
+    return res.status(200).json({ configured, effective: base, source, publicPort: Number(process.env.REPORT_PUBLIC_PORT ?? 8180), labReceiptQr: labReceiptQrOf(result.rows[0]?.doc) });
+  } catch (err) {
+    console.error(err.message);
+    return res.status(500).json({ message: "Could not read the report link address." });
+  }
+};
+
 module.exports = {
+  getReportAddress,
   // Exported so the fee engine can price a visit against the same back-filled settings the desks read.
   withFeeDefaults,
   createSettings,

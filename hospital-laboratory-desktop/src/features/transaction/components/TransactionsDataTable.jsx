@@ -26,6 +26,9 @@ import { ReceiptModal } from "@/features/feecollection/components/ReceiptModal";
 import { OutDoorTicket } from "@/features/feecollection/components/OutDoorTicket";
 import { PatientHistorySheet } from "@/features/feecollection/components/PatientHistorySheet";
 import { LabTicket } from "@/features/feecollection/components/LabTicket";
+import { CollectBalanceDialog } from "@/features/feecollection/components/CollectBalanceDialog";
+import { outstandingOf, receivedOf, dueStateOf, mayTakeMoney } from "@/utils/balance";
+import { attachReportLink } from "@/utils/reportLink";
 import { printTransactionSlip } from "@/features/feecollection/printSlip";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
@@ -77,6 +80,15 @@ export const TransactionsDataTable = () => {
   const [reprint, setReprint] = useState(null); // transaction whose slip/token is previewed before printing
   const [directPrint, setDirectPrint] = useState(null); // transaction being printed straight to the printer
   const printRef = useRef(null);
+  const [preparing, setPreparing] = useState(null); // id whose report link is being fetched before printing
+
+  const quickPrint = async (row) => {
+    setPreparing(row._id);
+    const { transaction, warning } = await attachReportLink(row, settings);   // laboratory: the report link must be on the slip
+    if (warning) showGlobalToast({ severity: "warn", summary: "No report QR", detail: warning, life: 6000 });
+    setPreparing(null);
+    setDirectPrint(transaction);
+  };
 
   // One-click token reprint: render the slip off-screen, then send it to the printer.
   useEffect(() => {
@@ -110,6 +122,9 @@ export const TransactionsDataTable = () => {
   // Only Super Admin / Medical Supt. / Accountant may void a fee (matches the server rule).
   const { isAdmin, staffRole } = useAuth();
   const canVoid = isAdmin || staffRole === "admin" || staffRole === "accountant";
+  const canCollectMoney = mayTakeMoney({ isAdmin, staffRole });
+  // Laboratory balance: { transaction } while the collect window is open (transaction null = find by receipt number).
+  const [collecting, setCollecting] = useState(null);
 
   // Void (correction) dialog state
   const [voidTarget, setVoidTarget] = useState(null);
@@ -286,6 +301,16 @@ export const TransactionsDataTable = () => {
   const statusBodyTemplate = (rowData) => {
     const status = (rowData?.status || "").toLowerCase();
     const severity = status === "paid" ? "success" : (status === "delete" || status === "void") ? "danger" : "warning";
+    // A lab fee still owed is not "paid", whatever its record status says.
+    const due = dueStateOf(rowData);
+    if (due) {
+      return (
+        <div className="flex flex-col gap-0.5 items-start">
+          <Tag severity={due === "unpaid" ? "danger" : "warning"} value={due === "unpaid" ? "UNPAID" : "PARTIAL"} />
+          <span className="text-xs" style={{ color: "#b45309" }}>due {money(outstandingOf(rowData))}</span>
+        </div>
+      );
+    }
     const tag = <Tag severity={severity} value={status.toUpperCase()} />;
     if (status === "void" && rowData?.voidReason) {
       return <span title={`Voided by ${rowData.voidedByName || "staff"}: ${rowData.voidReason}`}>{tag}</span>;
@@ -378,9 +403,9 @@ export const TransactionsDataTable = () => {
             icon="pi pi-print"
             severity="success"
             rounded
-            loading={directPrint?._id === rowData._id}
+            loading={preparing === rowData._id || directPrint?._id === rowData._id}
             tooltip="Print token" tooltipOptions={{ position: "bottom" }}
-            onClick={() => setDirectPrint(rowData)}
+            onClick={() => quickPrint(rowData)}
           />
         )}
         {/* Preview the token first, then print (when you want to check before printing). */}
@@ -400,10 +425,20 @@ export const TransactionsDataTable = () => {
           tooltip="View details" tooltipOptions={{ position: "bottom" }}
           onClick={() => setViewTransaction(rowData)}
         />
+        {/* Collect an outstanding laboratory balance. */}
+        {canCollectMoney && outstandingOf(rowData) > 0 && (
+          <Button
+            icon="pi pi-wallet"
+            severity="warning"
+            rounded
+            tooltip="Collect balance" tooltipOptions={{ position: "bottom" }}
+            onClick={() => setCollecting({ transaction: rowData })}
+          />
+        )}
         {/* Refund — permitted roles only, and only while collected money remains refundable. The
             server re-checks the role, the headroom, and duplicate submissions. */}
         {canVoid && !isVoided && !isDeleted &&
-          (Number(rowData?.fee?.collected ?? rowData?.paidAmount) || 0) - (Number(rowData?.refundedTotal) || 0) > 0 && (
+          receivedOf(rowData) - (Number(rowData?.refundedTotal) || 0) > 0 && (
             <Button
               icon="pi pi-replay"
               severity="help"
@@ -472,6 +507,12 @@ export const TransactionsDataTable = () => {
               because a row of always-on dropdowns is noise on the view people use most. */}
           <div className="flex items-center gap-2">
             <DebouncedSearch onSearch={(v) => { setFirst(0); setFilter(v); }} placeholder="Search ref, patient, phone…" />
+
+            {canCollectMoney && (
+              <Button icon="pi pi-wallet" label="Collect balance" severity="warning" outlined
+                tooltip="Receive an unpaid lab fee by its receipt number" tooltipOptions={{ position: "bottom" }}
+                onClick={() => setCollecting({ transaction: null })} />
+            )}
 
             <Button
               icon="pi pi-sliders-h"
@@ -663,7 +704,7 @@ export const TransactionsDataTable = () => {
               scheme owes. A card visit showed Total 20 / Paid 0 with the missing 20 explained nowhere. */}
           <Column header="Cash taken" style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }}
             body={(r) => {
-              const got = Number(r.paidAmount) || 0;
+              const got = (Number(r.paidAmount) || 0) + (Number(r.collectedLater) || 0);
               return got > 0 ? money(got) : <span className="text-gray-300">—</span>;
             }} />
           <Column header="Card pays" style={{ textAlign: "right" }} headerStyle={{ textAlign: "right" }}
@@ -687,6 +728,12 @@ export const TransactionsDataTable = () => {
           loadTransactions(pageIndex, rows, sortField, sortOrder, filter);
         }}
       />
+
+      <CollectBalanceDialog visible={!!collecting} transaction={collecting?.transaction || null}
+        onClose={(collectedNow) => {
+          setCollecting(null);
+          if (collectedNow) loadTransactions(first / rows, rows, sortField, sortOrder, filter);
+        }} />
 
       {/* Refund — partial/full against the collected amount, with printed signature receipt. The
           table refreshes itself through the live-refresh stream when the refund is recorded. */}

@@ -38,3 +38,14 @@ test("a minimum-priced test keeps its pricing snapshot (selected total, full pri
   assert.equal(s.tests[0].price, 400); assert.equal(s.totalCharges, 700);
   assert.equal(s.tests[1].pricing, undefined, "a whole-test line has no snapshot");
 });
+
+test("a balance collected later counts as paid, with each payment listed, identically on both sides", () => {
+  const c = T({ paidAmount: 300, collectedLater: 700, balance: { patientDue: 2300 }, collections: [
+    { id: "a", amount: 500, method: "cash", receivedAt: "2026-11-27T09:00:00.000Z", receivedBy: { name: "Reception Two" } },
+    { id: "b", amount: 200, method: "bank_transfer", ref: "TRX", receivedAt: "2026-11-28T09:00:00.000Z", receivedBy: { name: "Accounts" } }] });
+  assert.deepEqual(ui(c), server(c));
+  const s = ui(c);
+  assert.deepEqual([s.amountPaid, s.outstanding, s.status], [1000, 1300, "partial"]);
+  assert.deepEqual(s.payments.map((p) => [p.amount, p.by]), [[500, "Reception Two"], [200, "Accounts"]]);
+  assert.equal(ui(T({})).payments, undefined, "a visit settled once has no payment list");
+});

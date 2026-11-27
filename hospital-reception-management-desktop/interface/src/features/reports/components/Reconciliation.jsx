@@ -14,6 +14,7 @@ import { useTransaction } from "@/features/transaction/hooks/useTransaction";
 import { useClosing } from "../hooks/useClosing";
 import { useLedger } from "../hooks/useLedger";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { outstandingOf } from "@/utils/balance";
 // Shared with the Employee Ledger: the same event must be classified the same way on both screens.
 import { REASONS, reasonByCode, HAS_VAR } from "../cashVariance";
 import { claimApi } from "@/features/healthcard/api/claimApi";
@@ -504,7 +505,7 @@ export const Reconciliation = () => {
     a.visits += 1;
     a.card += owed;
     if (got > 0) { if (x.paymentMethod === "cash") a.cash += got; else a.digital += got; }
-    if (owed === 0 && got === 0) a.free += 1;
+    if (owed === 0 && got === 0 && !x.balance) a.free += 1;   // an unpaid lab fee is not a free visit
     return a;
   }, { visits: 0, cash: 0, digital: 0, card: 0, free: 0 });
 
@@ -558,6 +559,8 @@ export const Reconciliation = () => {
               <Column header="Cash" style={{ width: "7rem", textAlign: "right" }} headerStyle={{ textAlign: "right" }}
                 body={(x) => {
                   const got = Number(x.paidAmount) || 0;
+                  const due = outstandingOf(x);
+                  if (due > 0) return <span className="text-xs">{got > 0 ? <b>{pkr(got)} </b> : null}<span style={{ color: "#b45309" }}>due {pkr(due)}</span></span>;
                   return got > 0 ? <span className="font-semibold">{pkr(got)}</span> : <span className="text-gray-300">—</span>;
                 }} />
               <Column header="Card pays" style={{ width: "7rem", textAlign: "right" }} headerStyle={{ textAlign: "right" }}
@@ -710,9 +713,10 @@ export const Reconciliation = () => {
                       <span className="shrink-0" style={{ color: "#0369a1" }} title="A card owes this — no cash changed hands">card {pkr(owed)}</span>
                     ) : got > 0 ? (
                       <span className="shrink-0 font-semibold">{pkr(got)}</span>
-                    ) : (
-                      <span className="shrink-0 text-gray-300">free</span>
+                    ) : outstandingOf(x) > 0 ? null : (
+                      <span className="shrink-0 text-gray-300">{x.balance ? "paid later" : "free"}</span>
                     )}
+                    {outstandingOf(x) > 0 ? <span className="shrink-0" style={{ color: "#b45309" }} title="Not paid yet — no cash changed hands">due {pkr(outstandingOf(x))}</span> : null}
                     {got > 0 && x.paymentMethod && x.paymentMethod !== "cash" ? (
                       <span className="shrink-0 text-[10px] rounded px-1" style={{ background: "#f1f5f9", color: "#64748b" }}>
                         {x.paymentMethod === "card" ? "card machine" : x.paymentMethod.replace("_", " ")}
@@ -726,6 +730,12 @@ export const Reconciliation = () => {
               <div className="flex items-center justify-between px-3 py-2 text-[11px] font-semibold" style={{ borderTop: "1px solid #eef2f6", background: "#f9fafb" }}>
                 <span className="text-gray-500">Cash in this list</span>
                 <span>{pkr((deskTxns || []).reduce((a, x) => a + ((x.paymentMethod === "cash" ? Number(x.paidAmount) : 0) || 0), 0))}</span>
+              </div>
+            )}
+            {/* Balances of earlier (or another desk's) lab visits received by this person that day: in the expected cash, not in the list. */}
+            {Number(r.later) > 0 && (
+              <div className="px-3 py-2 text-[11px]" style={{ borderTop: "1px solid #eef2f6", background: "#fffbeb", color: "#b45309" }}>
+                Also received {pkr(r.later)} in laboratory balance payments that day (counted in the totals above; cash part included in expected cash).
               </div>
             )}
           </div>

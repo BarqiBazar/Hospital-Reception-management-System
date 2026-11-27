@@ -1,6 +1,6 @@
 # LM operations guide (setup, backup, recovery, upgrade)
 
-The laboratory module is part of the HMS app. There is no separate server, port, or second login.
+The laboratory module is part of the HMS app. There is no separate server or second login. (The one extra port is the patient report link's own listener inside the same server, section 7.)
 
 ## 1. First-time setup (Super Admin, once)
 1. Sign in as the Super Admin. Open **Laboratory -> Configuration** and enter, in this order: categories, sample types, rejection reasons, templates (copy a generic starter if useful), then tests (each linked to an HMS lab test from Hospital Setup; prices are never entered here). Activate a test only when its configuration is complete.
@@ -36,7 +36,47 @@ Install the new build and start it. The first start adds views to the `_design/l
 - PDF shows `?`: text contains non-Latin characters (not supported in the built-in PDF writer).
 - Orders missing: Super Admin -> orders reconcile (catch-up also runs every 10 minutes).
 
-## 7. Tests (developers)
+## 7. Patient report download by QR code
+
+A laboratory receipt carries **one** QR code. The **Super Admin chooses which**, under Configuration -> Receipt Text -> *QR code on laboratory receipts* (it applies to every desk, reprints included):
+
+| Choice | The code holds | Receipt |
+|---|---|---|
+| **Report QR** (default) | the patient's report download link | same layout; the code sits in the patient ID code's place and space. On A5/A4 the line under it reads "REPORT". The *View* receipt shows it too |
+| **Patient ID QR** | the patient ID, as on the other desks' tickets (reception scans it to load the patient) | exactly the receipt as it was before this feature; the *View* receipt has no code |
+
+Other desks' tickets always carry the patient ID. With the Report QR, reception finds a patient by name or ID (scanning a report code at the desk says so). Report links already printed keep working whichever is chosen.
+
+The printed link is compact and in capitals, `HTTP(S)://HOST/R/<52 characters>`, so it fits the small space (33 modules; the ID code has 21). Keep the web address short (a host name up to about 27 characters stays at 33 modules). **Print a receipt and scan it with a real phone** before relying on it, on each paper size you use: the modules are about 0.38 mm on A5 and on the receipt printer.
+
+**What a scan does** (all checked again on every request): payment first (pending / remaining balance / cancelled or refunded), then the reports. The PDF opens only when nothing is owed and **every** test of the order has been released (`Submit and release`) with no correction open: the stored report for one test, one combined PDF for several. A test that is billed but never performed or never configured keeps the whole order at "not ready". Walk-in lab visits cannot have samples, so their code stays at "not ready". Patient downloads appear in the laboratory audit as `report.download`, audience `patient`; they do not mark a report "viewed".
+
+**Setting the web address (do this BEFORE printing receipts for patients; a printed link cannot be changed).** Configuration -> Receipt Text -> *Laboratory report QR code* (Super Admin changes it). Until it is set, receipts point to `http://<server's network address>:8100`: scanning works only on the hospital network, the connection is not encrypted, and the links break if the server's address changes (use a static IP). The screen shows the address in use; check it (a second network adapter can be picked by mistake).
+
+**Scanning from anywhere** needs a public https address that forwards to **port 8180 on the Server PC**:
+1. The server starts a second listener on `127.0.0.1:8180` that serves ONLY the report link (`/r/...`, any letter case); every other path is 404. `REPORT_PUBLIC_PORT` and `REPORT_PUBLIC_HOST` in `server/.env` change it (`0` turns it off).
+2. Run a tunnel or TLS reverse proxy on the Server PC that forwards a hostname of yours to `http://127.0.0.1:8180`. Example with Cloudflare Tunnel: create a tunnel, then in its ingress set `hostname: reports.your-hospital.example` and `service: http://127.0.0.1:8180`, and install `cloudflared` as a Windows service.
+3. **Never forward port 8100** (router port forwarding or tunnel). It is the whole HMS API, and traffic arriving through a local tunnel looks like the server itself, which the login lock-out exempts.
+4. Enter `https://reports.your-hospital.example` on the Receipt Text screen, print a test receipt and scan it with a phone on mobile data.
+
+**For the LAN-only case**, Windows Firewall must already allow TCP 8100 (see LAN-Server-Client-Setup.md).
+
+The older long form `/r/<order>/<token>` is still accepted (and used for a visit whose id is not a uuid).
+
+**Security.** The token is an HMAC of the order id with a random hospital secret kept in the shared laboratory configuration (`lms:cfg:rlink:*`, in LM backups; never sent to a screen). Restoring or synchronising keeps printed codes valid; deleting those documents invalidates every printed code. Anyone holding a receipt can fetch that order's report once it is paid and released; staff who can print a lab receipt (reception on the laboratory desk, accountant, Medical Superintendent, Super Admin) can read its code. Staff report screens do not check payment; only the patient link does. Requests are limited to 30 a minute per caller and 600 in total.
+
+**Several server PCs.** Laboratory results and PDFs exist only on the PC where the technician works: set the web address to that PC (or its tunnel).
+
+## 8. Laboratory balances (unpaid and part-paid fees)
+
+- At billing, **Received now** (laboratory desk only) may be less than the patient's share, or 0 (**Pay later**). Not for an inactive Health Card (it must be paid in full, because the claim later refunds it).
+- Collect later with **Collect balance** (registration screen or transactions list: find by receipt number), the wallet button on a ledger row, or *Collect* in the patient record. Reception on the laboratory desk, accountant, MS and Super Admin may collect. Never more than is owed.
+- Reports count each payment **on the day and for the person who received it**, never as an extra visit. "Paid at billing" figures are never changed. Breakdown totals count an unpaid or part-paid visit at what was actually received (plus the card share).
+- **No undo of a collection**: correct a wrong entry by refunding or voiding (existing admin actions). A fully refunded part-paid visit cannot collect the rest. Voiding or deleting a visit removes all its payments from every day.
+- Money collected after a desk's closing line was saved shows in the ledger once that line is saved again (as for any late fee).
+- **Upgrade the server and every desk together.** A new desk talking to an old server records a part payment as paid in full. The first start builds a new index (`collections/byDate`) over the whole transaction history.
+
+## 9. Tests (developers)
 `npm test` in `hospital-reception-management-desktop` (server, run on Node 24 and on Electron's Node 20) and `npm test` in `interface`. After UI changes run `npm run sync:client` from the repo root.
 
 ## Automatic failure recovery (background, no screen)

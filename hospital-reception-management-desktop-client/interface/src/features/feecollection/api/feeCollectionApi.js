@@ -10,6 +10,16 @@ export const feeCollectionApi = {
     const response = await apiClient.post('transactions', payload);
     return response.data;
   },
+  // Record money received against a laboratory visit's outstanding balance. { amount, method, paymentRef, clientRequestId }
+  collect: async (id, payload) => {
+    const response = await apiClient.post(`transactions/${id}/collect`, payload);
+    return response.data;
+  },
+  // A laboratory visit by the receipt number on the slip, whichever account billed it.
+  findByReceipt: async (receipt) => {
+    const response = await apiClient.get(`transactions/outstanding?receipt=${encodeURIComponent(receipt)}`);
+    return response.data;
+  },
   // Reuse the transactions list for reprint / recent fees.
   getAll: async (page = 0, rows = 10, sortField = 'createdAt', sortOrder = -1, filter = '') => {
     const response = await apiClient.get(

@@ -15,8 +15,11 @@ const { createStockHistoryEntry } = require("./stockHistory.controller");
 const eventBus = require("../utils/eventBus");
 const rollup = require("../utils/rollup");
 const { appendAudit } = require("../utils/audit");
-const { syncOrderSafe, inactiveTestsSafe, attributePricingSafe } = require("../lm");
+const { syncOrderSafe, inactiveTestsSafe, attributePricingSafe, getServices: getLmServices } = require("../lm");
+const { reportBase, reportUrlFor } = require("../utils/reportUrl");
 const { normalizeReferral, ReferralError } = require("../utils/referral");
+const balance = require("../utils/balance");
+const { readCollections, collectorIdOf } = require("../utils/collections");
 
 /**
  * RAISE THE CLAIM for a visit a card scheme owes for (or that the patient fronted against an inactive
@@ -85,9 +88,18 @@ const voidClaimsFor = async (txn, user, reason) => {
 
 // Drop the affected day's precomputed rollup so reports recompute it fresh on next read (fire-and-forget).
 const invalidateRollup = (adminId, createdAt) => {
-  try { rollup.invalidateDay(adminId, rollup.localDay(createdAt)); } catch (e) { /* non-fatal */ }
+  let dropped = Promise.resolve();
+  try { dropped = Promise.resolve(rollup.invalidateDay(adminId, rollup.localDay(createdAt))).catch(() => {}); } catch (e) { /* non-fatal */ }
   try { countCache.clear(); } catch (e) { /* non-fatal */ }
   try { windowCache.clear(); } catch (e) { /* non-fatal */ }
+  return dropped;
+};
+
+/** Every day on which this visit has money: the visit's own day and the day of each later balance payment. */
+const invalidateMoneyDays = (txn) => {
+  const adminId = txn.adminId || txn.admin;
+  const stamps = [txn.createdAt, ...balance.collectionsOf(txn).map((c) => c.receivedAt)].filter(Boolean);
+  return Promise.all(stamps.map((at) => invalidateRollup(adminId, at)));
 };
 
 // Fee-only OPD transaction (government-hospital model, Phase 6). Replaces the pharmacy sale:
@@ -127,6 +139,9 @@ const createTransaction = async (req, res) => {
     mlcStation = "",
     mlcRef = "",
     isUnknown = false,
+    // Laboratory only: money received NOW, when less than the patient's share (0 = nothing yet). Absent = paid in
+    // full, as before. The bill itself is still priced here; this can only lower what was received, never the total.
+    amountPaid,
     // Idempotency key: one desk submission = one uuid, generated when the form session starts and
     // reused across retries of the SAME submission. It becomes the transaction _id, so the database
     // itself guarantees a retried/duplicated request can never record the fee twice.
@@ -279,6 +294,18 @@ const createTransaction = async (req, res) => {
     const testsTotal = tests.reduce((s, t) => s + (Number(t.price) || 0), 0);
     const settlement = priced.settlement;
 
+    // ---- BALANCE BILLING (laboratory). Checked before numbering, so a refused request consumes nothing.
+    let received = { amount: settlement.collected, partial: false };
+    if (category?.code === "laboratory") {
+      received = balance.parseAmountPaid(amountPaid, settlement.collected);
+      if (received.error) return res.status(400).json({ message: received.error, code: "INVALID_AMOUNT_PAID" });
+      // The claim ledger refunds an inactive-card patient on the understanding that they paid.
+      if (received.partial && recovery > 0) {
+        return res.status(400).json({ message: "An inactive Health Card visit must be paid in full.", code: "PART_PAYMENT_NOT_ALLOWED" });
+      }
+    }
+    const paidNow = received.partial ? received.amount : settlement.collected;
+
     // ---- NEAR-DUPLICATE GUARD (duplicate-charge protection, layer 2 of 2).
     // The idempotency key can't catch a second browser tab or a second desk re-submitting the same
     // visit — each generates its own key. But the same patient, at the same desk category, for the
@@ -341,15 +368,17 @@ const createTransaction = async (req, res) => {
       // never have to guess from a single payment method.
       // `recovery` is the slice of `collected` the patient only fronted because their card was not
       // active — it is NOT added to the total, and it is what the claim ledger will refund to them.
-      fee: { base, tests, discount, total, programme: settlement.programme, collected: settlement.collected, recovery },
+      fee: { base, tests, discount, total, programme: settlement.programme, collected: paidNow, recovery },
       subTotal: base + testsTotal,
       discount,
       grandTotal: total,
-      paidAmount: settlement.collected,
+      paidAmount: paidNow,
       paymentMethod: settlement.method,
-      paymentStatus: settlement.status,
+      paymentStatus: received.partial ? (paidNow > 0 ? "partial" : "unpaid") : settlement.status,
       // POS slip / transfer reference for a non-cash tender, so a payment can be traced back.
-      paymentRef: settlement.collected > 0 && settlement.method !== "cash" ? `${paymentRef || ""}`.trim() : "",
+      paymentRef: paidNow > 0 && settlement.method !== "cash" ? `${paymentRef || ""}`.trim() : "",
+      // Money still to come (see utils/balance). Only an unpaid or part-paid visit carries these fields.
+      ...(received.partial ? { balance: { patientDue: settlement.collected, settledStatus: settlement.status }, collections: [], collectedLater: 0 } : {}),
       // Health Card snapshot — kept whenever a scheme is billed OR the patient fronted the money for
       // an inactive card, because both cases owe the ledger a claim. `status` is what the desk found
       // on the card at the time, so a later reactivation cannot rewrite why this visit was priced so.
@@ -939,14 +968,14 @@ const voidTransaction = async (req, res) => {
     await syncOrderSafe(tx);   // Laboratory module: cancel (or flag) the LM order for a voided lab visit
     // The scheme is no longer owed for a visit that did not happen.
     await voidClaimsFor(tx, req.user, reason);
-    invalidateRollup(adminId, tx.createdAt);
+    await invalidateMoneyDays(tx);
     // Append-only audit trail — the on-document stamps say where the record stands; this says who
     // moved it, when, and from what.
     await appendAudit({
       adminId, user: req.user, action: "transaction.void",
       target: { type: "transaction", id: tx._id, ref: tx.receiptNumber || "" },
       reason,
-      before: { status: "paid", grandTotal: tx.grandTotal },
+      before: { status: "paid", grandTotal: tx.grandTotal, ...(balance.hasBalance(tx) ? { received: balance.receivedOf(tx) } : {}) },
       after: { status: "void" },
     });
     eventBus.broadcast("transactions");
@@ -1492,6 +1521,8 @@ const deleteTransaction = async (req, res) => {
 
     await dbTransactions.put(transaction);
     await syncOrderSafe(transaction);   // Laboratory module: cancel (or flag) the LM order for a deleted lab visit
+    await invalidateMoneyDays(transaction);
+    eventBus.broadcast("transactions");
     await appendAudit({
       adminId: transaction.adminId || transaction.admin,
       user: req.user,
@@ -1585,6 +1616,11 @@ const getTransactionsReport = async (req, res) => {
       );
     }
 
+    // Balances received in the window (whatever day the visit was), by who received them, under the same text filter.
+    const payments = (await readCollections(adminId, startMs, endMs))
+      .filter((c) => !createdBy || String(collectorIdOf(c)) === String(createdBy))
+      .filter((c) => !filter || [c.receiptNumber, c.patient_name, c.patient_phone, c.patient_ref, c.transactionId].some((v) => String(v || "").toLowerCase().includes(filter)));
+
     // ---- Sort ----
     transactions.sort((a, b) => {
       let aVal = (a?.[sortField] ?? "").toString().toLowerCase();
@@ -1674,6 +1710,11 @@ const getTransactionsReport = async (req, res) => {
       }
     }
 
+    // Money received on balances counts as paid in this window; sales stay the billed figures of the window's visits.
+    const totalCollections = payments.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+    totalPaidAmount += totalCollections;
+    const totalOutstanding = transactions.reduce((s, t) => s + balance.outstandingOf(t), 0);
+
     // ========== EXPENSES (filtered by date AND staff when provided) ==========
     const dailyExpenses = {};
     const amountOf = (doc) =>
@@ -1735,6 +1776,7 @@ const getTransactionsReport = async (req, res) => {
         txHit?.createdByUser?.name ||
         txHit?.createdByUser?.username ||
         staffNameFromExpenses ||
+        payments[0]?.receivedBy?.name ||
         null;
 
       // ---- apply daily expenses to dailySales buckets
@@ -1768,11 +1810,14 @@ const getTransactionsReport = async (req, res) => {
           totalRefundsCost,
           totalRefundsProfitAdjustment,
           totalExpenses,
+          totalCollections,
+          totalOutstanding,
           netSales: Math.max(0, totalGrandTotal - totalRefundsAmount),
           netProfit: Math.round(
             totalGrandTotal - totalRefundsProfitAdjustment - totalExpenses
           ),
         },
+        collections: payments,
         dailySales,
         // ✅ show NAME instead of id
         window: {
@@ -1829,11 +1874,14 @@ const getTransactionsReport = async (req, res) => {
           totalRefundsCost,
           totalRefundsProfitAdjustment,
           totalExpenses,
+          totalCollections,
+          totalOutstanding,
           netSales: Math.max(0, totalGrandTotal - totalRefundsAmount),
           netProfit: Math.round(
             totalGrandTotal - totalRefundsProfitAdjustment - totalExpenses
           ),
         },
+        collections: payments,
         dailySales,
         // no staff filter → no specific name
         window: { createdBy: null, startISO: start.toISOString(), endISO: end.toISOString() },
@@ -2071,6 +2119,137 @@ const calculateTransactionStatistics = async (req, res) => {
   }
 };
 
+// ---------------------------------------------------------------- Laboratory balances
+const COLLECT_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * POST /transactions/:id/collect — record money received against a lab visit's outstanding balance.
+ * Body: { amount, method?, paymentRef?, clientRequestId }
+ *
+ * The payment is appended to the visit in ONE document write (retried on a concurrent change), so two desks can never
+ * collect more than is owed, and the same submission sent twice is recorded once. Nothing taken at billing is touched.
+ */
+const collectBalance = async (req, res) => {
+  try {
+    const adminId = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const { amount, method = "cash", paymentRef = "", clientRequestId = "" } = req.body || {};
+    const key = `${clientRequestId}`.trim().toLowerCase();
+    if (!COLLECT_KEY_RE.test(key)) return res.status(400).json({ message: "A payment request id is required." });
+    if (typeof amount !== "number" || !Number.isFinite(amount) || balance.r2(amount) <= 0) {
+      return res.status(400).json({ message: "Enter the amount received.", code: "INVALID_AMOUNT" });
+    }
+    if (!isTenderMethod(method)) return res.status(400).json({ message: "Choose how the money was received." });
+    const money = balance.r2(amount);
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      let tx;
+      try { tx = await dbTransactions.get(req.params.id); }
+      catch (e) { if (e.status === 404) return res.status(404).json({ message: "Transaction not found." }); throw e; }
+      if ((tx.adminId || tx.admin) !== adminId) return res.status(404).json({ message: "Transaction not found." });
+      if (!balance.canHandleLabBilling(req.user, tx)) return res.status(403).json({ message: "You are not allowed to collect payment for this visit." });
+
+      const already = balance.collectionsOf(tx).find((c) => c.id === key);
+      if (already) {
+        if (balance.r2(already.amount) !== money) return res.status(409).json({ message: "This payment was already recorded with a different amount. Reload and check the balance.", code: "PAYMENT_KEY_REUSED" });
+        return res.status(200).json({ message: "Payment already recorded (duplicate request ignored)", transaction: tx, duplicate: true });
+      }
+      if (!balance.hasBalance(tx)) return res.status(400).json({ message: "This visit has no outstanding balance to collect.", code: "NO_BALANCE" });
+      if (tx.status !== "paid") return res.status(400).json({ message: "This fee was voided, deleted or refunded. No payment can be recorded.", code: "NOT_COLLECTABLE" });
+      const due = balance.outstandingOf(tx);
+      if (due <= 0) return res.status(400).json({ message: "Nothing is outstanding on this visit.", code: "NO_BALANCE" });
+      if (money > due) return res.status(400).json({ message: `Only ${due} is outstanding on this visit.`, code: "OVERPAYMENT", outstanding: due });
+
+      const now = new Date().toISOString();
+      const entry = {
+        id: key, amount: money, method,
+        ref: method !== "cash" ? `${paymentRef || ""}`.trim().slice(0, 100) : "",
+        receivedAt: now,
+        receivedBy: {
+          _id: req.user._id,
+          name: req.user.name || req.user.fullName || req.user.username || "",
+          username: req.user.username || req.user.email || "",
+          staffRole: req.user.role === "admin" ? null : (req.user.staffRole || "receptionist"),
+        },
+      };
+      const collections = [...balance.collectionsOf(tx), entry];
+      const updated = { ...tx, collections, collectedLater: balance.sumCollections(collections), updatedAt: now };
+      updated.paymentStatus = balance.outstandingOf(updated) > 0 ? "partial" : tx.balance.settledStatus || "paid";
+      try {
+        const put = await dbTransactions.put(updated);
+        if (put && put.rev) updated._rev = put.rev;
+      } catch (e) {
+        if (e.status === 409 || e.statusCode === 409) continue;      // changed under us: read again and re-check
+        throw e;
+      }
+      await appendAudit({
+        adminId, user: req.user, action: "transaction.collect",
+        target: { type: "transaction", id: updated._id, ref: updated.receiptNumber || "" },
+        before: { outstanding: due }, after: { outstanding: balance.outstandingOf(updated) },
+        meta: { amount: money, method },
+      });
+      // The payment's own day gains the money; the visit's day shows less outstanding.
+      await invalidateMoneyDays(updated);
+      eventBus.broadcast("transactions");
+      return res.status(200).json({ message: "Payment recorded", transaction: updated });
+    }
+    return res.status(409).json({ message: "The visit changed while saving. Please try again." });
+  } catch (err) {
+    logError("TRANSACTION CONTROLLER - COLLECT: ", err.message);
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+/**
+ * GET /transactions/outstanding?receipt=T-12-2026 — find a visit by its receipt number to collect its balance, whichever
+ * desk account billed it (the ledger and its search show a receptionist only their own collections).
+ */
+const findByReceipt = async (req, res) => {
+  try {
+    const adminId = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const receipt = `${req.query.receipt || ""}`.trim().toLowerCase();
+    if (receipt.length < 3) return res.status(400).json({ message: "Enter the receipt number printed on the slip." });
+    const resp = await dbTransactions.query("transactions/facets", {
+      startkey: [adminId, `r:${receipt}`], endkey: [adminId, `r:${receipt}`, {}], reduce: false, include_docs: true,
+    });
+    const transactions = resp.rows
+      .map((r) => r.doc)
+      .filter(Boolean)
+      .filter((t) => balance.canHandleLabBilling(req.user, t) && (t.category?.code === "laboratory" || (t.fee?.tests || []).length > 0));
+    return res.status(200).json({ transactions });
+  } catch (err) {
+    logError("TRANSACTION CONTROLLER - FIND BY RECEIPT: ", err.message);
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+/**
+ * GET /transactions/:id/report-link — the link printed as a QR code on a laboratory receipt. Only for the people who
+ * handle that receipt (utils/balance · canHandleLabBilling). The link identifies the order; it grants nothing by itself:
+ * payment and release are checked on every download.
+ */
+const getReportLink = async (req, res) => {
+  try {
+    const adminId = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    let tx;
+    try { tx = await dbTransactions.get(req.params.id); }
+    catch (e) { if (e.status === 404) return res.status(404).json({ message: "Transaction not found." }); throw e; }
+    if ((tx.adminId || tx.admin) !== adminId) return res.status(404).json({ message: "Transaction not found." });
+    if (!(tx.category?.code === "laboratory" || (tx.fee?.tests || []).length > 0)) return res.status(400).json({ message: "Only laboratory receipts carry a report link." });
+    if (!balance.canHandleLabBilling(req.user, tx)) return res.status(403).json({ message: "You are not allowed to print this report link." });
+
+    const lm = getLmServices();
+    if (!lm || !lm.reportLinks) return res.status(503).json({ message: "The laboratory module is not available." });
+    const settings = await dbSettings.query("settings/byUserId", { key: adminId, include_docs: true });
+    const { base, source } = reportBase({ configured: settings.rows[0]?.doc?.reportBaseUrl });
+    if (!base) return res.status(503).json({ message: "This computer has no network address yet. Set the report link web address." });
+    const token = await lm.reportLinks.tokenFor({ hospitalId: adminId, txId: tx._id });
+    return res.status(200).json({ url: reportUrlFor(base, tx._id, token), source });
+  } catch (err) {
+    logError("TRANSACTION CONTROLLER - REPORT LINK: ", err.message);
+    return res.status(500).json({ message: "Could not create the report link." });
+  }
+};
+
 /**
  * Mark a collection as RECEIVED / handed over to the patient (after the receipt is printed and the
  * reception clicks Done). Records handedOver + who + when on the transaction.
@@ -2171,6 +2350,9 @@ module.exports = {
   deleteTransaction,
   calculateTransactionStatistics,
   markReceived,
+  collectBalance,
+  findByReceipt,
+  getReportLink,
   voidTransaction,
   getQueue,
   updateQueueStatus,

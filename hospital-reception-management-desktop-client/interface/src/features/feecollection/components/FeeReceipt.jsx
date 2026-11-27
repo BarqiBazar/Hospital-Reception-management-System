@@ -1,6 +1,9 @@
 import { useSettings } from "@/hooks/useSettings";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 import { testLabel } from "@/utils/testLabel";
+import { paymentSummary, PAYMENT_LABELS as STATUS_LABELS } from "@/utils/paymentSummary";
+import { ReportQr } from "@/components/common/ReportQr";
+import { labQrMode } from "@/utils/labReceiptQr";
 
 const pkr = (n) =>
   new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
@@ -38,7 +41,10 @@ export const FeeReceipt = ({ transaction, settings: settingsOverride }) => {
   const subtotal = items.reduce((s, i) => s + i.amount, 0);
   const discount = Number(fee.discount) || 0;
   const total = Number(fee.total ?? t.grandTotal ?? subtotal);
-  const paid = Number(t.paidAmount ?? total);
+  // A laboratory fee billed unpaid or part paid shows everything received so far and what is still owed.
+  const summary = t.balance ? paymentSummary(t) : null;
+  const paid = summary ? summary.amountPaid : Number(t.paidAmount ?? total);
+  const remaining = summary ? summary.outstanding : 0;
 
   const dateStr = created.toLocaleString("en-PK", { day: "numeric", month: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
 
@@ -124,14 +130,23 @@ export const FeeReceipt = ({ transaction, settings: settingsOverride }) => {
             <td style={{ ...sumTd, fontWeight: 600 }}>PAID</td>
             <td style={{ ...sumTd, textAlign: "right", fontWeight: 600 }}>{pkr(paid)}</td>
           </tr>
+          {remaining > 0 ? (
+            <tr>
+              <td style={{ ...sumTd, fontWeight: 800 }}>REMAINING</td>
+              <td style={{ ...sumTd, textAlign: "right", fontWeight: 800 }}>{pkr(remaining)}</td>
+            </tr>
+          ) : null}
         </tbody>
       </table>
 
       <div style={{ fontSize: 10.5, marginTop: 6, textAlign: "center" }}>
         Payment: <b>{PAYMENT_LABELS[t.paymentMethod] || t.paymentMethod || "Cash"}</b> &nbsp;·&nbsp;
-        Status: <b style={{ textTransform: "uppercase" }}>{t.paymentStatus || "paid"}</b>
+        Status: <b style={{ textTransform: "uppercase" }}>{summary ? STATUS_LABELS[summary.status] : t.paymentStatus || "paid"}</b>
       </div>
       <div style={{ fontSize: 10, textAlign: "center" }}>Received by: {t.createdByUser?.name || "—"}</div>
+
+      {/* Laboratory only, and only when the Super Admin chose the report code: this receipt never carried a patient ID code. */}
+      {t._reportUrl && labQrMode(settings) === "report" ? <ReportQr url={t._reportUrl} size={128} fontSize={10} style={{ marginTop: 8 }} /> : null}
 
       <div style={rule("dashed")} />
 
