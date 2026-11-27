@@ -13,9 +13,11 @@
  * NOT PART OF THE PRINTED REPORT (by decision of the hospital): the order / token / dates block, the sample details, the manual-approval
  * notice and the "result entered by / at" lines. Those facts stay in the database (the order, the sample, the result version and the
  * approval record) and in the screens; the report simply does not draw them. The approved / NOT APPROVED status label stays.
+ * (The QR code in the corner carries the report's date as data; it adds no printed text.)
  */
 const { flagOf } = require("../results/validator");
 const { unwrapBrackets } = require("../common/text");
+const { HOSPITAL_LINE } = require("./letterhead");
 
 const utc = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`; };
 const cap = (s) => (typeof s === "string" && s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -57,16 +59,26 @@ const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fi
     }
   }
 
+  const hospitalName = unwrapBrackets(settings.hospitalName);
+  const patientName = p.name || "Walk-in"; const patientId = p.patientRef || "";
+  const statusLabel = demo ? "DEMO - sample report, not a real report" : approved ? "Approved" : "NOT APPROVED - preliminary";
+
   return {
     title: "LABORATORY REPORT",
     reportRef, generatedAt, approved,
     demo,
-    statusLabel: demo ? "DEMO - sample report, not a real report" : approved ? "Approved" : "NOT APPROVED - preliminary",
+    statusLabel,
+    // What the report's QR code says (reportQr.js). The date is the approval date (the submission date before approval), so
+    // every copy of one report, stored or reprinted in another design, carries the same date.
+    qr: {
+      hospitalName: hospitalName || HOSPITAL_LINE, reportId: reportRef, patientId, patientName, testName: test.name,
+      reportDate: (approval && approval.at) || version.submittedAt || generatedAt, status: statusLabel,
+    },
     corrected: version.version > 1 ? `Corrected report - version ${version.version} replaces version ${version.previousVersion}.${version.reason ? ` Reason: ${version.reason}` : ""}` : "",
     // Configured header texts only: placeholder brackets are removed; clinical content is never touched.
-    hospital: { hospitalName: unwrapBrackets(settings.hospitalName), labName: unwrapBrackets(settings.labName), address: unwrapBrackets(settings.address), phone: unwrapBrackets(settings.phone), email: unwrapBrackets(settings.email), footerNote: unwrapBrackets(settings.footerNote) },
+    hospital: { hospitalName, labName: unwrapBrackets(settings.labName), address: unwrapBrackets(settings.address), phone: unwrapBrackets(settings.phone), email: unwrapBrackets(settings.email), footerNote: unwrapBrackets(settings.footerNote) },
     patient: [
-      ["Patient", p.name || "Walk-in"], ["Patient ID", p.patientRef || ""],
+      ["Patient", patientName], ["Patient ID", patientId],
       ["Age", basis.age !== null && basis.age !== undefined && basis.age !== "" ? `${basis.age} years` : ""], ["Gender", cap(basis.gender || "")],
       ["Father/Husband", p.fatherHusbandName || ""], ["Department", order.deskName || ""],
     ],

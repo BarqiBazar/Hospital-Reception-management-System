@@ -108,6 +108,8 @@ const createPdfBuilder = ({ title = "Report", footer = "", subject = "", created
   /** Absolute drawing on a given page (PDF coordinates, origin bottom-left). Used by headers, footers and layouts. */
   const canvasFor = (ops) => ({
     fillRect: (x, yy, w, h, fill, stroke, weight = 0.6) => ops.push(`${fill ? `${rgb(fill)} rg ` : ""}${stroke ? `${rgb(stroke)} RG ${num(weight)} w ` : ""}${num(x)} ${num(yy)} ${num(w)} ${num(h)} re ${fill && stroke ? "B" : fill ? "f" : "S"} 0 g 0 G`),
+    /** Many [x, y, w, h] rectangles filled in one operation (the squares of a QR code). */
+    fillRects: (rects, color = [0, 0, 0]) => { if (rects.length) ops.push(`${rgb(color)} rg ${rects.map((r) => `${r.map(num).join(" ")} re`).join(" ")} f 0 g`); },
     line: (x1, y1, x2, y2, color = [0.6, 0.6, 0.6], weight = 0.6) => ops.push(`${rgb(color)} RG ${num(weight)} w ${num(x1)} ${num(y1)} m ${num(x2)} ${num(y2)} l S 0 G`),
     text: (t, { x, y: yy, size = 9, bold = false, color = null, align = "left", width = 0 } = {}) => {
       const c = clean(t); const w = widthOf(c, size, bold);

@@ -1757,3 +1757,8 @@ User: the four old tests (Dengue NS1, Malaria ICT, Widal, Thyroid Profile) were 
 - Supersedes the Hospital / Doctor toggles of 2026-11-21: External Hospital now shows three optional boxes at once; all blank is accepted. New `referredBy.referralId` (max 60, external records only). Internal and Walk-in / Self unchanged.
 - User chose: the ID shows wherever the referral shows (screens, text filter, A4/A5, token, raw receipt text).
 - The test failures noted above were this change half done. Finished: server 755/756 (only the phase6 midnight test; 8/8 with TZ=UTC), interface 204/204, check:sync clean, live isolated run 31/31 (`_live-test/t_ref3_ui.js`). The server app must be restarted to load it (an old server drops the ID and refuses an all-blank external referral). Nothing committed.
+
+## 2026-11-27 - QR code on every laboratory report PDF
+- Request: offline QR on the report holding hospital, report ID, patient ID, patient name, test, report date, approval status. No website. `server/lm/reports/reportQr.js`, first drawn beside the signature line, then moved the same day (user screenshot) to the top right of page 1 beside the title; `qrcode@1.5.4` added to `server/package.json`.
+- Report date = approval date (submission date before approval), so every copy matches. Already released PDFs are immutable and have no code.
+- Verified after the move: server 760/760; 1800 reports compared with the original code (same words; ordinary Classic/Premium identical apart from the code; Corporate 2 and Clinical 8 of 360 gain a page); 96/96 rendered-page decodes at 150/200/300 dpi plus 5 watermarked samples; Electron's Node loads the library. NOT done: real printout, real Android / iPhone scan (iPhone plain-text display unconfirmed).

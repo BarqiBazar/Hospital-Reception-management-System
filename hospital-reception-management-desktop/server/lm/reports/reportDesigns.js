@@ -13,6 +13,7 @@
  *   blue-clinical   dense: one compact information block, small type, tinted flagged rows, slim footer bar
  */
 const { createLetterhead, GOVT_LINE, HOSPITAL_LINE } = require("./letterhead");
+const { drawReportQr, SIZE: QR_SIZE } = require("./reportQr");
 
 const BLUE = [0.10, 0.32, 0.62];
 const NAVY = [0.04, 0.15, 0.35];
@@ -72,18 +73,36 @@ const grid = (b, pairs, { cols = 2, size = 9, labelW = 90, caption = false, pane
 
 const paragraph = (b, t, opts = {}) => b.text(t, { size: 8.5, gap: 4, ...opts });
 
-/** Hospital / laboratory identity below the letterhead (first page): from the existing report settings. */
-const infoBlock = (b, m, { color = null } = {}) => {
-  const h = m.hospital;
-  // the hospital name is the big letterhead line (system configuration); only the laboratory name and contact are repeated here
-  if (h.labName) b.text(h.labName, { size: 11, bold: true, align: "center", gap: 1, color });
-  const contact = [h.address, h.phone ? `Tel: ${h.phone}` : "", h.email ? `Email: ${h.email}` : ""].filter(Boolean).join("   |   ");
-  if (contact) b.text(contact, { size: 8.5, align: "center", gap: 1 });
+/**
+ * The report's QR code: top-right of the FIRST page, under the design's divider, beside the title block.
+ *   centred  text options for centred lines beside it (the same room is kept free on both sides, so they stay centred)
+ *   beside   the width that is left of the code, for left / right aligned content beside it
+ *   clear()  full-width content (headings, panels, tables) starts below the code; a design whose next block is a filled
+ *            strip or panel asks for a wider gap, so the code keeps clean paper around it
+ */
+const qrCorner = (b, m) => {
+  const top = b.pos();
+  drawReportQr(b.canvas(), m.qr, { right: b.margin + b.contentWidth, top: top - 4 });
+  const side = QR_SIZE + 8;
+  return {
+    centred: { x0: b.margin + side, width: b.contentWidth - 2 * side },
+    beside: b.contentWidth - side,
+    clear: (gap = 5) => b.setPos(Math.min(b.pos(), top - QR_SIZE - gap)),
+  };
 };
 
-const banner = (b, m, { showApproved = true } = {}) => {
-  if (showApproved || !m.approved) b.text(m.approved ? m.statusLabel : `${m.statusLabel}. Manual approval is not recorded. Not for clinical use.`, { size: 9, bold: true, align: "center", gap: 3, color: m.approved ? BLUE : RED });
-  if (m.corrected) b.text(m.corrected, { size: 9, bold: true, align: "center", gap: 4 });
+/** Hospital / laboratory identity below the letterhead (first page): from the existing report settings. */
+const infoBlock = (b, m, { color = null, within = {} } = {}) => {
+  const h = m.hospital;
+  // the hospital name is the big letterhead line (system configuration); only the laboratory name and contact are repeated here
+  if (h.labName) b.text(h.labName, { size: 11, bold: true, align: "center", gap: 1, color, ...within });
+  const contact = [h.address, h.phone ? `Tel: ${h.phone}` : "", h.email ? `Email: ${h.email}` : ""].filter(Boolean).join("   |   ");
+  if (contact) b.text(contact, { size: 8.5, align: "center", gap: 1, ...within });
+};
+
+const banner = (b, m, { showApproved = true, within = {} } = {}) => {
+  if (showApproved || !m.approved) b.text(m.approved ? m.statusLabel : `${m.statusLabel}. Manual approval is not recorded. Not for clinical use.`, { size: 9, bold: true, align: "center", gap: 3, color: m.approved ? BLUE : RED, ...within });
+  if (m.corrected) b.text(m.corrected, { size: 9, bold: true, align: "center", gap: 4, ...within });
 };
 
 const COLUMNS = [{ title: "Parameter", width: 0.27 }, { title: "Result", width: 0.19 }, { title: "Unit", width: 0.11 }, { title: "Reference range", width: 0.26 }, { title: "Flag", width: 0.17 }];
@@ -172,10 +191,12 @@ const DESIGNS = [
     footerHeight: 28,
     render(b, m) {
       b.rule({ color: BLUE, weight: 2.5, gap: 4 });
-      infoBlock(b, m); b.space(2);
-      b.text(m.title, { size: 14, bold: true, align: "center", gap: 3, color: BLUE });
-      banner(b, m);
-      b.text(`Report no.: ${m.reportRef}`, { size: 8.5, bold: true, align: "center", gap: 5, color: GREY });
+      const qr = qrCorner(b, m);
+      infoBlock(b, m, { within: qr.centred }); b.space(2);
+      b.text(m.title, { size: 14, bold: true, align: "center", gap: 3, color: BLUE, ...qr.centred });
+      banner(b, m, { within: qr.centred });
+      b.text(`Report no.: ${m.reportRef}`, { size: 8.5, bold: true, align: "center", gap: 5, color: GREY, ...qr.centred });
+      qr.clear();
       heading(b, "classic", "Patient Information");
       grid(b, m.patient, { cols: 2, panel: { stroke: BLUE } });
       heading(b, "classic", `Test Results - ${m.test.name}`);
@@ -190,14 +211,16 @@ const DESIGNS = [
     footerHeight: 24,
     render(b, m) {
       b.rule({ color: MID, weight: 0.8, gap: 4 });
-      infoBlock(b, m, { color: BLUE }); b.space(4);
+      const qr = qrCorner(b, m);
+      infoBlock(b, m, { color: BLUE, within: qr.centred }); b.space(4);
       const c = b.canvas(); const y = b.pos();
       c.text("Laboratory Report", { x: b.margin, y: y - 18, size: 20, bold: true, color: BLUE });
-      c.text(m.reportRef, { x: b.margin, y: y - 10, size: 9, bold: true, color: NAVY, align: "right", width: b.contentWidth });
-      c.text(m.statusLabel, { x: b.margin, y: y - 22, size: 8, bold: true, color: m.approved ? BLUE : RED, align: "right", width: b.contentWidth });
+      c.text(m.reportRef, { x: b.margin, y: y - 10, size: 9, bold: true, color: NAVY, align: "right", width: qr.beside });
+      c.text(m.statusLabel, { x: b.margin, y: y - 22, size: 8, bold: true, color: m.approved ? BLUE : RED, align: "right", width: qr.beside });
       b.setPos(y - 34);
-      if (m.corrected) b.text(m.corrected, { size: 9, bold: true, gap: 4 });
-      if (!m.approved) b.text("Manual approval is not recorded. Not for clinical use.", { size: 9, bold: true, gap: 4, color: RED });
+      if (m.corrected) b.text(m.corrected, { size: 9, bold: true, gap: 4, width: qr.beside });
+      if (!m.approved) b.text("Manual approval is not recorded. Not for clinical use.", { size: 9, bold: true, gap: 4, color: RED, width: qr.beside });
+      qr.clear();
       heading(b, "modern", "Patient");
       grid(b, m.patient, { cols: 3, caption: true, size: 9.5 });
       heading(b, "modern", m.test.name);
@@ -212,14 +235,17 @@ const DESIGNS = [
     footerHeight: 28,
     render(b, m) {
       b.rule({ color: NAVY, weight: 4, gap: 4 });
-      infoBlock(b, m, { color: NAVY }); b.space(2);
+      const qr = qrCorner(b, m);
+      infoBlock(b, m, { color: NAVY, within: qr.centred }); b.space(2);
       b.need(46);
-      const c = b.canvas(); const y = b.pos(); const w = b.contentWidth;
+      const c = b.canvas(); const y = b.pos(); const w = qr.beside;
       c.fillRect(b.margin, y - 22, w, 22, NAVY);
       c.text(m.title, { x: b.margin + 8, y: y - 15, size: 11, bold: true, color: WHITE });
-      c.text(`Report ${m.reportRef}    |    ${m.statusLabel}`, { x: b.margin, y: y - 15, size: 8.5, bold: true, color: WHITE, align: "right", width: w - 8 });
+      c.text(`Report ${m.reportRef}`, { x: b.margin, y: y - 9.5, size: 8, bold: true, color: WHITE, align: "right", width: w - 8 });
+      c.text(m.statusLabel, { x: b.margin, y: y - 18.5, size: 8, bold: true, color: WHITE, align: "right", width: w - 8 });
       b.setPos(y - 28);
-      banner(b, m, { showApproved: false });
+      banner(b, m, { showApproved: false, within: qr.centred });
+      qr.clear(9);
       heading(b, "corporate", "Patient information");
       grid(b, m.patient, { cols: 2, panel: { fill: LIGHT } });
       heading(b, "corporate", `Laboratory results - ${m.test.name}`);
@@ -234,12 +260,14 @@ const DESIGNS = [
     footerHeight: 28,
     render(b, m) {
       b.rule({ color: NAVY, weight: 2.2, gap: 3 }); b.rule({ color: MID, weight: 0.6, gap: 1 });
-      infoBlock(b, m, { color: NAVY }); b.space(4);
-      b.text(m.title, { size: 15, bold: true, align: "center", gap: 1, color: NAVY });
-      b.text(`${m.reportRef}   |   ${m.statusLabel}`, { size: 8.5, align: "center", gap: 3, color: m.approved ? GREY : RED });
-      if (m.corrected) b.text(m.corrected, { size: 9, bold: true, align: "center", gap: 3 });
-      if (!m.approved) b.text("Manual approval is not recorded. Not for clinical use.", { size: 9, bold: true, align: "center", gap: 3, color: RED });
+      const qr = qrCorner(b, m);
+      infoBlock(b, m, { color: NAVY, within: qr.centred }); b.space(4);
+      b.text(m.title, { size: 15, bold: true, align: "center", gap: 1, color: NAVY, ...qr.centred });
+      b.text(`${m.reportRef}   |   ${m.statusLabel}`, { size: 8.5, align: "center", gap: 3, color: m.approved ? GREY : RED, ...qr.centred });
+      if (m.corrected) b.text(m.corrected, { size: 9, bold: true, align: "center", gap: 3, ...qr.centred });
+      if (!m.approved) b.text("Manual approval is not recorded. Not for clinical use.", { size: 9, bold: true, align: "center", gap: 3, color: RED, ...qr.centred });
       b.space(4);
+      qr.clear();
       heading(b, "premium", "Patient");
       grid(b, m.patient, { cols: 2, panel: { stroke: MID, accent: NAVY }, size: 9.5 });
       heading(b, "premium", m.test.name);
@@ -254,13 +282,15 @@ const DESIGNS = [
     footerHeight: 28,
     render(b, m) {
       b.rule({ color: BLUE, weight: 1.2, gap: 3 });
-      infoBlock(b, m); b.space(1);
+      const qr = qrCorner(b, m);
+      infoBlock(b, m, { within: qr.centred }); b.space(1);
       const c = b.canvas(); const y = b.pos();
       c.text(m.title, { x: b.margin, y: y - 11, size: 11, bold: true, color: NAVY });
-      c.text(m.statusLabel, { x: b.margin, y: y - 11, size: 8.5, bold: true, color: m.approved ? BLUE : RED, align: "right", width: b.contentWidth });
+      c.text(m.statusLabel, { x: b.margin, y: y - 11, size: 8.5, bold: true, color: m.approved ? BLUE : RED, align: "right", width: qr.beside });
       b.setPos(y - 17);
-      if (m.corrected) b.text(m.corrected, { size: 8.5, bold: true, gap: 2 });
-      if (!m.approved) b.text("Manual approval is not recorded. Not for clinical use.", { size: 8.5, bold: true, gap: 2, color: RED });
+      if (m.corrected) b.text(m.corrected, { size: 8.5, bold: true, gap: 2, width: qr.beside });
+      if (!m.approved) b.text("Manual approval is not recorded. Not for clinical use.", { size: 8.5, bold: true, gap: 2, color: RED, width: qr.beside });
+      qr.clear(9);
       grid(b, [...m.patient, ["Report no.", m.reportRef]], { cols: 4, size: 8, labelW: 0, caption: true, panel: { fill: LIGHT }, pad: 4, gap: 6, labelColor: NAVY });
       heading(b, "clinical", m.test.name);
       b.table({ columns: COLUMNS, rows: tableRows(m, { tint: true }), size: 8.5, style: { headerFill: MID, headerText: NAVY, sectionFill: LIGHT, sectionText: NAVY, rowLine: [0.88, 0.9, 0.95], pad: 3 } });

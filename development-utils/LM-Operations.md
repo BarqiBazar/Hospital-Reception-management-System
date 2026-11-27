@@ -67,6 +67,15 @@ The older long form `/r/<order>/<token>` is still accepted (and used for a visit
 
 **Several server PCs.** Laboratory results and PDFs exist only on the PC where the technician works: set the web address to that PC (or its tunnel).
 
+### QR code printed on the report itself
+
+Every new laboratory report PDF has a QR code at the top right of its first page, beside the title. This is **not** the receipt's download link: it holds a short text (hospital, report ID, patient ID, patient name, test, report date, status) that a phone shows **without internet**. Nothing needs setting up.
+
+- It is a copy of what the paper says, **not proof that a report is genuine** (anyone can make a QR code), and a printed code does not change if the report is corrected later. To check a report, look it up in the system by its report ID.
+- Reports **released before this feature keep their stored file** and have no code.
+- Phones differ in how they show plain text (some iPhones may offer only *Search* or *Copy*). **Test a printed report with the phones you expect**, in aeroplane mode.
+- The built-in PDF fonts print non-Latin names as `?`; the QR code holds them correctly.
+
 ## 8. Laboratory balances (unpaid and part-paid fees)
 
 - At billing, **Received now** (laboratory desk only) may be less than the patient's share, or 0 (**Pay later**). Not for an inactive Health Card (it must be paid in full, because the claim later refunds it).
