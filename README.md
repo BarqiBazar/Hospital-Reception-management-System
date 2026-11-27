@@ -120,7 +120,8 @@ cd hospital-reception-management-desktop
 npm install
 cd server && npm install && cd ..
 cd interface && npm install && cd ..
-cp server/.env.example server/.env      # then edit — set a strong JWT_SECRET, PORT=8100
+cp server/.env.example server/.env      # then edit as needed; leave JWT_SECRET blank (the app makes its own)
+# On an installed app the .env belongs in the data folder, see development-utils/Auto-Update.md
 npm run build-interface
 npm run start                           # launches Electron; API + DB start in-process on :8100
 npm test                                # run the test suite

@@ -1,7 +1,7 @@
 {
   "name": "hospital-reception-management-system",
-  "version": "1.0.0",
-  "description": "Hospital Reception Management System \u2014 patient registration, appointments, fee collection, receipts, doctor scheduling, and reporting.",
+  "version": "1.1.0",
+  "description": "Hospital Reception Management System — patient registration, appointments, fee collection, receipts, doctor scheduling, and reporting.",
   "main": "main.js",
   "scripts": {
     "test": "node --test \"server/test/**/*.test.js\"",
@@ -9,7 +9,6 @@
     "start": "electron .",
     "pack": "electron-builder --dir",
     "dist": "npm run preflight && electron-builder build --win --publish never",
-    "dist:prod": "node scripts/build-installer.js prod",
     "dist:mac": "electron-builder build --mac --publish never",
     "dist:linux": "electron-builder build --linux --publish never",
     "dist:signed": "powershell -ExecutionPolicy Bypass -File scripts/dist-signed.ps1",
@@ -18,9 +17,9 @@
     "preflight": "node scripts/preflight.js"
   },
   "build": {
-    "appId": "com.logicexer.hospitalreceptionmanagementsystem",
+    "appId": "com.doonkhav.hrms.production",
     "productName": "Hospital Reception Management System",
-    "copyright": "Copyright \u00a9 2026 DoonKhav Technologies, Islamabad",
+    "copyright": "Copyright © 2026 DoonKhav Technologies, Islamabad",
     "directories": {
       "output": "dist"
     },
@@ -40,7 +39,13 @@
       "rawPrint.js",
       "server/**/*",
       "!server/undefined/**/*",
-      "interface/dist/**/*"
+      "interface/dist/**/*",
+      "!server/.env",
+      "!server/.env.*",
+      "!server/system-config.json",
+      "!interface/.env",
+      "!dist/**/*",
+      "!dist-*/**/*"
     ],
     "extraResources": [
       {
@@ -48,18 +53,16 @@
         "to": "app/server",
         "filter": [
           "**/*",
-          "!undefined/**/*"
+          "!undefined/**/*",
+          "!**/.env",
+          "!**/.env.*",
+          "!system-config.json"
         ]
-      },
-      {
-        "from": "server/.env",
-        "to": "app/server/.env"
       }
     ],
     "win": {
       "target": [
-        "nsis",
-        "zip"
+        "nsis"
       ],
       "icon": "./assets/icon.ico",
       "signAndEditExecutable": false,
@@ -87,7 +90,8 @@
         "deb"
       ],
       "icon": "./assets/logo.png",
-      "category": "Office"
+      "category": "Office",
+      "maintainer": "DoonKhav Technologies <noreply@doonkhav.com>"
     },
     "nsis": {
       "oneClick": false,
@@ -95,7 +99,24 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Hospital Reception Management System",
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "HRMS-Server-Setup-${version}.exe",
+      "include": "installers/installer.nsh"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "http://127.0.0.1:8100/updates"
+      }
+    ],
+    "appImage": {
+      "artifactName": "HRMS-Server.AppImage"
+    },
+    "deb": {
+      "artifactName": "HRMS-Server-${version}.deb",
+      "fpm": [
+        "--before-install=installers/linux-preinstall.sh"
+      ]
     }
   },
   "keywords": [],
@@ -115,7 +136,7 @@
     "electron-is-dev": "^3.0.1",
     "electron-pos-printer": "^1.2.0",
     "electron-store": "^10.0.0",
-    "electron-updater": "^6.3.9",
+    "electron-updater": "6.6.2",
     "express": "^4.21.1",
     "http": "^0.0.1-security",
     "json2csv": "^6.0.0-alpha.2",

@@ -37,4 +37,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     discoverServer: () => ipcRenderer.invoke("discover-server"),
     discoverServers: () => ipcRenderer.invoke("discover-servers"),
     openExternal: (url) => ipcRenderer.invoke("open-external", url),
+    appVersion: () => ipcRenderer.invoke("get-app-version"),
+    deskUpdates: {
+        state: () => ipcRenderer.invoke("updates:state"),
+        look: () => ipcRenderer.invoke("updates:look"),
+        install: () => ipcRenderer.invoke("updates:install"),
+    },
 });

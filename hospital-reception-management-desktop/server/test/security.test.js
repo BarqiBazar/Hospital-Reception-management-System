@@ -17,6 +17,18 @@ test("jwtSecretStrength accepts a strong secret", () => {
   assert.equal(security.jwtSecretStrength(require("crypto").randomBytes(48).toString("hex")).ok, true);
 });
 
+test("template text is not a secret, however long it is", () => {
+  for (const s of ["change-me-to-a-long-random-secret-at-least-32-chars", "CHANGEME-CHANGEME-CHANGEME-CHANGEME", "please_change_me_before_using_this_value"]) {
+    assert.deepEqual(security.jwtSecretStrength(s), { ok: false, reason: "well-known" }, s);
+  }
+});
+
+test("the shipped .env.example carries no sign-in secret", () => {
+  const text = require("fs").readFileSync(require("path").join(__dirname, "..", ".env.example"), "utf8");
+  const line = text.split(/\r?\n/).find((l) => l.startsWith("JWT_SECRET="));
+  assert.equal(line, "JWT_SECRET=");
+});
+
 test("pruneWindow keeps only timestamps inside the window", () => {
   const now = 1_000_000;
   const win = 10_000;

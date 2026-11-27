@@ -8,7 +8,8 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 
-const CONFIG_PATH = path.join(__dirname, "..", "system-config.json");
+// In the data folder, so an update cannot remove the blocked-device list or the sync address (utils/settingsFiles).
+const CONFIG_PATH = path.join(require("./paths").appDataBase, "system-config.json");
 
 let config = { cloudSyncUrl: "", blockedDevices: [] };
 try {

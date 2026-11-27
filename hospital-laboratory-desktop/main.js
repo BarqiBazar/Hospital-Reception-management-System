@@ -7,13 +7,14 @@
  * therefore stays on the HMS Server PC, permissions are enforced by that server, and the Laboratory module's backup
  * covers it.
  *
- * This shell deliberately has no runtime dependency: sign-in data and the server address are small JSON files in the
- * app's own user-data folder.
+ * Sign-in data and the server address are small JSON files in the app's own user-data folder. The one runtime
+ * dependency is the updater (updater/, copied from shared/updater).
  */
 const { app, BrowserWindow, screen, ipcMain, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const http = require("http");
+const { registerDeskUpdates } = require("./updater/desk");
 
 const DEV_SERVER_URL = process.env.LAB_DEV_SERVER_URL || "";   // optional: the Vite dev server of the lab entry
 const SERVER_PORT = 8100;
@@ -82,6 +83,16 @@ ipcMain.handle("get-log-path", () => path.join(dataDir(), "logs"));
 ipcMain.handle("open-external", async (_e, url) => {
   try { const u = new URL(String(url)); if (u.protocol === "https:" || u.protocol === "http:") { await shell.openExternal(u.toString()); return true; } } catch (e) { /* ignore */ }
   return false;
+});
+
+// ---- updates: fetched from the server PC, installed from the sign-in screen ----------------------------------------
+registerDeskUpdates({
+  appName: "lab",
+  packageName: "hospital-laboratory-desktop",
+  electronApp: app,
+  ipcMain,
+  getServerUrl: () => (readJson("server.json", {}) || {}).url || "",
+  log: (message) => log("info", message),
 });
 
 // ---- window -------------------------------------------------------------------------------------------------------

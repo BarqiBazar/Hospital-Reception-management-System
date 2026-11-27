@@ -12,6 +12,7 @@ import { SyncStatus } from "./SyncStatus";
 import { EnvSelector } from "./EnvSelector";
 import { ReadinessPanel } from "./ReadinessPanel";
 import { DevicesPanel } from "./DevicesPanel";
+import { UpdatesPanel } from "@/features/updates/components/UpdatesPanel";
 import { LabBackupStatus } from "@/features/lm/components/LabBackupStatus";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
@@ -26,6 +27,9 @@ const SECTIONS = [
   // "Printer" intentionally absent: printing is configured in ONE place — Hospital Configuration →
   // Printing — so two menus can never disagree about the same settings.
   { key: "devices", label: "Devices & Access", icon: "pi pi-desktop", hint: "LAN monitor" },
+  // Only the server app can update the system: it is the one computer that reaches the update website.
+  ...(typeof window !== "undefined" && window.electronAPI?.stationUpdates
+    ? [{ key: "updates", label: "Updates", icon: "pi pi-download", hint: "New versions" }] : []),
 ];
 
 export const SystemAdmin = () => {
@@ -242,6 +246,7 @@ export const SystemAdmin = () => {
           )}
 
           {active === "devices" && <DevicesPanel />}
+          {active === "updates" && <UpdatesPanel />}
         </div>
       </div>
     </div>

@@ -12,6 +12,7 @@ const http = require("http");
 const net = require("net");
 const { logInfo, logError, getLogPath } = require("./logger");
 const { printRaw } = require("./rawPrint");
+const { registerStationUpdates } = require("./updater/station");
 
 // -------------------------------
 // App-scoped state
@@ -241,15 +242,16 @@ function showErrorDialog(message) {
 // -------------------------------
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
+  // Stop here: a second copy must never start a server, copy the data or open it.
   app.quit();
-} else {
-  app.on("second-instance", () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
+  return;
 }
+app.on("second-instance", () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
 
 // -------------------------------
 // Backend bootstrap (auto-start)
@@ -333,6 +335,38 @@ async function isServerUp() {
   return false;
 }
 
+// The running server module, so that it can be shut down cleanly.
+let backend = null;
+let backendStopped = false;
+
+/** Close the server, its sync and its databases. Never hangs: the app must still be able to quit. */
+async function shutdownBackend() {
+  if (backendStopped) return;
+  backendStopped = true;
+  try { if (discoverySocket) discoverySocket.close(); } catch (e) { /* ignore */ }
+  discoverySocket = null;
+  if (!backend || typeof backend.stopServer !== "function") return;
+  try {
+    await Promise.race([backend.stopServer(), new Promise((r) => setTimeout(r, 20000))]);
+  } catch (e) {
+    logError(`[Backend] shutdown failed: ${e.message}`);
+  }
+}
+
+// A new version is about to open the data for the first time: save a copy first. Throws if that is not possible, and
+// then the server is not started. Installed app only (a development run shares the data folder).
+async function saveDataBeforeNewVersion(entry) {
+  if (!app.isPackaged) return;
+  const utils = path.join(path.dirname(entry), "utils");
+  const { backupOnVersionChange, readVersion } = require(path.join(utils, "preUpdateBackup"));
+  const { appDataBase } = require(path.join(utils, "paths"));
+  if (readVersion(appDataBase) === app.getVersion()) return;
+  await updateLoading({ showBar: false, title: "Updating…", message: "Saving a copy of the data. Do not switch off." });
+  await new Promise((r) => setTimeout(r, 300));          // let the message appear: the copy blocks this process
+  const result = backupOnVersionChange({ base: appDataBase, version: app.getVersion(), log: logInfo });
+  if (result.taken) logInfo(`[Update] data copy: ${result.folder}`);
+}
+
 /**
  * Start backend by requiring the entry module and invoking its exported starter.
  * Your server/index.js exports: { startServer, stopServer } — so we call startServer().
@@ -351,7 +385,9 @@ async function startBackend() {
   process.env.PORT = String(SERVER_PORT);
 
   try {
+    await saveDataBeforeNewVersion(entry);
     const mod = require(entry);
+    backend = mod;
 
     if (mod && typeof mod.startServer === "function") {
       logInfo("[Backend] Calling startServer()");
@@ -490,6 +526,43 @@ function startDiscoveryBeacon() {
 }
 
 // -------------------------------
+// Updates (Super Admin, from this computer only)
+// -------------------------------
+// The server's data folder: the same place as server/utils/paths.js.
+const serverDataDir = process.platform === "win32"
+  ? path.join(process.env.APPDATA, "hospital-reception-management-system", "server")
+  : path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "hospital-reception-management-system", "server");
+
+// Installing a version copies the databases first: refuse while there is no room, with the old version still running.
+function updateSpaceProblem() {
+  try {
+    const { entry } = resolveServerEntry();
+    const { sizeOf } = require(path.join(path.dirname(entry), "utils", "preUpdateBackup"));
+    const databases = path.join(serverDataDir, "databases");
+    const needed = (fs.existsSync(databases) ? sizeOf(databases) : 0) + 1024 * 1024 * 1024;
+    const disk = fs.statfsSync(serverDataDir);
+    const free = disk.bavail * disk.bsize;
+    return free < needed ? `Not enough free disk space to update safely: ${Math.ceil(needed / 1048576)} MB needed, ${Math.floor(free / 1048576)} MB free.` : "";
+  } catch (e) {
+    logError(`[Update] could not check disk space: ${e.message}`);
+    return "";
+  }
+}
+
+const updates = registerStationUpdates({
+  packageName: "hospital-reception-management-system",
+  electronApp: app,
+  ipcMain,
+  log: logInfo,
+  dataDir: serverDataDir,
+  port: SERVER_PORT,
+  fetch: (url, options) => require("electron").net.fetch(url, options),
+  getBackend: () => backend,
+  shutdownBackend: () => shutdownBackend(),
+  spaceProblem: updateSpaceProblem,
+});
+
+// -------------------------------
 // App lifecycle
 // -------------------------------
 app.whenReady().then(async () => {
@@ -514,11 +587,23 @@ app.whenReady().then(async () => {
         return;
       }
     } else {
+      // Installed app: only carry on if what answers is this system at this version. Anything else (another program,
+      // or an older copy still running) would serve the desks old rules.
+      const info = app.isPackaged ? await fetchJson(`${SERVER_BASE}/version`) : null;
+      if (app.isPackaged && !(info && info.app === "hrms-server" && info.version === app.getVersion())) {
+        const msg = `Port ${SERVER_PORT} is already used by another program or by an older copy of this system.
+Close it, or restart the computer, and open the application again.`;
+        logError(msg);
+        showErrorDialog(msg);
+        app.quit();
+        return;
+      }
       logInfo(`[Backend] detected running at ${SERVER_BASE}`);
     }
 
     // Start advertising this server on the LAN so clients auto-connect.
     startDiscoveryBeacon();
+    updates.attach();
 
     // If this install syncs from CouchDB, show the first-time data fetch progressing (%) on the loading
     // screen before opening the app. Local-only / already-synced installs pass through in a moment.
@@ -546,6 +631,13 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
     app.quit();
   }
+});
+
+// Quit only after the server has closed its databases.
+app.on("before-quit", (event) => {
+  if (backendStopped || !backend) return;
+  event.preventDefault();
+  shutdownBackend().finally(() => app.quit());
 });
 
 // -------------------------------
@@ -700,6 +792,7 @@ ipcMain.handle("get-log-path", () => {
 ipcMain.handle("relaunch-app", async () => {
   try {
     logInfo("[App] Relaunch requested (environment change).");
+    await shutdownBackend();
     app.relaunch();
     app.exit(0);
     return true;

@@ -20,6 +20,7 @@ Laboratory / Health Card). Read these before/while building. Keep them updated a
 | [Enhancements.md](Enhancements.md) | Gaps to fix + productivity/efficiency wins to make HRMS better than the base system |
 | [Project-Status.md](Project-Status.md) | Folder layout, setup steps, environment isolation, current status |
 | [LAN-Server-Client-Setup.md](LAN-Server-Client-Setup.md) | Deploy guide — connect the server & reception-desk clients over the LAN (firewall, IP, discovery, troubleshooting) |
+| [Auto-Update.md](Auto-Update.md) | Releases, signing keys, updating a hospital, going back, where settings live |
 | [UX-Flow.md](UX-Flow.md) | Role workspaces, navigation, and the automation/flow pattern |
 | [Memory.md](Memory.md) | Running progress log so context survives across sessions |
 

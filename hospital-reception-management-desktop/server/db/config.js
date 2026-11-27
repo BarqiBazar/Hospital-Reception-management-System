@@ -91,7 +91,13 @@ if (!fs.existsSync(appDataPath)) {
 // default, so a hospital's long-running ledger (queue-status updates, handovers, claim stamps all
 // rewrite the same docs) grows without bound and reads slow down. Auto-compaction keeps only the
 // latest revision on disk. Sync is unaffected — replication checkpoints don't need old revisions.
-const openLocal = (name) => new pouchDB(path.join(appDataPath, name), { auto_compaction: true });
+const opened = [];
+const syncHandles = [];
+const openLocal = (name) => {
+  const db = new pouchDB(path.join(appDataPath, name), { auto_compaction: true });
+  opened.push(db);
+  return db;
+};
 
 // One-time migration, on first boot as PRODUCTION with an empty production folder: this app used to
 // default to a separate "test" environment (`databases/test/`), and even earlier builds stored the DBs
@@ -189,11 +195,13 @@ function syncDatabase(localDB, remoteDBName) {
     const remoteDB = new pouchDB(`${COUCH_DB_URI}/${DB_PREFIX}${remoteDBName}`);
     syncTracker.setStatus(remoteDBName, "active");
 
-    localDB
+    const handle = localDB
       .sync(remoteDB, {
         live: true,
         retry: true,
-      })
+      });
+    syncHandles.push(handle);
+    handle
       .on("change", (info) => {
         // Feed the live tracker: docs written this batch + docs still pending (when reported).
         const c = info && info.change ? info.change : {};
@@ -263,7 +271,19 @@ syncDatabase(dbRollups, "rollups");
 syncDatabase(dbAudit, "audit");
 
 
+/** Stop the sync and close every database (shutdown). Gives up after `timeoutMs`: quitting must never hang. */
+async function closeDatabases({ timeoutMs = 8000 } = {}) {
+  for (const handle of syncHandles.splice(0)) {
+    try { handle.cancel(); } catch (e) { /* already stopped */ }
+  }
+  let timer;
+  const gaveUp = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); });
+  await Promise.race([Promise.allSettled(opened.splice(0).map((db) => db.close())), gaveUp]);
+  clearTimeout(timer);
+}
+
 module.exports = {
+  closeDatabases,
   // Environment + resolved sync target (read-only reporting for the System screens).
   HMS_ENV,
   COUCH_DB_URI,

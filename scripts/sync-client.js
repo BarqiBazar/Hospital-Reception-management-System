@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Mirror the server app's interface source into the two screen-only desks.
+ * Mirror the shared source into the apps that use it: the server app's interface into the two screen-only desks, and
+ * the updater (shared/updater, the only place it is edited) into all three apps.
  *
  *   SOURCE (the only place screens are edited):  hospital-reception-management-desktop/interface/src
  *   TARGETS (generated, never edited by hand):
@@ -16,8 +17,8 @@
  * So the copy is no longer a thing anyone has to remember. Every build and start runs this first, which means a desk
  * cannot be built from stale source.
  *
- * Only the interface source folder is mirrored. Everything else (package.json, main.js, electron config) is each
- * desk's own and is never touched.
+ * Only those folders are mirrored. Everything else (package.json, main.js, electron config) is each app's own and is
+ * never touched.
  *
  *   node scripts/sync-client.js                  mirror to every target, reporting what changed
  *   node scripts/sync-client.js --check          report drift and exit 1 (CI / pre-release gate)
@@ -32,6 +33,13 @@ const TARGETS = {
   client: { label: "reception client", dest: path.join(ROOT, "hospital-reception-management-desktop-client", "interface", "src"), fix: "npm run sync:client" },
   lab: { label: "laboratory desk", dest: path.join(ROOT, "hospital-laboratory-desktop", "src"), fix: "npm run sync:lab" },
 };
+const app = (name) => path.join(ROOT, name, "updater");
+const UPDATER = path.join(ROOT, "shared", "updater");
+const UPDATER_TARGETS = [
+  { only: "", label: "server app", dest: app("hospital-reception-management-desktop") },
+  { only: "client", label: "reception client", dest: app("hospital-reception-management-desktop-client") },
+  { only: "lab", label: "laboratory desk", dest: app("hospital-laboratory-desktop") },
+];
 const CHECK = process.argv.includes("--check");
 const onlyArg = process.argv.find((a) => a.startsWith("--only="));
 const only = onlyArg ? onlyArg.slice("--only=".length) : "";
@@ -62,20 +70,26 @@ const list = (label, arr) => {
   if (arr.length > 12) console.log(`    …and ${arr.length - 12} more`);
 };
 
-const srcFiles = walk(SRC);
-const srcSet = new Set(srcFiles);
+const mirrors = [
+  ...Object.entries(TARGETS)
+    .filter(([name]) => !only || only === name)
+    .map(([, t]) => ({ ...t, from: SRC, what: "interface" })),
+  ...UPDATER_TARGETS
+    .filter((t) => !only || only === t.only)
+    .map((t) => ({ ...t, from: UPDATER, what: "updater", fix: "node scripts/sync-client.js" })),
+];
 let outOfStep = 0;
 
-for (const [name, target] of Object.entries(TARGETS)) {
-  if (only && only !== name) continue;
-  const { dest, label } = target;
+for (const { from: source, dest, label, what, fix } of mirrors) {
+  const srcFiles = walk(source);
+  const srcSet = new Set(srcFiles);
   const destFiles = fs.existsSync(dest) ? walk(dest) : [];
   const added = [];
   const updated = [];
   const removed = [];
 
   for (const rel of srcFiles) {
-    const from = path.join(SRC, rel);
+    const from = path.join(source, rel);
     const to = path.join(dest, rel);
     if (!fs.existsSync(to)) {
       added.push(rel);
@@ -90,7 +104,7 @@ for (const [name, target] of Object.entries(TARGETS)) {
     }
   }
 
-  // A file deleted from the server app must not linger in the desk, still importable and stale.
+  // A file deleted from the source must not linger in a copy, still importable and stale.
   for (const rel of destFiles) {
     if (srcSet.has(rel)) continue;
     removed.push(rel);
@@ -99,18 +113,18 @@ for (const [name, target] of Object.entries(TARGETS)) {
 
   const drift = added.length + updated.length + removed.length;
   if (!drift) {
-    console.log(`[sync-client] ${label} interface already matches the server app (${srcFiles.length} files).`);
+    console.log(`[sync-client] ${label} ${what} already matches (${srcFiles.length} files).`);
     continue;
   }
-  console.log(`[sync-client] ${label}: ${CHECK ? "DRIFT DETECTED" : "syncing"} — ${drift} file(s):`);
+  console.log(`[sync-client] ${label} ${what}: ${CHECK ? "DRIFT DETECTED" : "syncing"} — ${drift} file(s):`);
   list("added", added);
   list("updated", updated);
   list("removed", removed);
   if (CHECK) {
-    console.error(`[sync-client] the ${label} is out of step with the server app. Run: ${target.fix}`);
+    console.error(`[sync-client] the ${label} ${what} is out of step. Run: ${fix}`);
     outOfStep += 1;
   } else {
-    console.log(`[sync-client] done — ${label} now matches (${srcFiles.length} files).`);
+    console.log(`[sync-client] done — ${label} ${what} now matches (${srcFiles.length} files).`);
   }
 }
 

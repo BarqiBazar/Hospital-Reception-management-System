@@ -73,6 +73,10 @@ class FakeDb {
     return { ok: true };
   }
 
+  async allDocs(opts = {}) {
+    return { rows: this.all().map((d) => ({ id: d._id, key: d._id, value: { rev: d._rev }, ...(opts.include_docs ? { doc: { ...d } } : {}) })) };
+  }
+
   async info() {
     return { doc_count: this.docs.size };
   }

@@ -1,6 +1,6 @@
 {
   "name": "hospital-reception-management-system-monorepo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Root orchestration for the Hospital Reception Management System — installs, builds, tests, runs and packages both the server/admin app and the reception-desk client from a single place.",
   "author": {
@@ -35,6 +35,8 @@
     "dist:client": "npm run preflight && npm run build:client && npm run dist --prefix hospital-reception-management-desktop-client",
     "dist:lab": "npm run dist --prefix hospital-laboratory-desktop",
     "dist:all": "npm run dist:desktop && npm run dist:client && npm run dist:lab",
+    "release": "node scripts/release.js",
+    "update-keys": "node scripts/update-keys.js",
     "sync:client": "node scripts/sync-client.js",
     "sync:lab": "node scripts/sync-client.js --only=lab",
     "check:sync": "node scripts/sync-client.js --check",

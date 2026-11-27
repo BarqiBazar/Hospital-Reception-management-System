@@ -9,6 +9,7 @@ const fs = require("fs");
 const os = require("os");
 const { logInfo, logError, getLogPath } = require("./logger");
 const { printRaw } = require("./rawPrint");
+const { registerDeskUpdates } = require("./updater/desk");
 
 // -------------------------------
 // App-scoped state
@@ -256,6 +257,18 @@ if (!gotLock) {
     }
   });
 }
+
+// -------------------------------
+// Updates: fetched from the server PC, installed from the sign-in screen
+// -------------------------------
+registerDeskUpdates({
+  appName: "client",
+  packageName: "hospital-reception-management-system-client",
+  electronApp: app,
+  ipcMain,
+  getServerUrl: async () => { await ensureStore(); return getServerUrl(); },
+  log: logInfo,
+});
 
 // -------------------------------
 // App lifecycle

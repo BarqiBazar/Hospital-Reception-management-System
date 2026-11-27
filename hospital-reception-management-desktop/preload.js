@@ -37,4 +37,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     discoverServer: () => ipcRenderer.invoke("discover-server"),
     openExternal: (url) => ipcRenderer.invoke("open-external", url),
     relaunchApp: () => ipcRenderer.invoke("relaunch-app"),
+    appVersion: () => ipcRenderer.invoke("get-app-version"),
+    // Updating, from the server PC only. Every action carries the Super Admin's sign-in token, checked by the app.
+    stationUpdates: (action, args) => (["status", "check", "download", "install", "allow-desks", "stop-desks"].includes(action)
+        ? ipcRenderer.invoke(`updates:${action}`, args)
+        : Promise.reject(new Error("unknown update action"))),
 });

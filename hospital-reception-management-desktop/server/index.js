@@ -11,7 +11,6 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execSync } = require('child_process');
 
 // Derive the primary MAC from Node's built-in `os` (no external package — the previous `macaddress`
 // dependency failed to load inside the packaged app and crashed startup). Returns "" if none found.
@@ -39,18 +38,16 @@ const basePath = electronApp && electronApp.isPackaged
   ? path.join(process.resourcesPath, 'app', 'server')
   : __dirname;
 
-const envPath = path.join(basePath, '.env');
-console.log(`Loading .env file from: ${envPath}`);
-if (fs.existsSync(envPath)) {
-  require('dotenv').config({ path: envPath });
-  console.log('.env file loaded successfully');
-} else {
-  console.log('.env file not found, using default environment variables');
-}
-
 const requireFromBase = (modulePath) => {
   return require(path.join(basePath, modulePath));
 };
+
+// Settings first: everything below reads them. They live in the data folder, so an update cannot remove them.
+requireFromBase('./utils/settingsFiles').prepareSettings({
+  dataDir: requireFromBase('./utils/paths').appDataBase,
+  programDir: basePath,
+  packaged: !!(electronApp && electronApp.isPackaged),
+});
 
 const express = require('express');
 const http = require('http');
@@ -72,28 +69,6 @@ const REPORT_PUBLIC_PORT = Number(process.env.REPORT_PUBLIC_PORT ?? 8180);
 const REPORT_PUBLIC_HOST = process.env.REPORT_PUBLIC_HOST || '127.0.0.1';
 let publicReportServer;
 
-const killProcessOnPort = (port) => {
-  try {
-    // Get the PID of the process using the port
-    const result = execSync(`netstat -ano | findstr :${port}`).toString().trim();
-    const lines = result.split('\n');
-    if (lines.length > 0) {
-      const pid = lines[0].trim().split(/\s+/).pop();
-      console.log(`Killing process on port ${port} (PID: ${pid})`);
-
-      // Kill the process by PID
-      execSync(`taskkill /PID ${pid} /F`);
-      console.log(`Process on port ${port} killed successfully`);
-    }
-  } catch (error) {
-    if (error.message.includes('findstr')) {
-      console.log(`No process running on port ${port}`);
-    } else {
-      console.error(`Error killing process on port ${port}: ${error.message}`);
-    }
-  }
-};
-
 app.use(security.securityHeaders);
 // PUBLIC patient report link (QR code on laboratory receipts). Before the device monitor and authentication: a patient's
 // phone is not a hospital device and has no login. It serves only /r/:txId/:token and checks everything itself.
@@ -103,8 +78,9 @@ app.use(reportRoutes.createReportRouter());
 // event stream (/events, SSE) must NOT be compressed: compression buffers it, and a buffered event
 // stream delivers nothing until the connection closes.
 const compression = require('compression');
+// Update installers are already compressed, and compressing them would break resuming a download.
 app.use(compression({
-  filter: (req, res) => req.path !== '/events' && compression.filter(req, res),
+  filter: (req, res) => req.path !== '/events' && !req.path.startsWith('/updates/') && compression.filter(req, res),
 }));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ limit: '5mb', extended: true }));
@@ -139,6 +115,15 @@ app.post('/login/unlock', (req, res) => {
 // nothing sensitive on the wire.
 const eventBus = requireFromBase('./utils/eventBus');
 app.get('/events', eventBus.handler);
+
+// The server's version, before sign-in: a desk checks it is not too old for this server, and the server app checks
+// that whatever already answers on its port really is this system.
+const { versionInfo } = requireFromBase('./utils/appVersion');
+app.get('/version', (req, res) => res.status(200).json(versionInfo()));
+
+// Update files for this hospital's computers (before sign-in; see the route file).
+let updateStore = null;
+app.use(requireFromBase('./routes/updates.routes').createUpdatesRouter(() => updateStore));
 
 app.use(authenticateToken);
 
@@ -349,29 +334,44 @@ function startPublicReportServer() {
   }
 }
 
-function stopServer(killProcess = false) {
-  return new Promise((resolve, reject) => {
-    if (publicReportServer) { try { publicReportServer.close(); } catch (e) { /* non-fatal */ } publicReportServer = null; }
-    if (server) {
-      console.log('Shutting down server...');
-      try { requireFromBase('./lm').stopLm(); } catch (e) { /* non-fatal */ }
-      server.close((err) => {
-        if (err) {
-          console.error(`Error closing server: ${err.message}`);
-          reject(err);
-        } else {
-          console.log('Server shut down successfully');
-          if (killProcess) {
-            killProcessOnPort(PORT);
-          }
-          resolve();
-        }
-      });
-    } else {
-      console.log('No server instance to stop');
-      resolve();
-    }
-  });
+const closeServer = (target, graceMs) => new Promise((resolve) => {
+  const force = setTimeout(() => { try { target.closeAllConnections(); } catch (e) { /* non-fatal */ } }, graceMs);
+  target.close(() => { clearTimeout(force); resolve(); });
+  try { target.closeIdleConnections(); } catch (e) { /* non-fatal */ }
+});
+
+/**
+ * Shut down cleanly, before the app quits or an update is installed: stop taking requests (those already running get
+ * `graceMs` to finish), then stop the background jobs, the CouchDB sync and the databases.
+ */
+async function stopServer({ graceMs = 5000 } = {}) {
+  const listeners = [publicReportServer, server].filter((s) => s && s.listening);
+  publicReportServer = null;
+  server = null;
+  if (!listeners.length) return;
+  console.log('Shutting down server...');
+  try { requireFromBase('./lm').stopLm(); } catch (e) { /* non-fatal */ }
+  try { requireFromBase('./utils/eventBus').closeAll(); } catch (e) { /* non-fatal */ }   // live streams never end by themselves
+  await Promise.all(listeners.map((s) => closeServer(s, graceMs)));
+  try { await requireFromBase('./db/config').closeDatabases(); }
+  catch (e) { console.error(`Error closing the databases: ${e.message}`); }
+  console.log('Server shut down successfully');
 }
 
-module.exports = { startServer, stopServer };
+/** Is this the sign-in token of an administrator? (For actions of the server app itself, such as updating.) */
+const isAdminToken = async (token) => {
+  try {
+    const { resolveAdminFromToken } = requireFromBase('./controllers/admin.controller');
+    return (await resolveAdminFromToken(token)).status === 200;
+  } catch (e) {
+    return false;
+  }
+};
+
+/** The server app hands over the downloaded releases, to be served to the desks. */
+const setUpdateStore = (store) => { updateStore = store; };
+
+/** Tell every connected desk something (see utils/eventBus). */
+const announce = (topic, payload) => requireFromBase('./utils/eventBus').broadcast(topic, payload);
+
+module.exports = { startServer, stopServer, isAdminToken, setUpdateStore, announce };

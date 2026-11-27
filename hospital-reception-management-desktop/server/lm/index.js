@@ -418,7 +418,7 @@ const startLm = () => {
   const every = setInterval(async () => { await catchUp(); await backfillCreators(); await startupJobs(); }, RECONCILE_EVERY_MS);
   if (first.unref) first.unref();
   if (every.unref) every.unref();
-  timers = [first, every];
+  timers.push(first, every);
   // Background recovery: finish / retry / compensate interrupted operations (first pass shortly after start, to pick up what a crash left).
   const recover = async () => {
     try {

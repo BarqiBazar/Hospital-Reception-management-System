@@ -3,6 +3,14 @@
 > Running record of what was done, decided, and deferred, so context survives across sessions.
 > Newest entries at the top. See `Phases.md` for the plan and `Project-Status.md` for the status table.
 
+## Laboratory token: submission sections removed (2026-11-27)
+
+On request, the laboratory reception token no longer prints **Submitted Tests, Non-Submitted Tests or a
+total-tests count** in any format (thermal, screen preview, A5/A4). The tests are listed once with their
+prices, then the payment summary. Display only: no data, billing, sample or report change. The reception
+screens no longer call `token-status` (the route stays for older desks); `utils/submissionSummary.js` is
+deleted. Mirrored to the client and laboratory apps. Not committed, and not yet in any installer.
+
 ## Gap-fix pass: dashboard, lab receipt, ledger, login IP, branding (2026-07-23)
 
 Six gaps fixed across server-app interface (synced to client). All builds pass; 24 server tests pass.
@@ -1762,3 +1770,11 @@ User: the four old tests (Dengue NS1, Malaria ICT, Widal, Thyroid Profile) were 
 - Request: offline QR on the report holding hospital, report ID, patient ID, patient name, test, report date, approval status. No website. `server/lm/reports/reportQr.js`, first drawn beside the signature line, then moved the same day (user screenshot) to the top right of page 1 beside the title; `qrcode@1.5.4` added to `server/package.json`.
 - Report date = approval date (submission date before approval), so every copy matches. Already released PDFs are immutable and have no code.
 - Verified after the move: server 760/760; 1800 reports compared with the original code (same words; ordinary Classic/Premium identical apart from the code; Corporate 2 and Clinical 8 of 360 gain a page); 96/96 rendered-page decodes at 150/200/300 dpi plus 5 watermarked samples; Electron's Node loads the library. NOT done: real printout, real Android / iPhone scan (iPhone plain-text display unconfirmed).
+
+## 2026-11-27 - Security fixes and auto-update (Windows and Linux)
+- Fixed: the template `JWT_SECRET` in `.env.example` was accepted as a real secret (Linux builds 1.0.0/1.0.1 shipped it); `POST /admin/register` let any LAN device make itself administrator (now: first administrator only, from the server PC). Builds 1.0.2 carry both fixes.
+- Auto-update built (version 1.1.0): website -> server PC -> desks, signed `release.json`, Super Admin screen System > Updates. Guide: `Auto-Update.md`. Updater source `shared/updater/` (mirrored by `sync-client.js`).
+- Changed behaviour: `.env` / `system-config.json` now in the data folder; settings never packaged; `build-installer.js` / `dist:prod` removed; server appId is `com.doonkhav.hrms.production`; Windows zip targets removed.
+- Verified: server 824, interface 211; real electron-updater check+download in Electron; trial release (throwaway keys) built 9 files; packaged server run headless on Windows and WSL (version, data copy, shutdown, settings carry-over script).
+- NOT done: installing any build or update, installer.nsh on real Windows, Linux pkexec/AppImage replace on a desktop, new screens clicked through. Needs signing keys + website address. Nothing committed.
+- Note: `lm/results.test.js` AUDIT test is flaky (looks for "3.6", which a timestamp can contain).

@@ -1,6 +1,6 @@
 {
   "name": "hospital-reception-management-system-client",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Hospital Reception Management System — reception desk client (connects to the admin/server over LAN).",
   "main": "main.js",
   "scripts": {
@@ -34,12 +34,14 @@
       "preload.js",
       "logger.js",
       "rawPrint.js",
-      "interface/dist/**/*"
+      "interface/dist/**/*",
+      "!interface/.env",
+      "!dist/**/*",
+      "!dist-*/**/*"
     ],
     "win": {
       "target": [
-        "nsis",
-        "zip"
+        "nsis"
       ],
       "icon": "./assets/icon.ico",
       "signAndEditExecutable": false,
@@ -67,7 +69,8 @@
         "deb"
       ],
       "icon": "./assets/logo.png",
-      "category": "Office"
+      "category": "Office",
+      "maintainer": "DoonKhav Technologies <noreply@doonkhav.com>"
     },
     "nsis": {
       "oneClick": false,
@@ -75,7 +78,20 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Hospital Reception Management System Client",
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "HRMS-Client-Setup-${version}.exe"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "http://127.0.0.1:8100/updates"
+      }
+    ],
+    "appImage": {
+      "artifactName": "HRMS-Client.AppImage"
+    },
+    "deb": {
+      "artifactName": "HRMS-Client-${version}.deb"
     }
   },
   "keywords": [],
@@ -93,7 +109,7 @@
     "dotenv": "^16.4.5",
     "electron-is-dev": "^3.0.1",
     "electron-store": "^10.0.0",
-    "electron-updater": "^6.3.9",
+    "electron-updater": "6.6.2",
     "express": "^4.21.1",
     "http": "^0.0.1-security",
     "moment-timezone": "^0.5.46",

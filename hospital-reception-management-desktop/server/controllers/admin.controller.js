@@ -4,14 +4,32 @@ const jwt = require("jsonwebtoken");
 const { dbAdmin } = require("../db/config");
 const { logError, logInfo } = require("../utils/logger");
 
+// The socket's own address, never X-Forwarded-For: a header can say anything.
+const isThisComputer = (req) => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket?.remoteAddress);
+
+const anyAdminExists = async () =>
+  (await dbAdmin.allDocs()).rows.some((r) => !r.id.startsWith("_design/"));
+
 /**
- * Function to create admin staff members
- * @param {import('express').Request} req 
- * @param {import('express').Response} res 
+ * Create the FIRST administrator, from the server computer only. Accounts are normally created at first start
+ * (utils/bootstrap), so on a working hospital this always refuses. It has no login in front of it, and an
+ * administrator can download and restore the whole database.
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
  * @returns {Promise<void>}
  */
 const registerAdmin = async (req, res) => {
   const { name, email, password } = req.body;
+
+  try {
+    if (!isThisComputer(req) || await anyAdminExists()) {
+      logError("ADMIN CONTROLLER - REGISTER ADMIN: refused", req.socket?.remoteAddress || "unknown address");
+      return res.status(403).json({ message: "Registration is closed." });
+    }
+  } catch (err) {
+    logError("ADMIN CONTROLLER - REGISTER ADMIN: ", err.message);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
 
   if (!name?.trim() || !email?.trim() || !password?.trim()) {
     return res.status(400).json({ message: "All fields are required" });

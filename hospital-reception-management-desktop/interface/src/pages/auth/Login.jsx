@@ -12,6 +12,8 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { resolveLandingRoute, hasAnyPermission } from "@/conf/routePermissions";
 import { clearAuthCache } from "@/utils/auth/authStore";
 import { AUTH_CHANGED_EVENT } from "@/providers/SettingsProvider";
+import { useDeskUpdate } from "@/features/updates/hooks/useDeskUpdate";
+import { DeskUpdatePanel } from "@/features/updates/components/DeskUpdatePanel";
 
 // One login form — the role comes from the credentials, not a selector:
 //   • an email  → Super Admin        → /admin/login (localhost)
@@ -44,6 +46,9 @@ export default function Login() {
   const [discovered, setDiscovered] = useState([]); // servers found on the LAN (for the dropdown)
   const [recents, setRecents] = useState(() => { try { return JSON.parse(localStorage.getItem("hms_recent_servers") || "[]"); } catch { return []; } });
   const [loading, setLoading] = useState(false);
+
+  // Desk apps only: is this computer's version right for that server, and is an update waiting?
+  const desk = useDeskUpdate(normalizeServer(server));
 
   const pushRecent = (url) => {
     const list = [url, ...recents.filter((u) => u !== url)].slice(0, 6);
@@ -196,6 +201,7 @@ export default function Login() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (desk.blocked) return;                          // the panel above the button says why
     const id = identifier.trim();
     if (!id || !password) {
       showGlobalToast({ severity: "warn", summary: "Missing details", detail: "Enter your username/email and password." });
@@ -417,6 +423,8 @@ export default function Login() {
           </div>
         )}
 
+        <DeskUpdatePanel desk={desk} />
+
         <Button
           type="submit"
           label={lock ? `Locked · ${mmss(remaining)}` : "Sign In"}
@@ -424,7 +432,7 @@ export default function Login() {
           className="w-full mt-1"
           style={{ padding: "0.8rem", fontWeight: 700, fontSize: "0.95rem" }}
           loading={loading}
-          disabled={!!lock}
+          disabled={!!lock || desk.blocked}
         />
       </form>
 
