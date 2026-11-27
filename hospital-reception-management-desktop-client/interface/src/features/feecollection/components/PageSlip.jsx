@@ -1,7 +1,6 @@
 import { QRCodeSVG } from "qrcode.react";
 import { AJK_HEALTH_LOGO, AJK_STATE_LOGO } from "@/assets/ajkLogos";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
-import { submissionSummary } from "@/utils/submissionSummary";
 import { testLabel } from "@/utils/testLabel";
 import { referredByText } from "@/features/lm/utils/referredBy";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
@@ -194,21 +193,8 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
             </tbody>
           </table>
           <div style={{ fontSize: s.sm, textAlign: "center", marginTop: 2, color: "#333" }}>
-            {tests.length} test{tests.length === 1 ? "" : "s"} ordered · results collected at the laboratory
+            results collected at the laboratory
           </div>
-          {(() => {
-            const sub = submissionSummary(tests, t._submission);
-            const m = (n) => `PKR ${Number(n || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
-            return (
-              <table style={{ ...table, marginTop: 3 }}>
-                <thead><tr><th style={{ ...lbl, textAlign: "left" }}>Laboratory submission</th><th style={{ ...lbl, textAlign: "left" }}>Group</th><th style={{ ...lbl, textAlign: "right", width: 80 }}>Price</th><th style={{ ...lbl, width: 100 }}>Status</th></tr></thead>
-                <tbody>
-                  {sub.rows.map((r, i) => (<tr key={i}><td style={val}>{r.name}</td><td style={val}>{r.group}</td><td style={{ ...val, textAlign: "right" }}>{Number(r.price).toLocaleString("en-PK")}</td><td style={val}>{r.submitted ? "Submitted" : "Not submitted"}</td></tr>))}
-                  {row2("Submitted tests", `${sub.submittedCount} · ${m(sub.submittedValue)}`, "Non-submitted tests", `${sub.notSubmittedCount} · ${m(sub.notSubmittedValue)}`)}
-                </tbody>
-              </table>
-            );
-          })()}
           {(() => {
             const pay = paymentSummary(t);
             if (!pay) return null;

@@ -11,7 +11,6 @@ import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
 import { PageSlip } from "./PageSlip";
 import { DeskPrinterPicker } from "./DeskPrinterPicker";
-import { lmApi } from "@/features/lm/api/lmApi";
 import { attachReportLink } from "@/utils/reportLink";
 import { labQrMode } from "@/utils/labReceiptQr";
 
@@ -36,16 +35,6 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
   const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
   const docLabel = slipDocLabel(transaction);
 
-  // Laboratory token: the live sample-submission state (real sample workflow; independent of payment). Absent = "Not submitted".
-  const [submission, setSubmission] = useState(null);
-  useEffect(() => {
-    setSubmission(null);
-    if (!visible || !isLaboratory || !transaction?._id) return undefined;
-    let alive = true;
-    lmApi.tokenStatus(transaction._id).then((s) => { if (alive && s && Array.isArray(s.lines) && s.lines.length) setSubmission(s); }).catch(() => {});
-    return () => { alive = false; };
-  }, [visible, isLaboratory, transaction?._id]);
-
   // Laboratory: the patient's report link, fetched before the slip is shown or printed (see utils/reportLink).
   const [linked, setLinked] = useState(null);          // { id, url, warning }
   const linkJob = useRef(Promise.resolve());
@@ -60,9 +49,8 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
   const slipTx = useMemo(() => {
     if (!transaction) return transaction;
     const url = linked && linked.id === transaction._id ? linked.url : null;
-    if (!submission && !url) return transaction;
-    return { ...transaction, ...(submission ? { _submission: submission } : {}), ...(url ? { _reportUrl: url } : {}) };
-  }, [transaction, submission, linked]);
+    return url ? { ...transaction, _reportUrl: url } : transaction;
+  }, [transaction, linked]);
   const slipRef = useRef(slipTx);
   slipRef.current = slipTx;
 

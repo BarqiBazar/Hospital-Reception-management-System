@@ -1,6 +1,5 @@
 import { Escpos, COLS, CHAR_W, LINE_H, ascii, wrap } from "@/utils/escpos";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
-import { submissionSummary } from "@/utils/submissionSummary";
 import { testLabel } from "@/utils/testLabel";
 import { tokenReferralLines } from "@/features/lm/utils/referredBy";
 import { DOONKHAV_NAME, DOONKHAV_PHONE } from "@/components/common/SlipBrandFooter";
@@ -328,7 +327,7 @@ export const erSheetEscpos = (t, settings, options) => {
 
 const money = (n) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
-/** LABORATORY RECEIPT — ordered tests with the price charged for each, the payment summary and the laboratory status at issue. No results. */
+/** LABORATORY RECEIPT — ordered tests with the price charged for each, and the payment summary. No laboratory status, no results. */
 export const labReceiptEscpos = (t, settings, options) => {
   const opts = { ...LAYOUT, ...(options || {}) };
   const p = new Escpos();
@@ -375,19 +374,6 @@ export const labReceiptEscpos = (t, settings, options) => {
     }
   }
 
-  if (tests.length) {
-    const sub = submissionSummary(tests, t._submission);
-    const kv2 = (k, v) => p.text(`${k}`.padEnd(Math.max(1, COLS - v.length)) + v);
-    for (const [title, list, value] of [["SUBMITTED TESTS", sub.submitted, sub.submittedValue], ["NON-SUBMITTED TESTS", sub.notSubmitted, sub.notSubmittedValue]]) {
-      p.ruleOnce("-").bold(true).text(`${title} (${list.length})`).bold(false);
-      if (!list.length) p.text("  none");
-      list.forEach((x) => { const price = money(x.price); const parts = wrap(`${x.name}`, COLS - price.length - 1); p.text((parts[0] || "").padEnd(COLS - price.length) + price); parts.slice(1).forEach((l) => p.text("  " + l)); });
-      kv2("Total value", money(value));
-    }
-    p.ruleOnce("-");
-    kv2("Total tests", String(sub.totalTests)); kv2("Submitted / Not submitted", `${sub.submittedCount} / ${sub.notSubmittedCount}`);
-    if (!sub.live) p.text("(status at issue)");
-  }
   p.center().font(1).text("results collected at the laboratory").font(0).left();
 
   return footer(p, settings).build();

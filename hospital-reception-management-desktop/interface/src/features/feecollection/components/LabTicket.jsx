@@ -1,7 +1,6 @@
 import { useSettings } from "@/hooks/useSettings";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
-import { submissionSummary } from "@/utils/submissionSummary";
 import { testLabel } from "@/utils/testLabel";
 import { tokenReferralLines } from "@/features/lm/utils/referredBy";
 import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, PatientBlock, scale } from "@/components/common/thermalSlip";
@@ -16,8 +15,8 @@ const td = { padding: "2px 4px", border: "1px solid #666" };
  *
  * Lists the ordered tests WITH the price charged for each (the snapshot stored on the transaction when it was billed, so a later
  * catalogue price change never alters a printed or reprinted token), then the payment summary (total, discount, net payable,
- * paid, remaining, status) and the receipt / cashier. Payment status and laboratory status are different things: the token shows
- * the laboratory status as it was AT ISSUE ("Not submitted"); the laboratory screens show the live one. No results are printed.
+ * paid, remaining, status) and the receipt / cashier. The token carries no laboratory status (the laboratory screens show it).
+ * No results are printed.
  * Carries ONE scannable QR beside the patient rows: the report download link or the patient ID, as the Super Admin chose
  * (utils/labReceiptQr).
  *
@@ -36,7 +35,6 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
   const autoHint = preview ? "on register" : "";
   const tests = Array.isArray(t.fee?.tests) ? t.fee.tests : [];
   const pay = paymentSummary(t);
-  const sub = submissionSummary(tests, t._submission);
   const money = (n) => Number(n || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 });
 
   return (
@@ -83,7 +81,7 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
         </tbody>
       </table>
       <div style={{ fontSize: s.xs, textAlign: "center", marginTop: 4, color: "#444" }}>
-        {tests.length} test{tests.length === 1 ? "" : "s"} ordered · results collected at the laboratory
+        results collected at the laboratory
       </div>
 
       {pay && !preview && (
@@ -97,22 +95,6 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
             <tr><td style={{ ...td, fontWeight: 800 }}>Payment status</td><td style={{ ...td, textAlign: "right", fontWeight: 800, textTransform: "uppercase" }}>{PAYMENT_LABELS[pay.status] || pay.status}</td></tr>
           </tbody>
         </table>
-      )}
-      {!preview && tests.length > 0 && (
-        <>
-          {[["Submitted tests", sub.submitted, sub.submittedValue], ["Non-submitted tests", sub.notSubmitted, sub.notSubmittedValue]].map(([title, list, value]) => (
-            <div key={title} style={{ marginTop: 5 }}>
-              <div style={{ fontSize: s.xs, fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em" }}>{title} ({list.length})</div>
-              {list.length ? (
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: s.sm }}><tbody>
-                  {list.map((x, i) => (<tr key={i}><td style={td}>{x.name}{x.group ? <span style={{ color: "#555" }}> · {x.group}</span> : null}{x.submittedAt ? <div style={{ fontSize: s.xs, color: "#555" }}>{new Date(x.submittedAt).toLocaleString("en-PK", { dateStyle: "short", timeStyle: "short" })}</div> : null}</td><td style={{ ...td, textAlign: "right", width: 58 }}>{money(x.price)}</td></tr>))}
-                  <tr><td style={{ ...td, fontWeight: 800 }}>Total value</td><td style={{ ...td, textAlign: "right", fontWeight: 800 }}>{money(value)}</td></tr>
-                </tbody></table>
-              ) : <div style={{ fontSize: s.xs, color: "#666" }}>None</div>}
-            </div>
-          ))}
-          <div style={{ fontSize: s.xs, marginTop: 3 }}>Total {sub.totalTests} · Submitted {sub.submittedCount} (PKR {money(sub.submittedValue)}) · Not submitted {sub.notSubmittedCount} (PKR {money(sub.notSubmittedValue)}){sub.live ? "" : " · status at issue"}</div>
-        </>
       )}
       {pay && !preview && (pay.receivedBy || t.paymentRef) ? (
         <div style={{ fontSize: s.xs, marginTop: 2 }}>{pay.receivedBy ? `Received by: ${pay.receivedBy}` : ""}{pay.receivedBy && t.paymentRef ? " · " : ""}{t.paymentRef ? `Ref: ${t.paymentRef}` : ""}</div>

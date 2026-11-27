@@ -25,8 +25,6 @@ export const lmApi = {
     orderPayment: async (transactionId) => ((await apiClient.get(`lms/orders/${enc(transactionId)}`)).data.order || {}).payment || null,
     /** Reception: the laboratory catalogue for Patient Registration (group, subgroup, test, code, price; prices come from Hospital Setup). */
     registrationCatalogue: async () => (await apiClient.get("lms/catalogue/registration")).data,
-    /** Reception: which tests of an order have been submitted to the laboratory (sample workflow; independent of payment). */
-    tokenStatus: async (transactionId) => (await apiClient.get(`lms/orders/${enc(transactionId)}/token-status`)).data,
     orderDetail: async (transactionId) => (await apiClient.get(`lms/orders/${enc(transactionId)}/detail`)).data,
 
     // Super Admin: re-examine recent HMS laboratory transactions and create any missing orders.
