@@ -6,7 +6,7 @@ const { FakeDb, mockDbConfig, freshRequire, mockRes } = require("./helpers/fakeD
  * Laboratory "Referred by" at the fee desk: recorded exactly as entered, never invented, never priced.
  *
  *  - internal: only a doctor that is on THIS hospital's doctor list; the name on the order comes from that record.
- *  - external: free text (another hospital and/or doctor); nothing is created for them.
+ *  - external: free text (referral ID, hospital, doctor, each optional); nothing is created for them.
  *  - self: walk-in.
  *  - Nothing about a referral may change the bill, and a bad referral must not consume a receipt number.
  */
@@ -92,9 +92,9 @@ test("internal referral to an unknown doctor, or another hospital's doctor, is r
 });
 
 test("external referral: hospital and doctor are kept exactly as typed (only the ends trimmed), with no HMS account needed", async () => {
-  const { res, saved, dbDoctors } = await record(labBody({ referredBy: { type: "external", hospitalName: "  dhq HOSPITAL  Rawalakot ", doctorName: " dr. m. Sara-Ahmed " } }));
+  const { res, saved, dbDoctors } = await record(labBody({ referredBy: { type: "external", referralId: " ref/2026-07 ", hospitalName: "  dhq HOSPITAL  Rawalakot ", doctorName: " dr. m. Sara-Ahmed " } }));
   assert.equal(res.statusCode, 201, JSON.stringify(res.body));
-  assert.deepEqual(saved.referredBy, { type: "external", doctorId: null, doctorName: "dr. m. Sara-Ahmed", specialization: null, hospitalName: "dhq HOSPITAL  Rawalakot" });
+  assert.deepEqual(saved.referredBy, { type: "external", doctorId: null, doctorName: "dr. m. Sara-Ahmed", specialization: null, hospitalName: "dhq HOSPITAL  Rawalakot", referralId: "ref/2026-07" });
   assert.equal(dbDoctors.all().length, DOCTORS.length, "no doctor record is created for an outside doctor");
 });
 
@@ -109,14 +109,22 @@ test("external referral with only a hospital, or only a doctor, is accepted; the
   assert.equal(d.saved.referredBy.doctorName, "Dr Sara");
 });
 
-test("external referral with neither a hospital nor a doctor is refused", async () => {
-  const { res, saved } = await record(labBody({ referredBy: { type: "external", hospitalName: " ", doctorName: "" } }));
-  assert.equal(res.statusCode, 400);
-  assert.equal(saved, undefined);
+test("external referral with only a referral ID is accepted", async () => {
+  const { res, saved } = await record(labBody({ referredBy: { type: "external", referralId: "REF-7" } }));
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  assert.deepEqual(saved.referredBy, { type: "external", doctorId: null, doctorName: null, specialization: null, hospitalName: null, referralId: "REF-7" });
+});
+
+test("external referral with all three fields blank or absent is accepted and stored as nulls", async () => {
+  for (const referredBy of [{ type: "external", referralId: "  ", hospitalName: " ", doctorName: "" }, { type: "external" }]) {
+    const { res, saved } = await record(labBody({ referredBy }));
+    assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+    assert.deepEqual(saved.referredBy, { type: "external", doctorId: null, doctorName: null, specialization: null, hospitalName: null, referralId: null });
+  }
 });
 
 test("walk-in / self referral stores the type only", async () => {
-  const { saved } = await record(labBody({ referredBy: { type: "self", hospitalName: "ignored", doctorName: "ignored", doctorId: "doc-1" } }));
+  const { saved } = await record(labBody({ referredBy: { type: "self", referralId: "ignored", hospitalName: "ignored", doctorName: "ignored", doctorId: "doc-1" } }));
   assert.deepEqual(saved.referredBy, { type: "self", doctorId: null, doctorName: null, specialization: null, hospitalName: null });
 });
 
@@ -157,9 +165,10 @@ test("other desks ignore a referral entirely (it is a laboratory field)", async 
   assert.equal("referredBy" in saved, false);
 });
 
-test("an over-long hospital or doctor name is capped, not rejected", async () => {
-  const { res, saved } = await record(labBody({ referredBy: { type: "external", hospitalName: "H".repeat(500), doctorName: "D".repeat(500) } }));
+test("an over-long referral ID, hospital or doctor name is capped, not rejected", async () => {
+  const { res, saved } = await record(labBody({ referredBy: { type: "external", referralId: "R".repeat(500), hospitalName: "H".repeat(500), doctorName: "D".repeat(500) } }));
   assert.equal(res.statusCode, 201);
+  assert.equal(saved.referredBy.referralId.length, 60);
   assert.equal(saved.referredBy.hospitalName.length, 150);
   assert.equal(saved.referredBy.doctorName.length, 120);
 });

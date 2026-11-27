@@ -9,7 +9,7 @@ const { recep } = require("./phase5Env");
 /** "Referred by": what the laboratory order keeps, how the reports show it, and that old orders are untouched. */
 
 const INTERNAL = { type: "internal", doctorId: "doc-1", doctorName: "Ali Khan", specialization: "Cardiology", hospitalName: null };
-const EXTERNAL = { type: "external", doctorId: null, doctorName: "Dr Sara", specialization: null, hospitalName: "City Hospital" };
+const EXTERNAL = { type: "external", doctorId: null, doctorName: "Dr Sara", specialization: null, hospitalName: "City Hospital", referralId: "REF-2041" };
 const SELF = { type: "self", doctorId: null, doctorName: null, specialization: null, hospitalName: null };
 
 let s;
@@ -32,7 +32,7 @@ test("normalizeReferral: nothing sent means null, never a default", async () => 
 
 test("normalizeReferral: external keeps the typed text and builds no record", async () => {
   const r = await normalizeReferral({ type: "EXTERNAL", hospitalName: "  Al-Shifa  Hospital ", doctorName: "dr. ZAHID" });
-  assert.deepEqual(r, { type: "external", doctorId: null, doctorName: "dr. ZAHID", specialization: null, hospitalName: "Al-Shifa  Hospital" });
+  assert.deepEqual(r, { type: "external", doctorId: null, doctorName: "dr. ZAHID", specialization: null, hospitalName: "Al-Shifa  Hospital", referralId: null });
 });
 
 test("normalizeReferral: internal needs a real doctor from the hospital's list", async () => {
@@ -47,7 +47,14 @@ test("referralOf: reads defensively (junk, unknown types and non-strings are dro
   assert.equal(referralOf(null), null);
   assert.equal(referralOf({}), null);
   assert.equal(referralOf({ referredBy: { type: "friend", doctorName: "X" } }), null);
-  assert.deepEqual(referralOf({ referredBy: { type: "external", hospitalName: 5, doctorName: "  ", extra: "x" } }), { type: "external", doctorId: null, doctorName: null, specialization: null, hospitalName: null });
+  assert.deepEqual(referralOf({ referredBy: { type: "external", hospitalName: 5, doctorName: "  ", referralId: 7, extra: "x" } }), { type: "external", doctorId: null, doctorName: null, specialization: null, hospitalName: null, referralId: null });
+});
+
+test("referralOf: a referral saved before referral IDs existed reads with none; internal and self never carry one", () => {
+  const { referralId, ...old } = EXTERNAL;
+  assert.deepEqual(referralOf({ referredBy: old }), { ...old, referralId: null });
+  assert.deepEqual(referralOf({ referredBy: { ...INTERNAL, referralId: "x" } }), INTERNAL);
+  assert.deepEqual(referralOf({ referredBy: { ...SELF, referralId: "x" } }), SELF);
 });
 
 // ---- the laboratory order ----
@@ -90,7 +97,8 @@ test("filter by referral kind, including 'none' = no referral recorded", async (
   await assert.rejects(s.reports.deskSearch({ hospitalId: H, user: admin, referralType: "friend" }), (e) => e.status === 400 || e.code === "LMS_BAD_QUERY");
 });
 
-test("filter by text matches the doctor or the hospital name, any case", async () => {
+test("filter by text matches the doctor name, hospital name or referral ID, any case", async () => {
+  assert.deepEqual(orders(await search({ referredBy: "ref-2041" })), ["R-3002"]);
   assert.deepEqual(orders(await search({ referredBy: "city hosp" })), ["R-3002"]);
   assert.deepEqual(orders(await search({ referredBy: "SARA" })), ["R-3002"]);
   assert.deepEqual(orders(await search({ referredBy: "khan" })), ["R-3001"]);

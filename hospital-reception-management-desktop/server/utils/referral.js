@@ -5,18 +5,20 @@
  *   internal  one of THIS hospital's doctors. The desk sends only the doctor's id; the name and specialty come from the
  *             hospital's own doctor record, never from the request, so an internal referral can only name a real doctor.
  *   external  another hospital and/or a doctor outside it. Free text exactly as the desk typed it: the other hospital needs
- *             no account and no record in this system, and nothing is ever created for it. Either the hospital or the
- *             doctor (or both) may be given; at least one must be.
+ *             no account and no record in this system, and nothing is ever created for it. A referral ID (the number on the
+ *             referring side's slip), the hospital name and the doctor name are each optional; all three may be blank.
  *   self      walk-in / self referral. Nothing else is stored.
  *
  * What is stored on the transaction (and copied to the laboratory order):
- *   { type, doctorId, doctorName, specialization, hospitalName }
+ *   { type, doctorId, doctorName, specialization, hospitalName }, plus `referralId` on an external referral only.
+ *   A value that was not given is null.
  * An order with no `referredBy` at all means "not recorded" (older orders, older clients): it is never defaulted to "self".
  */
 
 const TYPES = ["internal", "external", "self"];
 const MAX_HOSPITAL = 150;
 const MAX_DOCTOR = 120;
+const MAX_REFERRAL_ID = 60;
 
 class ReferralError extends Error {
   constructor(message, code = "REFERRAL_INVALID") {
@@ -52,10 +54,14 @@ const normalizeReferral = async (input, { findDoctor } = {}) => {
   }
 
   if (type === "external") {
-    const hospitalName = clean(input.hospitalName, MAX_HOSPITAL);
-    const doctorName = clean(input.doctorName, MAX_DOCTOR);
-    if (!hospitalName && !doctorName) throw new ReferralError("For an external referral enter the referring hospital name, the referring doctor name, or both.");
-    return { type: "external", doctorId: null, doctorName: doctorName || null, specialization: null, hospitalName: hospitalName || null };
+    return {
+      type: "external",
+      doctorId: null,
+      doctorName: clean(input.doctorName, MAX_DOCTOR) || null,
+      specialization: null,
+      hospitalName: clean(input.hospitalName, MAX_HOSPITAL) || null,
+      referralId: clean(input.referralId, MAX_REFERRAL_ID) || null,
+    };
   }
 
   // internal
@@ -74,7 +80,7 @@ const normalizeReferral = async (input, { findDoctor } = {}) => {
 
 /**
  * Read a stored referral back out of a transaction or order, defensively (it is data written by older/newer builds).
- * Returns null when there is none, otherwise the same five fields as above. Used by the laboratory order and reports.
+ * Returns null when there is none, otherwise the same fields as above. Used by the laboratory order and reports.
  */
 const referralOf = (src) => {
   const r = src && typeof src === "object" ? src.referredBy : null;
@@ -88,7 +94,8 @@ const referralOf = (src) => {
     doctorName: s(r.doctorName, MAX_DOCTOR),
     specialization: s(r.specialization, MAX_DOCTOR),
     hospitalName: s(r.hospitalName, MAX_HOSPITAL),
+    ...(type === "external" ? { referralId: s(r.referralId, MAX_REFERRAL_ID) } : {}),
   };
 };
 
-module.exports = { normalizeReferral, referralOf, ReferralError, TYPES, MAX_HOSPITAL, MAX_DOCTOR };
+module.exports = { normalizeReferral, referralOf, ReferralError, TYPES, MAX_HOSPITAL, MAX_DOCTOR, MAX_REFERRAL_ID };

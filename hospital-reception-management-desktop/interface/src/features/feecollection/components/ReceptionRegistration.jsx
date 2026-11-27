@@ -1354,8 +1354,9 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               )}
 
               {/* LABORATORY — REFERRED BY. Optional: it opens on Walk-in / Self. An Internal referral is one of this
-                  hospital's own doctors; an External one is typed by the desk (the other hospital needs no account here
-                  and nothing is created for it). Saved with the visit and the laboratory order; never affects the bill. */}
+                  hospital's own doctors; an External one is typed by the desk (referral ID, hospital and doctor, each
+                  optional; the other hospital needs no account here and nothing is created for it). Saved with the visit
+                  and the laboratory order; never affects the bill. */}
               {isLaboratory && (
                 <div className={`flex flex-col gap-1.5 ${fFull}`}>
                   <label className={label}>Referred By</label>
@@ -1371,33 +1372,20 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                       valueTemplate={(d, props) => (d ? <span>{d.name}{d.specialization ? <span className="text-gray-500"> — {d.specialization}</span> : null}</span> : <span>{props.placeholder}</span>)} />
                   )}
                   {form.refType === "external" && (
-                    <>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs text-gray-500">Referred from (choose one or both):</span>
-                        <SelectButton multiple aria-label="External referral details"
-                          value={[...(form.refHospitalOn ? ["hospital"] : []), ...(form.refDoctorOn ? ["doctor"] : [])]}
-                          options={[{ label: "Hospital", value: "hospital" }, { label: "Doctor", value: "doctor" }]} optionLabel="label" optionValue="value"
-                          onChange={(e) => {
-                            const v = e.value || [];
-                            const hospitalOn = v.includes("hospital"); const doctorOn = v.includes("doctor");
-                            // Switching a part off drops what was typed under it, so nothing hidden is ever saved.
-                            set({ refHospitalOn: hospitalOn, refDoctorOn: doctorOn, ...(hospitalOn ? {} : { refHospital: "" }), ...(doctorOn ? {} : { refDoctorName: "" }) });
-                          }}
-                          pt={{ button: { className: "py-1.5 px-4 text-sm" } }} />
-                      </div>
-                      {(form.refHospitalOn || form.refDoctorOn) && (
-                        <div className="grid grid-cols-2 gap-3">
-                          {form.refHospitalOn && (
-                            <InputText value={form.refHospital} onChange={(e) => set({ refHospital: e.target.value })} maxLength={150} autoFocus
-                              placeholder="Referring hospital name" aria-label="Referring hospital name" className="w-full" style={bigInput} />
-                          )}
-                          {form.refDoctorOn && (
-                            <InputText value={form.refDoctorName} onChange={(e) => set({ refDoctorName: e.target.value })} maxLength={120} autoFocus={!form.refHospitalOn}
-                              placeholder="Referring doctor name" aria-label="Referring doctor name" className="w-full" style={bigInput} />
-                          )}
+                    // All three are optional and on screen at once. Bottom-aligned so the inputs stay level if a label wraps.
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                      {[
+                        { key: "refReferralId", text: "Referral ID", hint: "Referral / slip number", max: 60 },
+                        { key: "refHospital", text: "Referring Hospital Name", hint: "Hospital name", max: 150 },
+                        { key: "refDoctorName", text: "Referring Doctor Name", hint: "Doctor name", max: 120 },
+                      ].map((x, i) => (
+                        <div key={x.key} className="flex flex-col gap-1.5 min-w-0">
+                          <label className={label} htmlFor={x.key}>{x.text} <span className="text-gray-400 font-normal">(optional)</span></label>
+                          <InputText id={x.key} value={form[x.key]} onChange={(e) => set({ [x.key]: e.target.value })} maxLength={x.max} autoFocus={i === 0}
+                            placeholder={x.hint} aria-label={x.text} className="w-full" style={bigInput} />
                         </div>
-                      )}
-                    </>
+                      ))}
+                    </div>
                   )}
                 </div>
               )}

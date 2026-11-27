@@ -705,7 +705,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
 
   const deskSearch = async ({ hospitalId, user, orderNumber, patientRef, patientName, token, test, from, to, status, referredBy, referralType, limit = 100 }) => {
     const lim = Math.min(Math.max(1, Number(limit) || 100), MAX_ROWS);
-    // Referral filters: a kind (internal / external / self / none = no referral recorded) and/or text that appears in the doctor or hospital name.
+    // Referral filters: a kind (internal / external / self / none = no referral recorded) and/or text that appears in the doctor name, hospital name or referral ID.
     const refType = referralType ? String(referralType).trim().toLowerCase() : "";
     if (refType && refType !== "all" && ![...REFERRAL_TYPES, "none"].includes(refType)) throw new LmError("LMS_BAD_QUERY", "Unknown referral type.", 400);
     const refQ = referredBy ? String(referredBy).trim().toLowerCase() : "";
@@ -730,7 +730,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       if (refType || refQ) {
         const ref = referralOf(order);
         if (refType && refType !== "all" && (refType === "none" ? ref !== null : !ref || ref.type !== refType)) continue;
-        if (refQ && !(ref && [ref.doctorName, ref.hospitalName].some((x) => x && x.toLowerCase().includes(refQ)))) continue;
+        if (refQ && !(ref && [ref.doctorName, ref.hospitalName, ref.referralId].some((x) => x && x.toLowerCase().includes(refQ)))) continue;
       }
       for (const line of order.tests) {
         if (testQ && !String(line.name).toLowerCase().includes(testQ)) continue;

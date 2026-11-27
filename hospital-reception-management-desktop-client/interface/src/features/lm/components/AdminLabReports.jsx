@@ -80,7 +80,7 @@ export const AdminLabReports = () => {
             <InputText value={f.token} onChange={set("token")} placeholder="Token" className="w-24 font-mono" aria-label="Token" />
             <InputText value={f.orderNumber} onChange={set("orderNumber")} placeholder="Lab order number" className="w-44 font-mono" aria-label="Lab order number" />
             <InputText value={f.test} onChange={set("test")} placeholder="Test name" className="w-40" aria-label="Test name" />
-            <InputText value={f.referredBy} onChange={set("referredBy")} placeholder="Referred by (doctor or hospital)" className="w-72" aria-label="Referred by doctor or hospital name" />
+            <InputText value={f.referredBy} onChange={set("referredBy")} placeholder="Referred by (doctor, hospital or ID)" className="w-72" aria-label="Referred by doctor name, hospital name or referral ID" />
           </div>
           <div className="flex flex-wrap gap-2 items-center">
             <label className="text-xs text-gray-500" htmlFor="alr-from">From</label><input id="alr-from" type="date" value={f.from} onChange={set("from")} className="p-inputtext p-component" />

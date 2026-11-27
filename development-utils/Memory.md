@@ -1738,3 +1738,8 @@ User: the four old tests (Dengue NS1, Malaria ICT, Widal, Thyroid Profile) were 
 - Status label is just "Approved" (no "manual approval recorded"); every design ends with a blank "Doctor's signature" line (`signature()` in reportDesigns.js).
 - Report design: with no explicit design the Administrator's current default is ALWAYS used (a design saved earlier for an order is ignored; `orderDesign.needsChoice` is always false). Already published reports keep the design they were made with.
 - Tests updated (reportDesigns, reports, flagsAndText, routesPhase5, sharedConfig, deskSearch); server 718 pass, interface 196 pass. Desktop app rebuilt and restarted. Nothing committed.
+
+## 2026-11-27 - External referral: Referral ID, hospital and doctor, all optional
+- Supersedes the Hospital / Doctor toggles of 2026-11-21: External Hospital now shows three optional boxes at once; all blank is accepted. New `referredBy.referralId` (max 60, external records only). Internal and Walk-in / Self unchanged.
+- User chose: the ID shows wherever the referral shows (screens, text filter, A4/A5, token, raw receipt text).
+- The test failures noted above were this change half done. Finished: server 755/756 (only the phase6 midnight test; 8/8 with TZ=UTC), interface 204/204, check:sync clean, live isolated run 31/31 (`_live-test/t_ref3_ui.js`). The server app must be restarted to load it (an old server drops the ID and refuses an all-blank external referral). Nothing committed.
