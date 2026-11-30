@@ -17,6 +17,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReportShell, FilterField } from "../shared/ReportShell";
 import { ReportSheet } from "../shared/ReportSheet";
 import { PagePrintDialog } from "../shared/PagePrintDialog";
+import { foldIdQuery, idSearchText } from "@/utils/patientId";
 
 const LEVELS = ["P1", "P2", "P3", "P4", "P5"];
 const LEVEL_OPTS = LEVELS.map((l) => ({ label: l, value: l }));
@@ -68,10 +69,10 @@ export const EmergencyDailyReport = () => {
 
   // Apply the patient filters (search by id/name/phone, outcome status, P-level).
   const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = foldIdQuery(search); // lower-cased, with a typed patient ID in its stored form
     const matchStatus = (r) => statusFilter === "all" ? true : statusFilter === "none" ? !r.outcome : r.outcome === statusFilter;
     const matchLevel = (r) => levelFilter === "all" ? true : levelFilter === "none" ? !r.emergencyLevel : (r.emergencyLevel || "") === levelFilter;
-    const matchSearch = (r) => !q || `${r.patient_name || ""} ${r.patient_ref || ""} ${r.patient_phone || ""} ${r.tokenNumber ?? ""}`.toLowerCase().includes(q);
+    const matchSearch = (r) => !q || `${r.patient_name || ""} ${idSearchText(r.patient_ref)} ${r.patient_phone || ""} ${r.tokenNumber ?? ""}`.toLowerCase().includes(q);
     return rows.filter((r) => matchStatus(r) && matchLevel(r) && matchSearch(r));
   }, [rows, search, statusFilter, levelFilter]);
 

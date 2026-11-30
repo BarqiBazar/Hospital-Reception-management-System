@@ -12,10 +12,11 @@ import { lmApi, errorText } from "../api/lmApi";
 import { OrderDetailDialog } from "./OrderDetailDialog";
 import { PaymentTag } from "./PaymentSummary";
 import { pkr } from "../utils/priceListHelpers";
-import { orderedByName, orderedByRole, accountCodeOf, orderedByTitle } from "../utils/orderedBy";
+import { orderedByName, orderedByRole, accountCodeOf, orderedByTitle, originDeskText } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 import { orderStatusInfo } from "../utils/templateHelpers";
 import { fmtDateTime } from "../utils/labFormat";
+import { isPatientIdQuery } from "@/utils/patientId";
 import { IconAction, LabTableHeader, RefreshButton, TABLE_PROPS, withSerial } from "./LabPage";
 
 const STATUS_OPTIONS = [
@@ -44,9 +45,9 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
     setError("");
     try {
       const q = search.trim();
-      // "P-000123" is a patient id; anything else is treated as an HMS order (receipt) number.
+      // "THQ-KH-AAA-0001", "AAA1" or an earlier "P-000123" is a patient ID; anything else is an HMS order (receipt) number.
       const filters = { status: ["received", "in_progress", "cancelled"].includes(status) ? status : undefined, limit: 100 };
-      if (q) { if (/^P-/i.test(q)) filters.patientRef = q.toUpperCase(); else filters.orderNumber = q; }
+      if (q) { if (isPatientIdQuery(q)) filters.patientRef = q.toUpperCase(); else filters.orderNumber = q; }
       setOrders(await lmApi.listOrders(filters));
     } catch (e) {
       setOrders([]);
@@ -81,6 +82,7 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
   const orderedByBody = (o) => (
     <div title={orderedByTitle(o.orderedBy)}>
       <div className="font-medium">{orderedByName(o.orderedBy)}</div>
+      {originDeskText(o.originDesk) && <div className="text-xs text-gray-500">{originDeskText(o.originDesk)}</div>}
       {o.orderedBy?.accountId && <div className="text-xs text-gray-500"><span className="font-mono">ID {accountCodeOf(o.orderedBy)}</span>{orderedByRole(o.orderedBy) ? ` · ${orderedByRole(o.orderedBy)}` : ""}</div>}
     </div>
   );
@@ -106,7 +108,7 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
       actions={<>
         {canSync && <Button icon="pi pi-sync" label="Sync from HMS" size="small" severity="secondary" outlined onClick={sync} loading={loading} tooltip="Re-check the last 7 days of laboratory fees" />}
         <RefreshButton onClick={load} loading={loading} />
-        <DebouncedSearch onSearch={setSearch} initialValue={search} placeholder="Search order number or patient ID (P-…)" minWidth="19rem" />
+        <DebouncedSearch onSearch={setSearch} initialValue={search} placeholder="Search order number or patient ID" minWidth="19rem" />
       </>}
       filters={<Dropdown value={status} options={STATUS_OPTIONS} onChange={(e) => setStatus(e.value ?? "")} placeholder="All orders" aria-label="Filter by status" style={{ minWidth: "12rem" }} />} />
   );

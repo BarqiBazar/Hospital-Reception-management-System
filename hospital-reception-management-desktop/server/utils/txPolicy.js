@@ -1,6 +1,7 @@
 /**
  * Pure transaction policy helpers (no DB / no side-effects) — safe to unit-test in isolation.
  */
+const { idMatches } = require("./patientId");
 
 // Valid OPD queue states.
 const QUEUE_STATES = new Set(["waiting", "serving", "done", "skipped"]);
@@ -13,7 +14,7 @@ const matchesFilter = (row, filter) => {
     norm(row.orderNumber).includes(filter) ||
     norm(row.patient_name).includes(filter) ||
     norm(row.patient_phone).includes(filter) ||
-    norm(row.patient_ref).includes(filter) ||
+    idMatches(row.patient_ref, filter) ||
     norm(row._id).includes(filter)
   );
 };

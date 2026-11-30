@@ -1,7 +1,8 @@
-// OPD desk scoping (government-hospital model).
+// OPD desk assignment (government-hospital model).
 //
-// A receptionist is meant to work only the OPD desk(s) they were assigned when their account was
-// created. Everyone else is unrestricted:
+// A receptionist may only REGISTER at the desk(s) assigned to the account in User Management. The assignment also
+// decides what it may see and handle of OTHER accounts' laboratory visits (utils/balance): only a receptionist assigned
+// the laboratory desk (or with nothing assigned) can. Everyone else is unrestricted:
 //   - Super Admin        (req.user.role === "admin")
 //   - Medical Supt. (MS) (staffRole === "admin")
 //   - Accountant         (staffRole === "accountant")
@@ -53,7 +54,7 @@ const resolveAllowedOpdIds = (user) => {
 };
 
 /**
- * May this user record a collection at this desk?
+ * Is this desk one of the user's assigned desks?
  *
  * @param user      the signed-in staff member
  * @param opdId     the OPD document id on the transaction (legacy assignments match on this)
@@ -74,4 +75,24 @@ const isOpdAllowed = (user, opdId, deskCode) => {
   return allowed.ids.includes(opdId);
 };
 
-module.exports = { isReceptionist, resolveAllowedDesks, resolveAllowedOpdIds, isOpdAllowed };
+/** The four desks. */
+const DESKS = ["general", "emergency", "specialist", "laboratory"];
+
+/**
+ * The account's OWN desk, recorded on the laboratory orders it raises: its primary desk (`opdType`), else the first desk
+ * code assigned to it, else the laboratory (Super Admin, or an account with no desk code).
+ */
+const homeDeskOf = (user) => {
+  const primary = norm(user?.opdType);
+  if (DESKS.includes(primary)) return primary;
+  const list = Array.isArray(user?.allowedOpds) ? user.allowedOpds : [];
+  return list.filter((x) => typeof x === "string").map(norm).find((x) => DESKS.includes(x)) || "laboratory";
+};
+
+/** The desk a laboratory order was raised from, as stored on a visit or an order; null for older records. */
+const originDeskOf = (src) => {
+  const desk = src && src.originDesk;
+  return DESKS.includes(desk) ? desk : null;
+};
+
+module.exports = { isReceptionist, resolveAllowedDesks, resolveAllowedOpdIds, isOpdAllowed, homeDeskOf, originDeskOf };

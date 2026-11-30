@@ -19,8 +19,8 @@ const SETTINGS = {
   ],
 };
 const PATIENTS = [
-  { _id: "p-civil", patient_id: "P-000001", name: "Civil Person", patientType: "Civil" },
-  { _id: "p-card", patient_id: "P-000002", name: "Card Person", patientType: "Health Card", cardNumber: "HC-1" },
+  { _id: "p-civil", patient_id: "P-000001", name: "Civil Person", patientType: "Civil", cnic: "12345-1234567-1" },
+  { _id: "p-card", patient_id: "P-000002", name: "Card Person", patientType: "Health Card", cardNumber: "HC-1", cnic: "12345-1234567-2" },
 ];
 
 // ---- views: the collections index runs its REAL map function; the others state what they depend on.

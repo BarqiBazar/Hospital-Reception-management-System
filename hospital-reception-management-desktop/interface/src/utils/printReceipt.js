@@ -75,6 +75,26 @@ export const looksThermalPrinter = (pr) =>
         .test(`${pr?.name || ""} ${pr?.displayName || ""} ${pr?.description || ""}`);
 
 /**
+ * The printer for A5 slips on this computer: the "A5 / A4 printer" chosen on the Printer screen; else the chosen printer,
+ * else the system default, as long as that one is not a receipt printer. "" = there is none to print a page on.
+ */
+export const pagePrinterName = (clientSettings, printers) => {
+    if (clientSettings?.pagePrinter) return clientSettings.pagePrinter;
+    const list = printers || [];
+    const name = clientSettings?.defaultPrinter || list.find((p) => p.isDefault)?.name || "";
+    const found = list.find((p) => p.name === name);
+    return found && !looksThermalPrinter(found) ? name : "";
+};
+
+/** `pagePrinterName` for this computer, read now. */
+export const getPagePrinter = async () => {
+    try {
+        const cs = await window.electronAPI?.getClientSettings?.();
+        return pagePrinterName(cs, cs?.pagePrinter ? [] : await window.electronAPI?.getPrinters?.());
+    } catch { return ""; }
+};
+
+/**
  * Print a slip as raw ESC/POS — the printer draws the QR itself and cuts on command.
  *
  * @param {Uint8Array} bytes composed by features/feecollection/escposSlips

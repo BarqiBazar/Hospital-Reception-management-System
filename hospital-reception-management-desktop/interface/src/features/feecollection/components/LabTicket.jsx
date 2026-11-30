@@ -3,7 +3,7 @@ import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { testLabel } from "@/utils/testLabel";
 import { tokenReferralLines } from "@/features/lm/utils/referredBy";
-import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, PatientBlock, scale } from "@/components/common/thermalSlip";
+import { SlipShell, SlipHeader, KV, KVPair, QrRow, PatientBlock, scale } from "@/components/common/thermalSlip";
 import { labQrValue } from "@/utils/labReceiptQr";
 
 const th = { fontWeight: 800, textTransform: "uppercase", padding: "2px 4px", border: "1px solid #000" };
@@ -41,10 +41,8 @@ export const LabTicket = ({ transaction, settings: settingsOverride, preview = f
     <SlipShell compact={compact} fill={fill}>
       <SlipHeader settings={settings} badge="LABORATORY" s={s} />
 
-      <SerialRow label="Lab No:" value={t.tokenNumber != null ? `${t.tokenNumber}` : null}
-        placeholder={autoHint || "--"} s={s}
-        right={<KV label="Date:" value={`${dateStr} ${timeStr}`} s={s} />} />
-      <KVPair s={s}
+      <KV label="Date:" value={`${dateStr} ${timeStr}`} s={s} />
+      <KVPair s={s} wrap
         left={<KV label="ID:" value={t.patient_ref || ""} placeholder={autoHint} s={s} />}
         right={<KV label="Receipt:" value={t.receiptNumber || t.orderNumber || ""} placeholder={autoHint} s={s} />} />
 

@@ -17,7 +17,7 @@ const SETTINGS = {
   labTests: [{ name: "CBC", price: 400 }],
   patientTypes: [{ name: "Civil" }],
 };
-const PATIENTS = [{ _id: "p-civil", patient_id: "P-000001", name: "Civil Person", patientType: "Civil" }];
+const PATIENTS = [{ _id: "p-civil", patient_id: "P-000001", name: "Civil Person", patientType: "Civil", cnic: "12345-1234567-1" }];
 const DOCTORS = [
   { _id: "doc-1", name: "Ali Khan", specialization: "Cardiology", status: "active", admin: "admin-1" },
   { _id: "doc-2", name: "Created By Admin", specialization: "ENT", status: "active", createdBy: "admin-1" },

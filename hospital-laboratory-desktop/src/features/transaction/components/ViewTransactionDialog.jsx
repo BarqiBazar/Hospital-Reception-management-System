@@ -1,11 +1,14 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useContext } from "react";
 import { Dialog } from "primereact/dialog";
 import { calculateItemPrice } from "@/utils/priceCalculations";
 import { ReportHeader } from "@/components/ReportHeader";
 import { ReportFooter } from "@/components/ReportFooter";
 import { Button } from "primereact/button";
 
-import { printReceipt } from "../../../utils/printReceipt";
+import { printReceipt, getPagePrinter } from "../../../utils/printReceipt";
+import { printPageDoc } from "@/utils/printDocument";
+import { FIXED_SLIP_FORMATS, NO_PAGE_PRINTER } from "@/features/feecollection/printSlip";
+import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { FeeReceipt } from "@/features/feecollection/components/FeeReceipt";
 import { attachReportLink, isLabReceipt } from "@/utils/reportLink";
 import { labQrMode } from "@/utils/labReceiptQr";
@@ -25,6 +28,18 @@ export const ViewTransactionsDialog = ({ visible, transaction, onHide }) => {
   }, [visible, transaction, qrMode]);
   const ready = linked && linked.source === transaction ? linked : null;
   const waiting = !ready && qrMode === "report" && isLabReceipt(transaction);
+
+  // General and Specialist OPD print only on A5 (see FIXED_SLIP_FORMATS): this fee receipt too. Others keep the roll.
+  const { showGlobalToast } = useContext(GlobalToastContext) || {};
+  const printFee = async () => {
+    if (FIXED_SLIP_FORMATS[transaction?.category?.code] !== "a5") return printReceipt();
+    const deviceName = await getPagePrinter();
+    const r = deviceName ? await printPageDoc({ htmlEl: document.getElementById("recipt-content"), pageSize: "A5", deviceName }) : null;
+    if (!r?.success) {
+      showGlobalToast?.({ severity: "warn", summary: "Not printed", life: 8000,
+        detail: deviceName ? `"${deviceName}" did not print the A5 receipt (${r?.reason || "page print failed"}).` : NO_PAGE_PRINTER });
+    }
+  };
 
   return (
     <Dialog
@@ -50,7 +65,7 @@ export const ViewTransactionsDialog = ({ visible, transaction, onHide }) => {
               size="small"
               loading={waiting}
               disabled={waiting}
-              onClick={printReceipt}
+              onClick={printFee}
             />
           </div>
         ) : (

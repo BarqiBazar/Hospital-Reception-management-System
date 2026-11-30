@@ -22,6 +22,7 @@ const { LmError } = require("../common/errors");
 const { normalizeCode, str, int, bad, head, touch } = require("../config/common");
 const { orderIdFor, STATUS } = require("../orders/orderService");
 const { NOOP } = require("../recovery/recoveryService");
+const { canonicalSeriesId } = require("../../utils/patientId");
 
 const SAMPLE_ID_RE = /^L(?:-\d{6}-\d{4,}|\d{1,9})$/;
 const STATUS_RANK = { collected: 1, received: 2, processing: 3, completed: 4 };
@@ -351,6 +352,7 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
       const found = await orders.list({ hospitalId, orderNumber: String(orderNumber), limit: 1 });
       return found.length ? listForOrder(hospitalId, found[0]._id) : [];
     }
+    if (patientRef) patientRef = canonicalSeriesId(patientRef) || patientRef;   // "AAA1" -> "THQ-KH-AAA-0001"
     let rows;
     if (patientRef) rows = await store.query("samplesByPatientRef", { startkey: [hospitalId, String(patientRef), {}], endkey: [hospitalId, String(patientRef)], descending: true, include_docs: true, limit: lim, skip: sk });
     else if (status) rows = await store.query("samplesByStatus", { startkey: [hospitalId, String(status), {}], endkey: [hospitalId, String(status)], descending: true, include_docs: true, limit: lim, skip: sk });

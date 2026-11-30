@@ -16,7 +16,12 @@ export const buildLabelHtml = (data) => {
   const { widthMm, heightMm, show } = data.label;
   const lines = [];
   if (show.patientName) lines.push(`<div class="b">${esc(data.patientName)}</div>`);
-  if (show.patientId && data.patientRef) lines.push(`<div class="big">${esc(data.patientRef)}</div>`);
+  if (show.patientId && data.patientRef) {
+    // A narrow label prints the patient ID smaller than the usual 11pt, so its last digits are never cut off.
+    // (0.23mm is the width one point of this bold face takes per character.)
+    const pt = Math.floor(((widthMm - 3) / (String(data.patientRef).length * 0.23)) * 10) / 10;
+    lines.push(`<div class="big"${pt < 11 ? ` style="font-size:${pt}pt"` : ""}>${esc(data.patientRef)}</div>`);
+  }
   if (show.orderNumber && data.orderNumber) lines.push(`<div class="big">Order ${esc(data.orderNumber)}</div>`);
   const meta2 = [];
   if (show.sampleType && data.sampleType) meta2.push(esc(data.sampleType));

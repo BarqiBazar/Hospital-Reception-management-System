@@ -7,7 +7,7 @@ const express = require("express");
 const { setup, tx, H, GOOD, recep } = require("./lm/phase5Env");
 const { createReportLinks } = require("../lm/reports/reportLinks");
 const { parse } = require("../lm/reports/pdfMerge");
-const { createPublicReportController, paymentGate } = require("../controllers/publicReport.controller");
+const { createPublicReportController, paymentGate, PASS_MS, MAX_TRIES, LOCK_MS } = require("../controllers/publicReport.controller");
 const { createReportRouter, createPublicReportApp, createRateLimiter, clientOf } = require("../routes/publicReport.routes");
 const { lanAddress, normalizeBaseUrl, reportBase, reportUrlFor, parseReportCode } = require("../utils/reportUrl");
 
@@ -19,13 +19,19 @@ const PENDING = "Your payment is pending. Please clear your outstanding payment.
 const NOT_READY = "Your laboratory report is not ready yet. Please check again later.";
 const INVALID = "This link is not valid.";
 const CANCELLED = "This laboratory order was cancelled or refunded. Please contact the reception desk.";
+const NO_CNIC = "No CNIC is saved for this order. Please visit the reception desk.";
+const LOCKED = "Too many wrong CNIC numbers. Please try again after 15 minutes.";
+const ASK = 'name="cnic"';
+const CNIC = "12345-1234567-1";
 
 const paidTx = (over = {}) => tx({ grandTotal: 1000, paidAmount: 1000, paymentStatus: "paid", fee: { ...tx().fee, programme: 0, collected: 1000 }, ...over });
 const unpaid = (paidAmount, over = {}) => paidTx({ paidAmount, fee: { ...tx().fee, programme: 0, collected: paidAmount }, balance: { patientDue: 1000, settledStatus: "paid" }, collections: [], collectedLater: 0, ...over });
 
 let s; let links; let token; let base; let publicBase; let servers = [];
 const transactions = new Map();
+const patients = new Map([["p-civil", { _id: "p-civil", cnic: CNIC }]]);
 let available = true;
+let clock = Date.now();
 
 const listen = async (app) => { const server = http.createServer(app); await new Promise((r) => server.listen(0, "127.0.0.1", r)); servers.push(server); return `http://127.0.0.1:${server.address().port}`; };
 
@@ -37,7 +43,9 @@ before(async () => {
   const controller = createPublicReportController({
     services: () => (available ? { reportLinks: links, reports: s.reports } : null),
     getTransaction: async (id) => { const t = transactions.get(id); if (!t) { const e = new Error("missing"); e.status = 404; throw e; } return t; },
+    findPatient: async (hospitalId, id) => (hospitalId === H ? patients.get(id) || null : null),
     hospitalName: async () => "Test <Hospital>",
+    now: () => clock,
   });
   const unlimited = () => true;
   const app = express();
@@ -47,10 +55,20 @@ before(async () => {
 });
 after(async () => { for (const x of servers) await new Promise((r) => x.close(r)); await s.cleanup(); });
 
-const scan = async (txId = "tx-1", t = token, init) => {
-  const res = await fetch(`${base}/r/${txId}/${t}`, init);
+const open = async (url, init) => {
+  const res = await fetch(url, { redirect: "manual", ...init });
   const body = Buffer.from(await res.arrayBuffer());
   return { status: res.status, type: res.headers.get("content-type") || "", headers: res.headers, body, text: body.toString("utf8") };
+};
+const type = (url, cnic = CNIC) => open(url, { method: "POST", body: new URLSearchParams({ cnic }) });
+/** A patient who scans, types the right CNIC and presses Download. Answers given before the CNIC come back as they are. */
+const scan = async (txId = "tx-1", t = token, init) => {
+  const url = `${base}/r/${txId}/${t}`;
+  const first = await open(url);
+  if (!first.text.includes(ASK)) return init ? open(url, init) : first;
+  const typed = await type(url);
+  assert.equal(typed.status, 303, typed.text.slice(0, 400));
+  return open(`${url}${typed.headers.get("location")}&download=1`, init);
 };
 const message = async (expected, status = 200, ...args) => {
   const r = await scan(...args);
@@ -131,7 +149,7 @@ test("paid and every report released: one combined PDF of the stored reports, no
   const r = await scan();
   assert.equal(r.status, 200, r.text.slice(0, 300));
   assert.equal(r.type, "application/pdf");
-  assert.equal(r.headers.get("content-disposition"), 'inline; filename="Lab-Reports-R-1001.pdf"');
+  assert.equal(r.headers.get("content-disposition"), 'attachment; filename="Lab-Reports-R-1001.pdf"');
   assert.match(r.headers.get("cache-control"), /no-store/);
   const a = await s.reports.downloadForLab(s.r("tx-1", 1)); const b = await s.reports.downloadForLab(s.r("tx-1", 2));
   assert.equal(parse(r.body).kids.length, a.version.pages + b.version.pages);
@@ -146,7 +164,7 @@ test("paid and every report released: one combined PDF of the stored reports, no
   assert.equal(head.status, 200); assert.equal(head.body.length, 0); assert.equal(head.headers.get("content-length"), String(r.body.length));
   const after2 = (await s.store.query("auditByTime", { startkey: [H], endkey: [H, {}], include_docs: true })).map((x) => x.doc).filter((d) => d.action === "report.download" && d.detail.audience === "patient");
   assert.equal(after2.length, 2, "a HEAD request is not a download");
-  assert.equal((await scan("tx-1", token, { method: "POST" })).status, 405);
+  for (const method of ["PUT", "DELETE"]) assert.equal((await scan("tx-1", token, { method })).status, 405, method);
 });
 
 test("a released report is still withheld when money is owed or the fee is reversed: checked on every download", async () => {
@@ -183,7 +201,7 @@ test("an order with one test gets the stored report file itself, byte for byte",
   await release(1, "tx-9");
   const r = await scan("tx-9", t9);
   assert.ok(r.body.equals((await s.reports.downloadForLab(s.r("tx-9", 1))).buffer));
-  assert.equal(r.headers.get("content-disposition"), 'inline; filename="RPT-R-1009-1-1.pdf"');
+  assert.equal(r.headers.get("content-disposition"), 'attachment; filename="RPT-R-1009-1-1.pdf"');
 });
 
 test("anything that cannot be checked is refused: laboratory unavailable, order missing, damaged file", async () => {
@@ -207,8 +225,13 @@ test("the page escapes the hospital name and carries protective headers", async 
 });
 
 test("the public listener serves the report link and NOTHING else", async () => {
-  const ok = await fetch(`${publicBase}/r/tx-1/${token}`);
-  assert.equal(ok.status, 200); assert.ok((await ok.text()).includes(PENDING));
+  const url = `${publicBase}/r/tx-1/${token}`;
+  const ok = await open(url);
+  assert.equal(ok.status, 200); assert.ok(ok.text.includes(ASK));
+  const typed = await type(url);                       // the public listener reads the CNIC form itself
+  assert.equal(typed.status, 303);
+  assert.ok((await open(`${url}${typed.headers.get("location")}`)).text.includes(PENDING));
+  assert.equal((await type(url, "1".repeat(5000))).status, 400, "an oversized form is refused");
   for (const [method, url] of [["GET", "/"], ["POST", "/admin/register"], ["POST", "/admin/login"], ["POST", "/staff/login"], ["GET", "/events"], ["GET", "/transactions"], ["GET", "/public/hospital"], ["GET", "/sync-progress"], ["POST", "/login/unlock"], ["GET", "/lms/orders"], ["GET", "/r/"], ["GET", `/r/tx-1/${token}/more`]]) {
     assert.equal((await fetch(`${publicBase}${url}`, { method })).status, 404, `${method} ${url}`);
   }
@@ -234,7 +257,10 @@ test("the compact link printed on receipts: same order and token, all capitals, 
   for (const base2 of [base, publicBase]) {
     for (const p of [`/R/${code}`, `/r/${code.toLowerCase()}`, `/r/${txId}/${t}`]) {
       const res = await fetch(`${base2}${p}`);
-      assert.equal(res.status, 200, p); assert.ok((await res.text()).includes(PENDING), p);
+      assert.equal(res.status, 200, p); assert.ok((await res.text()).includes(ASK), p);
+      const typed = await type(`${base2}${p}`);
+      assert.equal(typed.status, 303, p);
+      assert.ok((await open(`${base2}${p}${typed.headers.get("location")}`)).text.includes(PENDING), p);
     }
   }
   // Altered, truncated, padded or foreign codes: the one "not valid" answer.
@@ -246,6 +272,103 @@ test("the compact link printed on receipts: same order and token, all capitals, 
   assert.equal(parseReportCode(`${code.slice(0, 25)}B${code.slice(26)}`), null, "only the exact spelling is accepted");
   // An order id that is not a uuid keeps the long form.
   assert.equal(reportUrlFor("http://host:8100", "tx-1", token), `http://host:8100/r/tx-1/${token}`);
+});
+
+/** A fresh paid order with its link, so one test's wrong tries and passes never touch another's. */
+const order = async (id, over = {}) => {
+  transactions.set(id, paidTx({ _id: id, ...over }));
+  return `${base}/r/${id}/${await links.tokenFor({ hospitalId: H, txId: id })}`;
+};
+
+test("a scan asks for the CNIC first and shows nothing about the patient or the money", async () => {
+  const url = await order("tx-ask");
+  transactions.set("tx-ask", unpaid(0, { _id: "tx-ask" }));
+  const r = await open(url);
+  assert.equal(r.status, 200);
+  assert.ok(r.text.includes("Enter your CNIC") && r.text.includes(ASK) && r.text.includes('<form method="post">'));
+  assert.ok(r.text.includes("Test &lt;Hospital&gt;"));
+  for (const secret of [PENDING, "Civil Person", "P-000001", "Download report", CNIC, "1234512345671"]) assert.ok(!r.text.includes(secret), secret);
+  assert.match(r.headers.get("content-security-policy"), /form-action 'self'/);
+  assert.match(r.headers.get("cache-control"), /no-store/);
+  assert.equal((await open(`${url}?download=1`)).type.includes("text/html"), true, "download without a pass is the form");
+});
+
+test("a correct CNIC with or without dashes opens the Download report button; the button gives the file", async () => {
+  transactions.set("tx-1", paidTx());
+  const url = `${base}/r/tx-1/${token}`;
+  for (const typedAs of [CNIC, "1234512345671", " 12345 1234567 1 "]) {
+    const typed = await type(url, typedAs);
+    assert.equal(typed.status, 303, typedAs);
+    const next = typed.headers.get("location");
+    assert.match(next, /^\?k=[0-9a-z]+\.[A-Za-z0-9_-]{43}$/);
+    const page = await open(`${url}${next}`);
+    assert.ok(page.text.includes("Your report is ready"), page.text.slice(0, 300));
+    assert.ok(page.text.includes(`href="${next}&amp;download=1">Download report</a>`));
+    assert.match(page.headers.get("content-security-policy"), /form-action 'none'/);
+    assert.equal((await open(`${url}${next}&download=1`)).type, "application/pdf");
+  }
+});
+
+test("wrong CNIC: tries are counted per order, the fifth locks it for 15 minutes, a short entry costs nothing", async () => {
+  const url = await order("tx-lock");
+  const short = await type(url, "12345");
+  assert.ok(short.text.includes("Enter all 13 digits.") && short.text.includes(ASK));
+  for (let i = 1; i < MAX_TRIES; i += 1) {
+    const r = await type(url, "99999-9999999-9");
+    const left = MAX_TRIES - i;
+    assert.equal(r.status, 200);
+    assert.ok(r.text.includes(`CNIC does not match. ${left} ${left === 1 ? "try" : "tries"} left.`), r.text);
+    assert.equal(r.headers.get("location"), null);
+  }
+  const last = await type(url, "99999-9999999-9");
+  assert.equal(last.status, 429); assert.ok(last.text.includes(LOCKED));
+  const right = await type(url);
+  assert.equal(right.status, 429, "locked even for the right CNIC"); assert.equal(right.headers.get("location"), null);
+  assert.ok((await open(url)).text.includes(LOCKED));
+  assert.equal((await type(await order("tx-lock-2"))).status, 303, "another order is not locked");
+  clock += LOCK_MS + 1;
+  assert.equal((await type(url)).status, 303);
+});
+
+test("the pass belongs to one order, cannot be altered, and expires", async () => {
+  const url = await order("tx-pass");
+  const other = await order("tx-pass-2");
+  const k = (await type(url)).headers.get("location");
+  assert.ok(!(await open(`${url}${k}`)).text.includes(ASK));
+  const [when, sig] = k.slice(3).split(".");
+  const later = (parseInt(when, 36) + 60000).toString(36);
+  const bad = [`${other}${k}`, `${url}?k=${later}.${sig}`, `${url}?k=${when}.${sig.slice(0, -1)}${sig.endsWith("A") ? "B" : "A"}`, `${url}?k=x`, `${url}${k}&k=${when}.${sig}`];
+  for (const address of bad) {
+    for (const extra of ["", "&download=1"]) {
+      const r = await open(`${address}${extra}`);
+      assert.ok(r.text.includes(ASK) && r.type.includes("text/html"), address + extra);
+    }
+  }
+  clock += PASS_MS + 1;
+  assert.ok((await open(`${url}${k}`)).text.includes(ASK), "expired");
+});
+
+test("whose CNIC: the patient's record today, else the copy on the visit; none saved means reception", async () => {
+  const none = await order("tx-none-cnic", { patient_id: "p-none" });
+  patients.set("p-none", { _id: "p-none", cnic: "" });
+  for (const r of [await open(none), await type(none)]) {
+    assert.equal(r.status, 200); assert.ok(r.text.includes(NO_CNIC)); assert.ok(!r.text.includes(ASK));
+  }
+  patients.set("p-none", { _id: "p-none", cnic: "22222-2222222-2" });          // reception adds it: the old token works
+  assert.ok((await open(none)).text.includes(ASK));
+  assert.equal((await type(none, "22222-2222222-2")).status, 303);
+
+  const copy = await order("tx-copy", { patient_id: "p-gone", patient_cnic: "33333-3333333-3" });
+  assert.equal((await type(copy, "33333-3333333-3")).status, 303);
+  const corrected = await order("tx-fixed", { patient_cnic: "44444-4444444-4" });  // the record was corrected since billing
+  assert.equal((await type(corrected, "44444-4444444-4")).status, 200);
+  assert.equal((await type(corrected)).status, 303);
+  assert.equal((await type(await order("tx-short", { patient_id: "walk-in", patient_cnic: "12345" }))).status, 200);
+});
+
+test("a wrong link never reaches the CNIC form, whatever is typed", async () => {
+  const r = await type(`${base}/r/tx-1/${"x".repeat(22)}`);
+  assert.equal(r.status, 404); assert.ok(r.text.includes(INVALID)); assert.ok(!r.text.includes(ASK));
 });
 
 test("rate limits: per caller and overall; forwarding headers count only on the public listener", () => {

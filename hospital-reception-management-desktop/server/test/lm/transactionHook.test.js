@@ -13,7 +13,7 @@ const SETTINGS = {
   labTests: [{ name: "CBC", price: 400 }, { name: "X-Ray Chest", price: 600 }],
   patientTypes: [{ name: "Civil" }],
 };
-const PATIENTS = [{ _id: "p-civil", patient_id: "P-000001", name: "Civil Person", patientType: "Civil", gender: "male", age: 40 }];
+const PATIENTS = [{ _id: "p-civil", patient_id: "P-000001", name: "Civil Person", patientType: "Civil", cnic: "12345-1234567-1", gender: "male", age: 40 }];
 const admin = { role: "admin", _id: "admin-1", name: "Super Admin" };
 
 const load = async ({ brokenLm = false, noLm = false } = {}) => {

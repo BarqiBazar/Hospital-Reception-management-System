@@ -1,6 +1,6 @@
 /**
  * Massive demo seed → LOCAL PouchDB (paper-slip model). Adds a large, realistic dataset:
- *   - ~350 patients (P-###### IDs, patient types, AJK locations)
+ *   - ~350 patients (THQ-KH-AAA-#### IDs, patient types, AJK locations)
  *   - a handful of extra receptionists (by desk type)
  *   - ~2500 fee transactions over the last 45 days: General OPD (fixed fee) + Emergency (free),
  *     assigned to receptionists, some handed-over/received.
@@ -14,6 +14,7 @@ process.env.COUCH_DB_URI = ""; // force local-only (no sync side effects during 
 const { v4: uuid } = require("uuid");
 const bcrypt = require("bcryptjs");
 const db = require("../db/config");
+const { PATIENT_ID_PREFIX, formatPatientId } = require("../utils/patientId");
 
 const rand = (a) => a[Math.floor(Math.random() * a.length)];
 const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -77,8 +78,8 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
     const receptionists = existingReception.map((s) => ({ _id: s._id, name: s.name, role: "staff", adminId }));
 
     // ---- PATIENTS
-    const patientCounter = await db.dbPatientsId.get("id_counter").catch(() => ({ _id: "id_counter", last_patient_id: 0 }));
-    let pid = patientCounter.last_patient_id || 0;
+    const patientCounter = await db.dbPatientsId.get(`series_counter:${PATIENT_ID_PREFIX}`).catch(() => ({ _id: `series_counter:${PATIENT_ID_PREFIX}`, last_seq: 0 }));
+    let pid = patientCounter.last_seq || 0;
     const patients = [];
     for (let i = 0; i < 350; i++) {
       pid += 1;
@@ -88,14 +89,14 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
       const ptype = rand(["Civil", "Civil", "Civil", "Government Employee", "Government Employee", "Health Card"]);
       const needsCard = ptype === "Health Card" || ptype === "Government Employee";
       patients.push({
-        _id: uuid(), patient_id: `P-${String(pid).padStart(6, "0")}`, name,
+        _id: uuid(), patient_id: formatPatientId(pid), name,
         fatherHusbandName: `${rand(FIRST_M)} ${rand(LAST)}`, gender, age: randInt(1, 85), phone: phone(),
         location: { district: rand(DISTRICTS), tehsil: "", unionCouncil: "", village: "" },
         patientType: ptype, cardNumber: needsCard ? `${ptype === "Health Card" ? "HC" : "SC"}-${randInt(1000000, 9999999)}` : "", ...owned,
       });
     }
     await db.dbPatients.bulkDocs(patients);
-    await db.dbPatientsId.put({ ...patientCounter, last_patient_id: pid });
+    await db.dbPatientsId.put({ ...patientCounter, last_seq: pid });
 
     // ---- TRANSACTIONS across the last 45 days
     const refCounter = await db.dbTransactions && await db.dbTransactionsRef.get("id_counter").catch(() => ({ _id: "id_counter", last_transaction_ref: 0 }));

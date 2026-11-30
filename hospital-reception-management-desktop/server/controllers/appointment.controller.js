@@ -1,5 +1,6 @@
 const { dbAppointments, dbPatients } = require("../db/config");
 const { logError } = require("../utils/logger");
+const { idMatches } = require("../utils/patientId");
 const {
   convertTimeToMinutes,
   isTimeOverlapping,
@@ -379,10 +380,9 @@ const getAppointments = async (req, res) => {
     // ----- global filter -----
     if (filter) {
       appointments = appointments.filter((a) => {
-        const ref = (a?.patient_ref ?? "").toString().toLowerCase();
         const name = (a?.patient_name ?? "").toString().toLowerCase();
         const phone = (a?.patient_phone ?? "").toString().toLowerCase();
-        return ref.includes(filter) || name.includes(filter) || phone.includes(filter);
+        return idMatches(a?.patient_ref, filter) || name.includes(filter) || phone.includes(filter);
       });
     }
 

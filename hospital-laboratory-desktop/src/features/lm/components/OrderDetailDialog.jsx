@@ -15,7 +15,7 @@ import { CONFIG_STATUS, LINE_STATUS, SAMPLE_STATUS, orderStatusInfo } from "../u
 import { fmtDateTime } from "../utils/labFormat";
 import { PaymentSummary, PaymentTag } from "./PaymentSummary";
 import { pkr } from "../utils/priceListHelpers";
-import { orderedByText, orderedByTitle } from "../utils/orderedBy";
+import { orderedByText, orderedByTitle, originDeskText } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 
 const fmt = (iso) => fmtDateTime(iso, "");
@@ -114,6 +114,7 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
             <div className="text-sm text-gray-600 text-right">
               <div>Token {order.hmsTokenNumber ?? "-"} · ordered {fmt(order.orderedAt)}</div>
               <div title={orderedByTitle(order.orderedBy)}>Ordered by <span className="font-medium">{orderedByText(order.orderedBy)}</span></div>
+              {originDeskText(order.originDesk) && <div>{originDeskText(order.originDesk)}</div>}
               <div title={referredByTitle(order.referredBy)}>Referred by <span className="font-medium">{referredByText(order.referredBy)}</span></div>
               {(() => { const st = orderStatusInfo({ status: order.status, lines }); return <Tag value={st.label} severity={st.severity} />; })()}
               {order.reviewRequired && <div className="mt-1"><Tag value={`Needs review: ${order.reviewRequired.reason}`} severity="warning" /></div>}

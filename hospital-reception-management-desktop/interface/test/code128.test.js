@@ -115,3 +115,11 @@ test("label text is HTML-escaped (a patient name cannot inject markup)", () => {
   assert.ok(!html.includes("<script>"));
   assert.match(html, /&lt;script&gt;/);
 });
+
+test("a narrow label prints a long patient ID smaller so its end is never cut off", () => {
+  const at = (widthMm, patientRef) => buildLabelHtml(data({ patientRef, label: { widthMm, heightMm: 30, show: data().label.show } }));
+  const size = Number(/<div class="big" style="font-size:([\d.]+)pt">THQ-KH-AAA-0001<\/div>/.exec(at(30, "THQ-KH-AAA-0001"))?.[1]);
+  assert.ok(size > 6 && size < 11, `${size}`);
+  assert.match(at(50, "THQ-KH-AAA-0001"), /<div class="big">THQ-KH-AAA-0001<\/div>/);
+  assert.match(at(30, "P-000001"), /<div class="big">P-000001<\/div>/);
+});

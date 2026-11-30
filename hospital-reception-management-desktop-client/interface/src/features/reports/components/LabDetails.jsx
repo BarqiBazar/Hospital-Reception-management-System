@@ -19,6 +19,7 @@ import { useSettings } from "@/hooks/useSettings";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { outstandingOf, receivedOf } from "@/utils/balance";
 import { useDebounce } from "@/hooks/useDebounce";
+import { foldIdQuery, idSearchText } from "@/utils/patientId";
 
 const ymd = (d) => { const p = (x) => `${x}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 const num = (n) => new Intl.NumberFormat("en-PK").format(Number(n) || 0);
@@ -103,11 +104,11 @@ export const LabDetails = () => {
   const visibleVisits = useMemo(() => {
     let list = visits;
     if (test !== "all") list = list.filter((t) => (t.fee?.tests || []).some((x) => x?.name === test));
-    const q = debouncedSearch.trim().toLowerCase();
+    const q = foldIdQuery(debouncedSearch); // lower-cased, with a typed patient ID in its stored form
     if (q) {
       list = list.filter((t) =>
         `${t.patient_name || ""}`.toLowerCase().includes(q) ||
-        `${t.patient_ref || ""}`.toLowerCase().includes(q) ||
+        idSearchText(t.patient_ref).includes(q) ||
         `${t.patient_phone || ""}`.includes(q) ||
         `${t.receiptNumber || ""}`.toLowerCase().includes(q));
     }

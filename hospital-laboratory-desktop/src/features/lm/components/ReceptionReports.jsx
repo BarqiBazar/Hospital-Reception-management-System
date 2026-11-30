@@ -8,7 +8,7 @@ import { Tag } from "primereact/tag";
 import { Dialog } from "primereact/dialog";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
-import { orderedByName, orderedByTitle } from "../utils/orderedBy";
+import { orderedByName, orderedByTitle, originDeskText } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 import { lmApi, errorText } from "../api/lmApi";
 import { deskAction, downloadBlob, pdfName } from "../utils/reportHelpers";
@@ -71,7 +71,7 @@ export const ReceptionReports = ({ can }) => {
       filters={
         <div className="flex flex-wrap gap-2 items-center w-full" onKeyDown={(e) => e.key === "Enter" && search()}>
           <InputText value={f.patientName} onChange={set("patientName")} placeholder="Patient name" className="w-44" aria-label="Patient name" />
-          <InputText value={f.patientRef} onChange={set("patientRef")} placeholder="Patient ID" className="w-36 font-mono" aria-label="Patient ID" />
+          <InputText value={f.patientRef} onChange={set("patientRef")} placeholder="Patient ID" className="w-48 font-mono" aria-label="Patient ID" />
           <InputText value={f.token} onChange={set("token")} placeholder="Token" className="w-24 font-mono" aria-label="Token" />
           <InputText value={f.orderNumber} onChange={set("orderNumber")} placeholder="Lab order number" className="w-44 font-mono" aria-label="Lab order number" />
           <InputText value={f.test} onChange={set("test")} placeholder="Test name" className="w-40" aria-label="Test name" />
@@ -90,7 +90,7 @@ export const ReceptionReports = ({ can }) => {
           <Column field="_sn" header="S. No" />
           <Column header="Patient" style={{ minWidth: "10rem" }} body={(r) => <div><div className="font-medium">{r.patient?.name || "Walk-in"}</div><div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></div>} />
           <Column header="Order / Token" body={(r) => <div><span className="font-mono whitespace-nowrap">{r.orderNumber}</span><div className="text-xs text-gray-500">Token {r.token ?? "-"}</div></div>} />
-          <Column header="Ordered by" body={(r) => <span title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</span>} />
+          <Column header="Ordered by" body={(r) => <div title={orderedByTitle(r.orderedBy)}><div>{orderedByName(r.orderedBy)}</div>{originDeskText(r.originDesk) && <div className="text-xs text-gray-500">{originDeskText(r.originDesk)}</div>}</div>} />
           <Column header="Referred by" body={(r) => <span className="whitespace-nowrap" title={referredByTitle(r.referredBy)}>{referredByText(r.referredBy)}</span>} />
           <Column header="Test" style={{ minWidth: "11rem" }} body={(r) => (
             <div>{r.testName}

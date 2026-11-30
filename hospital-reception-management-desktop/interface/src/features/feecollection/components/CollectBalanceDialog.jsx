@@ -111,7 +111,7 @@ export const CollectBalanceDialog = ({ visible, transaction = null, onClose }) =
         </div>
       )}
 
-      {!transaction && found && !found.length && <p className="text-sm text-gray-500">No laboratory visit has that receipt number.</p>}
+      {!transaction && found && !found.length && <p className="text-sm text-gray-500">No laboratory visit you can collect for has that receipt number.</p>}
       {!transaction && found && !!found.length && !txn && (
         <div className="space-y-2">
           {found.map((t) => (

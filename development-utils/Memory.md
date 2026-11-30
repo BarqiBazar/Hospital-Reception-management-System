@@ -3,6 +3,130 @@
 > Running record of what was done, decided, and deferred, so context survives across sessions.
 > Newest entries at the top. See `Phases.md` for the plan and `Project-Status.md` for the status table.
 
+## Committed and pushed (2026-11-30)
+
+All work from 2026-11-29 and 2026-11-30 below went to `feature/lm-module` in one commit; "Nothing committed" in those
+entries is now old. Installers were not rebuilt for it and `main` was not changed.
+
+## Fixed paper: OPD on A5, laboratory token on thermal, lab report on A4 (2026-11-30)
+
+- Rule `FIXED_SLIP_FORMATS` (`features/feecollection/printSlip.js`): General and Specialist OPD = A5, Laboratory =
+  thermal. It beats the Super Admin's desk table, the machine override and preview buttons; Emergency keeps the policy.
+  An A5 slip never falls back to the roll (the desk is told why). Report dialogs (`PagePrintDialog`) are unchanged.
+- Each computer keeps two printers: `defaultPrinter` (receipt) and new `pagePrinter` ("A5 / A4 printer", Printer
+  screen and the picker beside the preview). Without it, a page uses a chosen / default printer only if it is not thermal.
+- Lab report: new `print-pdf` handler (server app and reception `main.js` + `preload.js`) prints the PDF on A4 to
+  `pagePrinter`; none chosen, failure, or the laboratory desk app = the Windows print window as before.
+- Checked: `interface/test/slipPaper.test.js`, isolated app run `D:\Projects\_live-test\paper_ui.js` (24 checks, prints
+  recorded only). **Not checked: any real paper output**, including whether the silent A4 report print comes out
+  non-blank (the user skipped the "Microsoft Print to PDF" check). If blank: send reports to the print window again.
+
+## "ID:" on every registration slip, no "Lab No" on the laboratory token (2026-11-30)
+
+- All three desks now write the patient ID as **`ID:`** (was `CRP:` on OPD and `B.No:` on Emergency; A5/A4 label `ID`).
+- The laboratory token no longer prints **Lab No** (roll preview, raw printer, A5/A4): only the date is on that row. The
+  token number is still saved and searchable; OPD and Emergency keep `Serial`.
+- Checked by `interface/test/slipLabels.test.js` (builds the real slips) and a rendered picture of them. Not printed on paper.
+- Seen, not changed: the Emergency roll preview shows CNIC (and Brought By) twice (`PatientHistorySheet.jsx`).
+
+## Patient phone number on all reception tokens (2026-11-30)
+
+- Cause: the visit already saved `patient_phone`; no token layout read it, and the live preview did not pass it.
+- Added a **Phone** line just above CNIC in `thermalSlip.PatientBlock`, `escposSlips.patientLines` and `PageSlip`;
+  `previewTxn` sends the typed number, else the chosen patient's. **User decision: shown only when there is a number
+  (like CNIC), no "N/A"** (this replaced the written requirement). No server / database change; `FeeReceipt` already
+  did this. Printer test slip has a sample number.
+- Verified: server 840, interface 216, check:sync; live isolated app `phone_check.js` (4 desks, with / without a
+  number: preview, slip window 80/A5/A4, page print, reprint, View details) all pass after fixing two mistakes in the
+  test itself; raw thermal printer data checked in text mode and as the drawn picture. Not tried on a real printer.
+- Installers not rebuilt. Nothing committed.
+
+## Desk buttons follow User Management again (2026-11-29, later the same day)
+
+**Supersedes "every account sees all four desks" in the entry below.** User request: the admin controls the desk.
+
+- Registration shows exactly the desks ticked in **User Management → OPD Desk Access**
+  (`utils/receptionDesks.registrationDesks`), the row also with one button; nothing ticked = General OPD, supervisors
+  all four. The server desk check in `createTransaction` is back (403 for a desk that is not ticked).
+- So an account orders a lab test only if **Laboratory is ticked**. Visibility rule unchanged: such an account also
+  sees all lab bills and can collect / print their report QR (the user was told); the Laboratory Reports list stays
+  own-account only.
+- "Multiple desks" now saves in button order, so General OPD is the main desk (`opdType`) whenever ticked.
+- A desk change shows after that person signs in again (the server applies it at once).
+- Verified: server 840, interface 216, check:sync; live `nav_check.js` 85/86 (the miss was test data: CBC needs a
+  field chosen) and `desk_ui.js` 92/92 on the isolated app, including the admin changing desks in the real screen.
+- The 1.2.0 installers still show all four desks (not rebuilt). Nothing committed.
+
+## Four desk buttons on every account; version 1.2.0 Windows installers (2026-11-29)
+
+**Supersedes the "Visit | Lab test" switch, the Registration dropdown and the per-desk registration limit below.**
+User requests after trying the app:
+
+- Every account that can register sees all four desk buttons and may register at any of them (server desk check in
+  `createTransaction` removed). It starts on its own desk (`opdType`). **Visit / Lab test is gone**; a lab test is
+  ordered with the **Laboratory** button. `originDesk` is now the account's own desk (`opdScope.homeDeskOf`),
+  server-derived; the ordering account may always collect / print the QR for its own lab order.
+- What the desk assignment still does: `canSeeLabVisit` / `canHandleLabBilling` - only an account assigned the
+  Laboratory desk (or none) sees and handles other accounts' lab visits.
+- Laboratory Reports is under **Reports** on General OPD accounts (own desk General, even with all desks assigned);
+  other desks keep the top tab.
+- Found on this PC: `reception_general`, `_emergency`, `_specialist` have `labreports.view` switched off (saved
+  27 Nov), which is why the page was missing. The user switches it on in User Management.
+- Installers: 1.2.0, Windows x64, **no keys / website** (those PCs can never update by themselves), built from the
+  uncommitted working tree in `D:\Projects\_hrms-build-1.2.0`; files in `D:\Projects\HRMS-Windows-Builds\1.2.0`.
+  NOT done: installing a setup file, real printer, phone scan. Nothing committed.
+- **Fixed a startup crash of the installed server app** ("Cannot find module 'compression'": `server/index.js` runs
+  from app.asar and plain-required a server-only package; present since August, so the **1.1.0 server installer does
+  not start** - confirmed by listing its app.asar; 1.0.2 very likely too, not checked).
+  Guard: `server/test/packagedRequires.test.js`.
+  A headless server test is not enough (it loads from `resources/app/server`): always start the packaged **app**.
+- Verified: server 840, interface 214; live `desk_ui.js` 88/89 (the miss was the test's expected heading),
+  `nav_check.js` 62/62 on the dev build and 62/62 on the packaged server app.
+
+## Laboratory orders from the General, Emergency and Specialist desks (2026-11-29)
+
+Request: these desks order lab tests and see only their own reports; Laboratory desk and Super Admin unchanged.
+User decisions: General Reception = General OPD (one desk); the ordering desk takes the money; Emergency lab
+tests cost the normal lab price (Emergency visits stay free); a report is visible to the **account** that ordered
+it (the existing rule), not the whole desk.
+
+- Registration on those three desks has a **Visit | Lab test** switch. "Lab test" is the laboratory form; the
+  visit is an ordinary laboratory one (category, price, token series, queue) plus `originDesk` on the visit and
+  the LM order (outside the change fingerprint). The server checks the account may work that desk
+  (`opdScope.mayOrderLabFrom`). Lab lists show "Ordered from <desk>"; older orders show nothing.
+- `balance.canHandleLabBilling` also allows the ordering account (balance, receipt search, report QR).
+- `balance.canSeeLabVisit`: a receptionist who does not work the laboratory desk no longer sees other accounts'
+  laboratory visits (patient history, status tabs, transaction report, queue, duplicate reply, handover mark,
+  token status). Super Admin, MS, Accountant, laboratory desk and unassigned receptionists are unchanged.
+- Unchanged: Laboratory desk sees only its own orders' reports; the ordering account can open the NOT APPROVED
+  preview before release.
+- Verified: server 839, interface 211 tests, check:sync clean; live isolated run (`_live-test/desk_ui.js`,
+  port 18100) 85/85 twice (one earlier pass stopped at the first report screen; its message was not kept).
+  NOT done: real printer, phone scan, client/laboratory installers. Update the **server PC first** (an older
+  server refuses these desks' lab orders). Nothing committed.
+- Follow-up the same day (user request): on a **General OPD only** receptionist account, Laboratory Reports is under
+  the **Reports** menu (first item) instead of a top bar tab (`utils/receptionDesks.isGeneralOpdOnly`; no desk set
+  counts as General). Emergency, Specialist, Laboratory, multi-desk accounts and Super Admin keep the tab.
+  Verified: server 839, interface 214, `_live-test/nav_check.js` 13/13.
+- Second follow-up (user request): the page's **Register for: Visit | Lab test** buttons are gone. The top bar's
+  **Registration** item is now a dropdown (Register for Visit / Register for Lab test, `?for=lab`) on every account
+  with a General, Emergency or Specialist desk, Super Admin / MS included; a Laboratory-only account keeps the plain
+  link. The "Working desk" buttons are unchanged; switching desk goes back to the visit form.
+  Verified: server 839, interface 215, live `desk_ui.js` 85/85 and `nav_check.js` 30/30.
+
+## Windows-only build of 1.1.0 (2026-11-27)
+
+On request, Windows installers only, built from commit `1e0e243` (includes the laboratory token change below).
+No code changed; the Linux code is still there. Built **without signing keys or website address**: the Updates
+screen shows "not set up", and PCs installed from these files **can never update by themselves**.
+
+- Files: `D:\Projects\HRMS-Windows-Builds\1.1.0\` (Server, Client, Laboratory, `SHA256SUMS.txt`), unsigned.
+- Built in a separate clone, `D:\Projects\_hrms-build-1.1.0`, with the `electron-builder` command from
+  `scripts/release.js`, because `npm run release` refuses without keys.
+- Verified: server 824, interface 210 tests (one removed with the token change), version and sync checks; no
+  settings files or keys inside any app; packaged server run headless on port 18100 with temporary data.
+- NOT done: installing any setup file, upgrade from 1.0.2, new screens clicked through.
+
 ## Laboratory token: submission sections removed (2026-11-27)
 
 On request, the laboratory reception token no longer prints **Submitted Tests, Non-Submitted Tests or a
@@ -1778,3 +1902,23 @@ User: the four old tests (Dengue NS1, Malaria ICT, Widal, Thyroid Profile) were 
 - Verified: server 824, interface 211; real electron-updater check+download in Electron; trial release (throwaway keys) built 9 files; packaged server run headless on Windows and WSL (version, data copy, shutdown, settings carry-over script).
 - NOT done: installing any build or update, installer.nsh on real Windows, Linux pkexec/AppImage replace on a desktop, new screens clicked through. Needs signing keys + website address. Nothing committed.
 - Note: `lm/results.test.js` AUDIT test is flaky (looks for "3.6", which a timestamp can contain).
+
+## 2026-11-30 - Patient ID THQ-KH-AAA-0001
+- New patients: `THQ-KH-AAA-0001` to `AAA-9999`, then `AAB-0001`. `THQ-KH` is fixed (user's choice). Earlier patients keep `P-######`; nothing is migrated. Receipt, sample, claim and refund numbers unchanged.
+- Rules in `server/utils/patientId.js` (screen mirror `interface/src/utils/patientId.js`, parity test). Counter `patients_id` / `series_counter:THQ-KH` (old `id_counter` untouched); an ID already on a patient is never reissued.
+- Search: full ID, no hyphens, `AAA1`; `P5` in reception/patient/ledger boxes (lab screens: full old ID only). A bare number that fits several patients is never auto-loaded: the scan box shows a pick list. The fixed prefix is never search text. New view `patients/byIdNumber`; `patients/search` rebuilds once at first start.
+- Also fixed: a health-card claim is released when the registration fails to save.
+- All three apps must be updated together. Two server PCs that cannot sync could issue the same ID (as before).
+
+## 2026-11-30 - CNIC check after the laboratory token's QR scan
+- Request: scanning the token's QR code asks for the CNIC; after a correct one a Download report button (or the payment / not ready message). Before this the PDF opened directly.
+- User's choices: CNIC compulsory at laboratory registration (child: parent's); only a Download button; the token keeps printing the CNIC (so a token holder can pass the check).
+- `publicReport.controller.js`: GET form, POST compare (5 wrong tries lock that order 15 minutes, in memory), 303 to a 15-minute signed pass, `&download=1` sends an attachment. Compared with the patient's record, else the visit's copy; none saved = visit reception.
+- `createTransaction` refuses a laboratory visit without 13 digits (`LAB_CNIC_REQUIRED`), walk-in included. Screens: registration requires it, same-phone pick saves it, Patients create/edit has a CNIC box. `server/utils/cnic.js` mirrored in `interface/src/utils/cnic.js`.
+- The server app must be restarted and all desks updated together. Details: LM-Operations.md section 7. Nothing committed.
+
+## 2026-11-30 - CNIC compulsory for every patient registration
+- Extends the laboratory rule of the same day to all desks. User's choices: Emergency too, even Unknown / Unidentified; no exception (child: parent's CNIC).
+- Server: `createPatient` (before card claim and patient ID), `createTransaction` (every category, so no walk-in), `updatePatient` (a changed CNIC must be whole). Code `CNIC_REQUIRED` replaces `LAB_CNIC_REQUIRED`.
+- Screens: registration CNIC required on all desks, Patients create/edit required, the unlinked `/feecollection` page lost its Walk-in choice.
+- The server app must be restarted and all desks updated together. Nothing committed.

@@ -10,6 +10,7 @@ import { DEFAULT_LOGO } from "@/assets/defaultLogo";
 import { ChangePasswordDialog } from "@/features/account/components/ChangePasswordDialog";
 import { MyAccountDialog } from "@/features/account/components/MyAccountDialog";
 import { adminCanOpen, canAccessRoute } from "@/conf/routePermissions";
+import { isGeneralAccount } from "@/utils/receptionDesks";
 
 const ROLE_LABELS = {
   admin: "Super Admin",
@@ -24,6 +25,7 @@ export default function Navbar() {
   const [permissions, setPermissions] = useState({});
   const [userRole, setUserRole] = useState("");
   const [staffRole, setStaffRole] = useState("");
+  const [desks, setDesks] = useState({});   // { allowedOpds, opdType } of a receptionist
   const [displayName, setDisplayName] = useState("");
   const [accountHandle, setAccountHandle] = useState("");
   const [showChangePw, setShowChangePw] = useState(false);
@@ -46,6 +48,7 @@ export default function Navbar() {
         setPermissions(token?.permissions || {});
         setUserRole(token?.role || "");
         setStaffRole(token?.staffRole || "");
+        setDesks({ allowedOpds: token?.allowedOpds, opdType: token?.opdType });
         setDisplayName(token?.name || "");
         // Secondary identifier under the name: admin logs in by email, staff by username.
         setAccountHandle(token?.email || token?.username || "");
@@ -244,8 +247,10 @@ export default function Navbar() {
     }
     // Laboratory Reports: its OWN top-level item beside Patients and Patient Flow (not inside the Laboratory or Reports dropdowns).
     // The Super Admin opens the administrator page; a receptionist holding labreports.view opens the reception page.
+    // A General OPD account is the exception: it has the same page under the Reports menu (below).
+    const underReports = isReception && isGeneralAccount(desks);
     if (userRole === "admin") items.push(nav("Laboratory Reports", "pi pi-file-pdf", "/lms/admin-reports"));
-    else if (isReception) items.push(nav("Laboratory Reports", "pi pi-file-pdf", "/lms/lab-reports"));
+    else if (isReception && !underReports) items.push(nav("Laboratory Reports", "pi pi-file-pdf", "/lms/lab-reports"));
     // A receptionist sees only THEIR OWN collections + a personal analytics tab + their cash ledger.
     if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
     if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
@@ -253,6 +258,7 @@ export default function Navbar() {
     if (isReception) items.push(nav("My Ledger", "pi pi-wallet", "/my-ledger"));
 
     const reports = [
+      underReports && nav("Laboratory Reports", "pi pi-file-pdf", "/lms/lab-reports"),
       hasPermission("financialreports", "view") && nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"),
       hasPermission("financialreports", "view") && nav("Financial Report", "pi pi-file-export", "/report/financial"),
       hasPermission("financialreports", "view") && nav("Emergency Daily Report", "pi pi-bolt", "/emergency-report"),
@@ -430,16 +436,13 @@ export default function Navbar() {
         aria-haspopup="true"
         title={`${accountName} · ${roleLabel}`}
         onClick={(e) => accountMenuRef.current?.toggle(e)}
-        className="group flex items-center gap-2.5 rounded-full pl-1 pr-2.5 py-1 border transition-all hover:shadow-sm"
+        className="group flex items-center gap-1.5 rounded-full pl-1 pr-1 md:pr-2.5 py-1 border transition-all hover:shadow-sm"
         style={{ borderColor: "#e5edfb", background: "#fff" }}
       >
+        {/* Letters only; the name and role are in the tooltip and at the top of the menu. */}
         <span className="flex items-center justify-center h-9 w-9 rounded-full text-white font-bold text-sm shrink-0"
           style={{ background: "linear-gradient(135deg, #2563eb, #1e40af)", boxShadow: "0 2px 6px rgba(37,99,235,0.28)" }}>
           {accountInitials}
-        </span>
-        <span className="hidden md:flex flex-col items-start leading-tight max-w-[11rem]">
-          <span className="text-sm font-semibold truncate w-full" style={{ color: "#1e3a8a" }}>{accountName}</span>
-          <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: "#2563eb", opacity: 0.7 }}>{roleLabel}</span>
         </span>
         <i className="pi pi-chevron-down hidden md:inline text-[10px] transition-transform group-hover:translate-y-0.5" style={{ color: "#94a3b8" }} />
       </button>

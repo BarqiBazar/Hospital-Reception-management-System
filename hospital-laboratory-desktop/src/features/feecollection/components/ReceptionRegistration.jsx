@@ -21,7 +21,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useFillViewport } from "@/hooks/useFillViewport";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReceiptModal } from "./ReceiptModal";
-import { printTransactionSlip, resolveSlipFormat, pagePrefsOf, pageLayoutOf, SLIP_FORMATS } from "../printSlip";
+import { printTransactionSlip, slipFormatFor, slipFormatsFor, pagePrefsOf, pageLayoutOf } from "../printSlip";
 import { PageSlip } from "./PageSlip";
 import { DeskPrinterPicker } from "./DeskPrinterPicker";
 import { OutDoorTicket } from "./OutDoorTicket";
@@ -38,6 +38,8 @@ import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { PatientRecordPanel } from "./PatientRecordPanel";
 import { patientApi } from "@/features/patients/api/patientApi";
 import { newRequestId } from "@/utils/idempotency";
+import { idAliases, idNumber } from "@/utils/patientId";
+import { formatCnic, isValidCnic } from "@/utils/cnic";
 import { CollectBalanceDialog } from "./CollectBalanceDialog";
 import { attachReportLink } from "@/utils/reportLink";
 import { outstandingOf } from "@/utils/balance";
@@ -155,6 +157,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const [existing, setExisting] = useState(null);
   const [scanCode, setScanCode] = useState("");   // USB QR-scanner buffer (holds the scanned patient ID)
   const [scanning, setScanning] = useState(false); // looking up a scanned patient (drives the spinner)
+  const [codeMatches, setCodeMatches] = useState(null); // { code, list } when a code fits several patients (dialog)
   const [history, setHistory] = useState(null);   // loaded patient's past visits (null = nobody loaded)
   const [historyLoading, setHistoryLoading] = useState(false);
   const [showRecord, setShowRecord] = useState(false); // the patient-record dialog
@@ -235,7 +238,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const f = await resolveSlipFormat(settings, desk.code);
+      const f = await slipFormatFor(settings, desk.code);
       if (alive) { setConfiguredFormat(f); setDeskFormat(f); }
     })();
     return () => { alive = false; };
@@ -411,6 +414,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const shownAge = ageMode === "dob" ? ageFromDob(form.dob) : form.age;
 
   const phoneOk = !form.phone.trim() || isValidPkPhone(form.phone);
+  // Every desk, an unidentified emergency patient included: no visit without a whole CNIC (the server refuses it too).
+  const cnicMissing = !isValidCnic(form.cnic);
   // What's still missing to submit — also drives the hint under the button so a disabled button is
   // never a mystery. Emergency is FREE and often for an unidentified patient, so it needs only a name
   // (or the Unknown toggle) + a triage level — NOT a patient type or card.
@@ -433,6 +438,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   // Never guessed: whether the card is active decides whether this patient hands over money today.
   if (needsCardStatus && !form.cardStatus) missing.push("whether the card is active");
   if (isSpecialist && !form.specialtyName) missing.push("a specialty");
+  // Not before a patient is picked: "select the patient" already says what to do.
+  if (cnicMissing && !(searchOnly && !existing)) missing.push(`the patient's 13-digit CNIC${searchOnly ? " (add it with Edit details)" : ""}`);
   if (isLaboratory && selectedTests.length === 0) missing.push("at least one test");
   if (isLaboratory) missing.push(...referralMissing(form));
   if (isLaboratory && selectedTests.some((t) => pickerRows.find((r) => r.name === t.name)?.pricing === "attributes" && !(t.attributeIds || []).length)) missing.push("at least one field for each test billed by field");
@@ -487,11 +494,12 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     loadHistory(p); // the concise side box + the "Show record" dialog read from this
   };
 
-  // USB QR/barcode scanner types the patient ID (e.g. P-000123) then Enter. Resolve them in ONE indexed
-  // hit (by-ref) and load them like a manual pick; a spinner shows the lookup is running.
+  // USB QR/barcode scanner types the patient ID (e.g. THQ-KH-AAA-0001, or an earlier P-000123) then Enter.
+  // Resolve them in ONE indexed hit (by-ref) and load them like a manual pick; a spinner shows the lookup is running.
   const scanPatient = async (raw) => {
     const code = `${raw || ""}`.trim().replace(/\s+/g, "").toUpperCase();
     if (!code) return;
+    setCodeMatches(null);
     // A lab slip may carry the patient's report link instead of the patient ID. It is for the patient's phone, not this desk.
     if (/^HTTPS?:\/\/\S+\/R\//.test(code)) {
       setScanCode("");
@@ -499,20 +507,28 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       return;
     }
     setScanning(true);
+    let several = false;
     try {
       // Fast path: exact lookup by the printed ID.
       let hit = null;
       try { hit = await patientApi.getByRef(code); } catch { hit = null; }
       // Fallback: fuzzy search (partial code / older ticket).
+      let list = [];
       if (!hit?._id) {
         const r = await getAllPatients(0, 10, "patient_id", -1, code);
-        const list = r?.patients || [];
+        list = r?.patients || [];
+        // A typed number means the patients whose ID ends in it; the rest only have it in a phone or CNIC.
+        const numbered = /^\d+$/.test(code) ? list.filter((p) => idNumber(p.patient_id) === Number(code)) : [];
+        if (numbered.length) list = numbered;
         hit = list.find((p) => `${p.patient_id || ""}`.toUpperCase() === code) || (list.length === 1 ? list[0] : null);
       }
       setScanCode("");
       if (hit?._id) {
         pickExisting(hit);
         showGlobalToast({ severity: "success", summary: "Patient loaded", detail: `${hit.name} · ${hit.patient_id}`, life: 2000 });
+      } else if (list.length > 1) {
+        several = true;
+        setCodeMatches({ code, list });
       } else {
         setSearch(code); // let staff verify / pick manually
         showGlobalToast({ severity: "warn", summary: "Not found", detail: `No patient matches “${code}”.`, life: 3500 });
@@ -521,7 +537,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       showGlobalToast({ severity: "error", summary: "Lookup failed", detail: e?.response?.data?.message || "Could not look up the patient.", life: 3500 });
     } finally {
       setScanning(false);
-      setTimeout(() => scanRef.current?.focus?.(), 30); // keep focus ready for the next scan
+      if (!several) setTimeout(() => scanRef.current?.focus?.(), 30); // keep focus ready for the next scan
     }
   };
 
@@ -636,6 +652,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
         try {
           await updatePatient(existing._id, buildPatientPayload());
         } catch (e) {
+          // The visit needs the CNIC on the record even when another detail was refused.
+          if (!isValidCnic(existing.cnic)) await updatePatient(existing._id, { cnic: form.cnic.trim() });
           showGlobalToast({
             severity: "warn", summary: "Details not updated",
             detail: `${e?.response?.data?.message || "Could not update the patient's details."} The visit was still recorded.`,
@@ -657,7 +675,14 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   });
   // The phone-match dialog's confirm buttons are submit entry points too — they must carry the same
   // lock, or a double-click on "Use this patient" charges twice (the dialog unmounts a render later).
-  const chooseExisting = (p) => withSubmitLock(async () => { setPhoneMatches(null); try { await collectFor(p._id); } catch (e) { toastErr(e); } });
+  const chooseExisting = (p) => withSubmitLock(async () => {
+    setPhoneMatches(null);
+    try {
+      // A visit needs the CNIC on the patient's record: save the one just typed if the record has none.
+      if (!isValidCnic(p.cnic)) await updatePatient(p._id, { cnic: form.cnic.trim() });
+      await collectFor(p._id);
+    } catch (e) { toastErr(e); }
+  });
   const createNewSamePhone = () => withSubmitLock(async () => { setPhoneMatches(null); try { await createThenCollect(); } catch (e) { toastErr(e); } });
 
   const resetAll = () => { setSaved(null); setForm(emptyForm); setExisting(null); setSearch(""); setAgeMode("age"); setHistory(null); setShowRecord(false); requestIdRef.current = newRequestId(); focusName(); };
@@ -715,8 +740,10 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       if (warning) showGlobalToast({ severity: "warn", summary: "No report QR", detail: warning, life: 6000 });
       // Let the offscreen slip render with the saved record before asking the browser to print it.
       await new Promise((r) => setTimeout(r, 50));
+      let reason = ""; // why an A5-only slip could not be printed
       const printed = await printTransactionSlip(slip, settings, {
         htmlEl: printRef.current,
+        onNotPrinted: (r) => { reason = r; },
         // The operator's active pick on the preview toolbar (Thermal / A5 / A4) is exactly what
         // prints — the desk sees the format it selected, not only the configured default.
         format: deskFormat,
@@ -731,8 +758,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
         summary: printed ? "Registered & printed" : "Registered — not printed",
         detail: printed
           ? `${txn.patient_name || "Patient"} · ${txn.receiptNumber || ""}${txn.balance ? ` · due ${pkr(outstandingOf(txn))}` : ""}`
-          : "The visit is saved. Use Print in the window to try again.",
-        life: printed ? 2500 : 6000,
+          : `The visit is saved. ${reason || "Use Print in the window to try again."}`,
+        life: printed ? 2500 : reason ? 9000 : 6000,
       });
     } catch (e) {
       // The visit IS saved at this point — say so, and leave the module open on its slip.
@@ -758,7 +785,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     });
   };
 
-  const patientOptions = results.map((p) => ({ label: `${p.name}${p.patient_id ? ` — ${p.patient_id}` : ""}${p.phone ? ` — ${p.phone}` : ""}`, value: p._id, _p: p }));
+  const patientOptions = results.map((p) => ({ label: `${p.name}${p.patient_id ? ` — ${p.patient_id}` : ""}${p.phone ? ` — ${p.phone}` : ""}`, value: p._id, idSearch: idAliases(p.patient_id), _p: p }));
 
   // The live slip is a whole document (two logos, a QR, dozens of nodes). Rebuilding it on every
   // keystroke is what made typing feel heavy, so it follows the form on a short delay and is memoised
@@ -772,6 +799,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     patient_card_holder: needsCard ? pForm.cardHolderName : "",
     patient_card_relation: needsCard ? pForm.cardHolderRelation : "",
     patient_ref: existing?.patient_id || "", tokenNumber: null,
+    // As the server will save it: the typed number, else the number already on the chosen patient's record.
+    patient_phone: pForm.phone.trim() || existing?.phone || "",
     category: buildCategory(), opd: { name: deskOpd?.name || desk.opdName },
     doctor: isSpecialist && pForm.doctorName ? { name: pForm.doctorName } : null,
     ...(isLaboratory ? { referredBy: previewReferral(pForm, refDoctors) } : {}),
@@ -1016,8 +1045,10 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               </div>
 
               <div className={`flex flex-col gap-1.5 ${fWide}`}>
-                <label className={label}>CNIC <span className="text-gray-400 font-normal">(optional)</span></label>
-                <InputText value={form.cnic} onChange={(e) => set({ cnic: e.target.value })} keyfilter={/[\d-]/} placeholder="99999-9999999-9" className="w-full" style={bigInput} />
+                <label className={label}>CNIC <span className="text-red-500 font-normal">* (for a child, the parent&apos;s CNIC)</span></label>
+                <InputText value={form.cnic} onChange={(e) => set({ cnic: formatCnic(e.target.value) })} keyfilter={/[\d-]/} placeholder="99999-9999999-9" className="w-full"
+                  style={{ ...bigInput, ...(cnicMissing && form.cnic.trim() ? { borderColor: "#ef4444" } : {}) }} />
+                {cnicMissing && form.cnic.trim() ? <small className="text-red-500">Enter all 13 digits.</small> : null}
               </div>
               <div className="flex flex-col gap-1.5">
                 <label className={label}>District</label>
@@ -1327,7 +1358,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                     <i className="pi pi-search text-gray-400 text-sm shrink-0" />
                     <Dropdown value={null} options={patientOptions}
                       onChange={(e) => pickExisting(patientOptions.find((o) => o.value === e.value)?._p || null)}
-                      filter onFilter={(e) => setSearch(e.filter)}
+                      filter filterBy="label,idSearch" onFilter={(e) => setSearch(e.filter)}
                       placeholder="Returning patient? Search by ID or name"
                       className="flex-1" showClear />
                   </div>
@@ -1527,13 +1558,13 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               <div className="flex-1 min-h-0 flex flex-col">
                 <div className="flex items-center gap-2 mb-1.5 text-xs text-gray-500 shrink-0 flex-wrap">
                   <i className="pi pi-eye" /> Live preview
-                  {/* The operator PICKS the paper here — Thermal / A5 / A4. It drives both this
-                      preview and the print; the configured default is only the starting point. */}
+                  {/* The paper for this preview and the print. One choice where the paper is fixed (OPD: A5, laboratory:
+                      thermal); elsewhere the operator picks, starting from the configured default. */}
                   <SelectButton
                     value={deskFormat}
                     onChange={(e) => e.value && setDeskFormat(e.value)}
                     allowEmpty={false}
-                    options={SLIP_FORMATS.map((f) => ({
+                    options={slipFormatsFor(desk.code).map((f) => ({
                       label: f === "thermal" ? "Thermal" : f.toUpperCase(),
                       value: f,
                     }))}
@@ -1616,6 +1647,27 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
         <div className="flex items-center justify-between mt-4 pt-3 border-t">
           <span className="text-sm text-gray-500">Different person?</span>
           <Button label="Register new on this phone" icon="pi pi-user-plus" onClick={createNewSamePhone} loading={patientBusy || feeBusy} />
+        </div>
+      </Dialog>
+
+      {/* A scanned or typed code that fits more than one patient (a bare number can end an old and a new ID):
+          staff picks. The desk never guesses. */}
+      <Dialog visible={!!codeMatches} onHide={() => setCodeMatches(null)} modal draggable={false} style={{ width: "34rem", maxWidth: "94vw" }}
+        header={<span className="flex items-center gap-2"><i className="pi pi-users" style={{ color: "#d97706" }} /> More than one patient</span>}>
+        <p className="text-sm text-gray-600">More than one patient matches <b>{codeMatches?.code}</b>. Pick the right one.</p>
+        <div className="space-y-2 mt-3 max-h-[46vh] overflow-auto">
+          {(codeMatches?.list || []).map((p) => (
+            <button key={p._id} type="button" onClick={() => { setCodeMatches(null); pickExisting(p); }}
+              className="w-full text-left rounded-lg border p-3 flex items-center justify-between transition-colors hover:bg-blue-50" style={{ borderColor: "#e2e8f0" }}>
+              <span className="min-w-0">
+                <span className="font-semibold">{p.name}</span> <span className="text-gray-400">· {p.patient_id}</span>
+                <span className="block text-xs text-gray-500 truncate">
+                  {[p.fatherHusbandName, p.phone, p.age != null ? `${p.age} yrs` : ""].filter(Boolean).join(" · ") || "—"}
+                </span>
+              </span>
+              <span className="text-blue-600 text-sm font-medium flex items-center gap-1 shrink-0">Select <i className="pi pi-arrow-right" /></span>
+            </button>
+          ))}
         </div>
       </Dialog>
 

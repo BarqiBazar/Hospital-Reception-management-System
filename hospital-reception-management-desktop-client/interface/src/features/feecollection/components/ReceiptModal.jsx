@@ -3,7 +3,7 @@ import { Dialog } from "primereact/dialog";
 import { Button } from "primereact/button";
 import { Tag } from "primereact/tag";
 import { SelectButton } from "primereact/selectbutton";
-import { printTransactionSlip, slipDocLabel, slipPrintLabel, resolveSlipFormat, pagePrefsOf, pageLayoutOf, SLIP_FORMATS, PAGE_MM } from "../printSlip";
+import { printTransactionSlip, slipDocLabel, slipPrintLabel, slipFormatFor, slipFormatsFor, pagePrefsOf, pageLayoutOf, PAGE_MM, FIXED_SLIP_FORMATS } from "../printSlip";
 import { useSettings } from "@/hooks/useSettings";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { OutDoorTicket } from "./OutDoorTicket";
@@ -54,14 +54,14 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
   const slipRef = useRef(slipTx);
   slipRef.current = slipTx;
 
-  // The CONFIGURED format for this visit's desk (policy + allowed local override), and the
+  // The CONFIGURED format for this visit's desk (fixed paper, else policy + allowed local override), and the
   // TEMPORARY preview format — reset to configured whenever the visit or the policy changes.
   const [configured, setConfigured] = useState("thermal");
   const [previewFormat, setPreviewFormat] = useState("thermal");
   useEffect(() => {
     let alive = true;
     (async () => {
-      const f = await resolveSlipFormat(settings, code || "general");
+      const f = await slipFormatFor(settings, code || "general");
       if (!alive) return;
       setConfigured(f);
       setPreviewFormat(f);
@@ -84,6 +84,7 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
         severity: "warn", summary: "Configured format unavailable",
         detail: "Could not print on the configured paper — fell back to the thermal pipeline.", life: 5000,
       }),
+      onNotPrinted: (reason) => showGlobalToast?.({ severity: "warn", summary: "Not printed", detail: reason, life: 8000 }),
     });
   };
 
@@ -137,19 +138,20 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
         <span className="ml-auto text-xs text-gray-400 truncate">{docLabel} · {transaction.receiptNumber || transaction.orderNumber}</span>
       </div>
 
-      {/* Format row — the configured default is marked; any other pick is TEMPORARY for this print. */}
+      {/* Format row — one choice where the paper is fixed; elsewhere the configured default is marked and any
+          other pick is TEMPORARY for this print. */}
       <div className="flex items-center gap-2 mb-2.5 flex-wrap">
         <SelectButton
           value={previewFormat}
           onChange={(e) => e.value && setPreviewFormat(e.value)}
           allowEmpty={false}
-          options={SLIP_FORMATS.map((f) => ({ label: `${FORMAT_LABEL[f]}${f === configured ? " ✓" : ""}`, value: f }))}
+          options={slipFormatsFor(code || "general").map((f) => ({ label: `${FORMAT_LABEL[f]}${f === configured ? " ✓" : ""}`, value: f }))}
         />
         {isTemp ? (
           <Tag severity="warning" icon="pi pi-clock"
             value={`Temporary — this print only · configured: ${FORMAT_LABEL[configured]}`} />
         ) : (
-          <Tag severity="info" icon="pi pi-verified" value="Configured format" />
+          <Tag severity="info" icon="pi pi-verified" value={FIXED_SLIP_FORMATS[code || "general"] ? "Fixed paper" : "Configured format"} />
         )}
         {/* The printer the reprint goes to — visible and switchable here too. */}
         <span className="ml-auto"><DeskPrinterPicker format={previewFormat} /></span>

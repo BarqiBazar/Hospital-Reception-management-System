@@ -1,4 +1,4 @@
-import { Escpos, COLS, CHAR_W, LINE_H, ascii, wrap } from "@/utils/escpos";
+import { Escpos, COLS, CHAR_W, LINE_H, ascii, wrap, pairRows } from "@/utils/escpos";
 import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { testLabel } from "@/utils/testLabel";
 import { tokenReferralLines } from "@/features/lm/utils/referredBy";
@@ -96,6 +96,7 @@ const patientLines = (t, settings) => {
     field("District:", t.patient_district || settings?.clinicLocation || ""),
     field("Category:", t.patient_type || ""),
   ];
+  if (t.patient_phone) lines.push(field("Phone:", t.patient_phone));
   if (t.patient_cnic) lines.push(field("CNIC:", t.patient_cnic));
   const isHealth = /health/i.test(t.patient_type || "");
   const isService = /service/i.test(t.patient_type || "");
@@ -282,9 +283,7 @@ export const opdTicketEscpos = (t, settings, options) => {
 
   header(p, settings, opdName.toUpperCase(), consultant, opts);
   serialRow(p, "Serial:", t.tokenNumber, field("Date:", `${fmtDate(d)} ${fmtTime(d)}`));
-  const head = [
-    fieldPair("CRP:", t.patient_ref, "Receipt:", t.receiptNumber || t.orderNumber, 18),
-  ];
+  const head = pairRows(field("ID:", t.patient_ref), field("Receipt:", t.receiptNumber || t.orderNumber), 18);
   const lines = patientLines(t, settings);
 
   detailBlock(p, head, lines, t.patient_ref, opts);
@@ -304,9 +303,7 @@ export const erSheetEscpos = (t, settings, options) => {
 
   header(p, settings, "EMERGENCY", t.emergencyLevel ? `TRIAGE ${t.emergencyLevel}` : "", opts);
   serialRow(p, "Serial:", t.tokenNumber, field("Date:", `${fmtDate(d)} ${fmtTime(d)}`));
-  const head = [
-    fieldPair("B.No:", t.patient_ref, "Arrival:", t.arrivalMode, 18),
-  ];
+  const head = pairRows(field("ID:", t.patient_ref), field("Arrival:", t.arrivalMode), 18);
   const lines = patientLines(t, settings);
   if (broughtBy) lines.push(field("Brought By:", broughtBy));
 
@@ -335,10 +332,8 @@ export const labReceiptEscpos = (t, settings, options) => {
   const tests = Array.isArray(t.fee?.tests) ? t.fee.tests : [];
 
   header(p, settings, "LABORATORY", "", opts);
-  serialRow(p, "Lab No:", t.tokenNumber, field("Date:", `${fmtDate(d)} ${fmtTime(d)}`));
-  const head = [
-    fieldPair("ID:", t.patient_ref, "Receipt:", t.receiptNumber || t.orderNumber, 18),
-  ];
+  p.line(field("Date:", `${fmtDate(d)} ${fmtTime(d)}`));
+  const head = pairRows(field("ID:", t.patient_ref), field("Receipt:", t.receiptNumber || t.orderNumber), 18);
   // One QR beside the patient block: the report link or the patient ID (utils/labReceiptQr).
   const reportCode = labQrMode(settings) === "report";
   const qr = labQrValue(t, settings) || (reportCode && !t._id ? SAMPLE_REPORT_LINK : "");

@@ -128,3 +128,11 @@ test("setCols() changes the wrap width and can be put back", () => {
   assert.ok(wrap("x".repeat(40), undefined).every((l) => l.length <= 32));
   setCols(original);
 });
+
+test("two fields share a row while they fit the roll, and take two rows when they do not", async () => {
+  const { pairRows } = await import("../src/utils/escpos.js");
+  assert.deepEqual(pairRows("Age: 34", "Sex: Male", 18, 42), ["Age: 34           Sex: Male"]);
+  assert.deepEqual(pairRows("ID: THQ-KH-AAA-0001", "Receipt: T-123-2026", 18, 42), ["ID: THQ-KH-AAA-0001  Receipt: T-123-2026"]);
+  assert.deepEqual(pairRows("ID: THQ-KH-AAA-0001", "Receipt: T-123456-2026", 18, 42), ["ID: THQ-KH-AAA-0001", "Receipt: T-123456-2026"]);
+  assert.deepEqual(pairRows("ID: THQ-KH-AAA-0001", "Receipt: T-1-2026", 18, 32), ["ID: THQ-KH-AAA-0001", "Receipt: T-1-2026"]);
+});

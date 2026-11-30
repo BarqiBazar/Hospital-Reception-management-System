@@ -1,5 +1,6 @@
 /**
- * The one patient-facing route: GET /r/:code, or GET /r/:txId/:token (see controllers/publicReport.controller). No login.
+ * The one patient-facing route: /r/:code, or /r/:txId/:token (see controllers/publicReport.controller). No login.
+ * GET shows the pages and the download; POST is only the "Enter your CNIC" form.
  *
  * It is served in two places by the same server process:
  *   - on the normal HMS port, for phones on the hospital network;
@@ -41,10 +42,17 @@ const clientOf = (req, trustForwarded) => {
 
 const createReportRouter = ({ trustForwarded = false, controller = createPublicReportController(), limiter = createRateLimiter() } = {}) => {
   const router = express.Router();
+  // The CNIC form, read here and only here: the route is mounted before the server's own parsers, and the public
+  // listener has none. One short field is all it ever needs.
+  const readForm = express.urlencoded({ extended: false, limit: "1kb" });
   // Paths are matched in any letter case: the compact link is printed in capitals (/R/...).
   router.all(["/r/:code", "/r/:txId/:token"], (req, res) => {
     if (!limiter(clientOf(req, trustForwarded))) return controller.refuse(res);
-    return controller.handle(req, res);
+    if (req.method !== "POST") return controller.handle(req, res);
+    return readForm(req, res, (err) => {
+      if (err) return res.status(400).type("text/plain").send("Bad request");
+      return controller.handle(req, res);
+    });
   });
   return router;
 };

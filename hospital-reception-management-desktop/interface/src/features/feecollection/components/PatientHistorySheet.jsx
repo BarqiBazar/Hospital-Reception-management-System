@@ -5,7 +5,7 @@ import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, BlankWriteArea, Pa
 /**
  * PATIENT HISTORY SHEET — the Emergency slip, printed on the 80mm thermal roll.
  *
- * Carries everything the A4 form did: B.No · Serial · Date/Time · Triage level · Name · S/O-D/O-W/O ·
+ * Carries everything the A4 form did: patient ID · Serial · Date/Time · Triage level · Name · S/O-D/O-W/O ·
  * CNIC · Age/Sex · Address · mode of arrival · brought-by · the MLC block · patient category and the
  * "services & tests free" statement — plus the scannable patient-ID QR.
  *
@@ -35,8 +35,8 @@ export const PatientHistorySheet = ({ transaction, settings: settingsOverride, p
       <SerialRow label="Serial:" value={t.tokenNumber != null ? `${t.tokenNumber}` : null}
         placeholder={autoHint || "--"} s={s}
         right={<KV label="Date:" value={`${dateStr} ${timeStr}`} s={s} />} />
-      <KVPair s={s}
-        left={<KV label="B. No:" value={t.patient_ref || ""} placeholder={autoHint} s={s} />}
+      <KVPair s={s} wrap
+        left={<KV label="ID:" value={t.patient_ref || ""} placeholder={autoHint} s={s} />}
         right={<KV label="Arrival:" value={t.arrivalMode || ""} s={s} />} />
 
       {/* Patient details with the code beside them — the printed slip composes the same band as one

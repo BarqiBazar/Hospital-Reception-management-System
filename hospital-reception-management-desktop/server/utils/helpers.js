@@ -1,5 +1,6 @@
-const { dbPatientsId, dbProducts, dbSettings, dbTransactionsRef } = require("../db/config");
+const { dbPatients, dbPatientsId, dbProducts, dbSettings, dbTransactionsRef } = require("../db/config");
 const crypto = require("crypto");
+const { PATIENT_ID_PREFIX, formatPatientId, parsePatientSeq } = require("./patientId");
 
 /**
  * Function to convert time to minutes.
@@ -24,45 +25,46 @@ const isTimeOverlapping = (startTime, endTime, existingStart, existingEnd) => {
 };
 
 
+// The new series has its own counter. The old P-###### counter ("id_counter") is left as it was.
+const SERIES_COUNTER_ID = `series_counter:${PATIENT_ID_PREFIX}`;
+
+/** The highest new-series ID already stored, as a sequence number (0 when there is none). */
+const highestSeriesSeq = async (owner) => {
+  const res = await dbPatients.query("patients/byPatientRef", {
+    reduce: false, descending: true, limit: 1,
+    startkey: [owner, `${PATIENT_ID_PREFIX}-￰`], endkey: [owner, `${PATIENT_ID_PREFIX}-`],
+  });
+  return parsePatientSeq(res.rows[0]?.key?.[1]) || 0;
+};
+
 /**
- * A function to generate unique ids like P-0001.
- * @returns ID
+ * The next patient ID: THQ-KH-AAA-0001, 0002, ... then THQ-KH-AAB-0001 (utils/patientId). Printed on the
+ * slip; used to pull the patient at any desk (General → Specialist).
+ * An ID already on a patient is never issued again, even if the counter is behind (a restored backup).
+ * Two desks saving at once conflict on the counter, and the loser takes the next number.
+ *
+ * @param {string} owner admin id (multi-tenant scope)
+ * @returns {Promise<string>}
  */
-
-const generatePatientId = async () => {
+const generatePatientId = async (owner) => {
   try {
-    let idCounterDoc;
-    try {
-      // Try to fetch the id_counter document
-      idCounterDoc = await dbPatientsId.get("id_counter");
-    } catch (err) {
-      if (err.status === 404) {
-        // If the document doesn't exist, create it
-        idCounterDoc = {
-          _id: "id_counter",
-          last_patient_id: 0,
-        };
-        await dbPatientsId.put(idCounterDoc);
-
-        // Retrieve the newly created document
-        idCounterDoc = await dbPatientsId.get("id_counter");
-      } else {
-        throw err;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      let counter;
+      try {
+        counter = await dbPatientsId.get(SERIES_COUNTER_ID);
+      } catch (err) {
+        if (err.status !== 404) throw err;
+        counter = { _id: SERIES_COUNTER_ID, last_seq: 0 };
+      }
+      const seq = Math.max(counter.last_seq || 0, await highestSeriesSeq(owner)) + 1;
+      try {
+        await dbPatientsId.put({ ...counter, last_seq: seq });
+        return formatPatientId(seq);
+      } catch (err) {
+        if (err.status !== 409 && err.statusCode !== 409) throw err;
       }
     }
-
-    // Increment the patient ID counter
-    const newPatientId = idCounterDoc.last_patient_id + 1;
-
-    // Format the new patient ID as P-###### (6-digit). Printed on the slip; used to pull the patient
-    // at any desk (General → Specialist).
-    const formattedPatientId = `P-${newPatientId.toString().padStart(6, "0")}`;
-
-    // Update the document with the new patient ID
-    idCounterDoc.last_patient_id = newPatientId;
-    await dbPatientsId.put(idCounterDoc);
-
-    return formattedPatientId;
+    throw new Error("The patient ID counter stayed busy.");
   } catch (err) {
     console.error("Error generating patient ID:", err.message);
     throw new Error("Unable to generate patient ID.");

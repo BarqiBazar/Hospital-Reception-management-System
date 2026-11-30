@@ -27,6 +27,23 @@ const patientViews = {
   },
   "patients/byUserIdAndPhoneNumber": () => [],
   "appointments/byUserIdAndPatientId": () => [],
+  // [owner, patient_id]: one exact key (scan), or a key range read from either end (newest ID of the series).
+  "patients/byPatientRef": (docs, opts) => {
+    const rows = docs
+      .filter((d) => d.patient_id)
+      .map((d) => ({ id: d._id, key: [d.admin || d.createdBy, d.patient_id], doc: { ...d } }))
+      .sort((a, b) => `${a.key}`.localeCompare(`${b.key}`));
+    if (opts.key) return rows.filter((r) => r.key[0] === opts.key[0] && r.key[1] === opts.key[1]);
+    const [lo, hi] = opts.descending ? [opts.endkey, opts.startkey] : [opts.startkey, opts.endkey];
+    const inRange = rows.filter((r) => r.key[0] === lo[0] && (lo[1] === undefined || r.key[1] >= lo[1]) && (typeof hi[1] !== "string" || r.key[1] <= hi[1]));
+    return (opts.descending ? inRange.reverse() : inRange).slice(0, opts.limit || inRange.length);
+  },
+  "patients/byIdNumber": (docs, opts) => {
+    const [owner, number] = opts.key;
+    return docs
+      .filter((d) => (d.admin || d.createdBy) === owner && Number((/^THQ-KH-[A-Z]{3}-(\d{4})$/.exec(d.patient_id || "") || [])[1]) === number)
+      .map((d) => ({ id: d._id, doc: { ...d } }));
+  },
 };
 
 const OWNER = "admin-1";
@@ -42,7 +59,7 @@ const load = (seed = []) => {
   // helpers caches its own db handles at require time — reload it against the fakes.
   freshRequire("utils/helpers");
   const controller = freshRequire("controllers/patient.controller");
-  return { dbPatients, controller };
+  return { dbPatients, dbPatientsId, controller };
 };
 const admin = { role: "admin", _id: OWNER };
 
@@ -163,4 +180,141 @@ test("two desks registering the same card at once — only one wins", async () =
 
   const codes = [res1.statusCode, res2.statusCode].sort();
   assert.deepEqual(codes, [201, 409], `one create, one refusal — got ${codes.join(" and ")}`);
+});
+
+/* ------------------------------------------------------------------ the THQ-KH-AAA-0001 patient ID */
+
+const old = (n, over = {}) => ({ _id: `old-${n}`, patient_id: `P-${`${n}`.padStart(6, "0")}`, name: `Old ${n}`, createdBy: OWNER, ...over });
+const civil = (name) => ({ ...basePatient, patientName: name, patientType: "Civil", cardNumber: "" });
+const register = async (controller, name) => {
+  const res = mockRes();
+  await controller.createPatient({ user: admin, body: civil(name) }, res);
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  return res.body.patient.patient_id;
+};
+const byRef = async (controller, ref) => {
+  const res = mockRes();
+  await controller.getPatientByRef({ user: admin, params: { ref } }, res);
+  return res;
+};
+
+test("new patients start at THQ-KH-AAA-0001 and the old counter is left as it was", async () => {
+  const { dbPatientsId, controller } = load([old(1), old(2)]);
+  await dbPatientsId.put({ _id: "id_counter", last_patient_id: 500 });
+  assert.equal(await register(controller, "First"), "THQ-KH-AAA-0001");
+  assert.equal(await register(controller, "Second"), "THQ-KH-AAA-0002");
+  assert.equal((await dbPatientsId.get("id_counter")).last_patient_id, 500);
+  assert.equal((await dbPatientsId.get("series_counter:THQ-KH")).last_seq, 2);
+});
+
+test("after AAA-9999 the letters move on to AAB-0001", async () => {
+  const { dbPatientsId, controller } = load();
+  await dbPatientsId.put({ _id: "series_counter:THQ-KH", last_seq: 9998 });
+  assert.equal(await register(controller, "Last of AAA"), "THQ-KH-AAA-9999");
+  assert.equal(await register(controller, "First of AAB"), "THQ-KH-AAB-0001");
+});
+
+test("desks registering at the same moment each get their own ID", async () => {
+  const { controller } = load();
+  const ids = await Promise.all(Array.from({ length: 20 }, (_, i) => register(controller, `Desk ${i}`)));
+  assert.equal(new Set(ids).size, 20);
+  assert.deepEqual([...ids].sort(), Array.from({ length: 20 }, (_, i) => `THQ-KH-AAA-${`${i + 1}`.padStart(4, "0")}`));
+});
+
+test("an ID already on a patient is never issued again, even when the counter is behind", async () => {
+  const { controller } = load([{ _id: "n-7", patient_id: "THQ-KH-AAA-0007", name: "Restored", createdBy: OWNER }]);
+  assert.equal(await register(controller, "Next"), "THQ-KH-AAA-0008");
+});
+
+test("a card claimed for a registration that then fails can be used again", async () => {
+  const { dbPatients, controller } = load();
+  const realPut = dbPatients.put.bind(dbPatients);
+  dbPatients.put = async () => { throw new Error("disk full"); };
+  const failed = mockRes();
+  await controller.createPatient({ user: admin, body: basePatient }, failed);
+  assert.equal(failed.statusCode, 400);
+  dbPatients.put = realPut;
+  const retry = mockRes();
+  await controller.createPatient({ user: admin, body: basePatient }, retry);
+  assert.equal(retry.statusCode, 201, JSON.stringify(retry.body));
+});
+
+test("scan and typed lookup: every written form of a new and an old ID", async () => {
+  const { controller } = load([old(5), old(123), { _id: "n-1", patient_id: "THQ-KH-AAA-0001", name: "New One", createdBy: OWNER }]);
+  for (const ref of ["THQ-KH-AAA-0001", "thq-kh-aaa-0001", "THQKHAAA0001", "AAA-0001", "AAA0001", "AAA1", "aaa-1"]) {
+    const res = await byRef(controller, ref);
+    assert.equal(res.body?.patient_id, "THQ-KH-AAA-0001", ref);
+  }
+  for (const ref of ["P-000123", "p-123", "P123", "123", "000123"]) assert.equal((await byRef(controller, ref)).body?.patient_id, "P-000123", ref);
+  for (const ref of ["THQ", "KH", "THQ-KH", "AAA", "AAB-0001"]) assert.equal((await byRef(controller, ref)).statusCode, 404, ref);
+});
+
+test("a bare number loads a patient only when exactly one has it", async () => {
+  const { controller } = load([
+    old(5),
+    { _id: "n-5", patient_id: "THQ-KH-AAA-0005", name: "New Five", createdBy: OWNER },
+    { _id: "n-6", patient_id: "THQ-KH-AAA-0006", name: "New Six", createdBy: OWNER },
+    { _id: "n-7a", patient_id: "THQ-KH-AAA-0007", name: "Seven A", createdBy: OWNER },
+    { _id: "n-7b", patient_id: "THQ-KH-AAB-0007", name: "Seven B", createdBy: OWNER },
+  ]);
+  const both = await byRef(controller, "5");
+  assert.equal(both.statusCode, 404);
+  assert.equal(both.body.ambiguous, true);
+  assert.equal((await byRef(controller, "6")).body.patient_id, "THQ-KH-AAA-0006");
+  assert.equal((await byRef(controller, "7")).body.ambiguous, true);
+  assert.equal((await byRef(controller, "P5")).body.patient_id, "P-000005");
+  assert.equal((await byRef(controller, "AAA5")).body.patient_id, "THQ-KH-AAA-0005");
+});
+
+test("the list sorts old IDs before new ones, and the new series by its letters then number", async () => {
+  const ids = ["THQ-KH-AAB-0001", "P-000010", "THQ-KH-AAA-9999", "P-000002", "THQ-KH-AAP-0001", "THQ-KH-AAA-0001"];
+  const { controller } = load(ids.map((patient_id, i) => ({ _id: `s-${i}`, patient_id, name: `Sort ${i}`, createdBy: OWNER, gender: "male" })));
+  const res = mockRes();
+  await controller.getAllPatients({ user: admin, query: { gender: "male", sortField: "patient_id", sortOrder: "1" } }, res);
+  assert.deepEqual(res.body.patients.map((p) => p.patient_id),
+    ["P-000002", "P-000010", "THQ-KH-AAA-0001", "THQ-KH-AAA-9999", "THQ-KH-AAB-0001", "THQ-KH-AAP-0001"]);
+});
+
+/* ------------------------------------------------------------------ the CNIC is required of every patient */
+
+test("no registration without a 13-digit CNIC, and a refusal uses up no patient ID or card", async () => {
+  const { dbPatients, dbPatientsId, controller } = load();
+  for (const cnic of [undefined, null, "", "12345-1234567", "12345-1234567-12", "abc12345-1234567-1"]) {
+    const res = mockRes();
+    await controller.createPatient({ user: admin, body: { ...basePatient, cnic } }, res);
+    assert.equal(res.statusCode, 400, `${cnic}`);
+    assert.equal(res.body.code, "CNIC_REQUIRED", `${cnic}`);
+    assert.match(res.body.message, /13-digit CNIC/);
+  }
+  assert.equal(dbPatients.all().length, 0);
+  assert.equal(dbPatientsId.all().length, 0, "no counter moved and no card was claimed");
+  const res = mockRes();
+  await controller.createPatient({ user: admin, body: { ...basePatient, cnic: "1234512345671" } }, res);
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  assert.equal(res.body.patient.patient_id, "THQ-KH-AAA-0001");
+});
+
+test("an update never removes or half writes a CNIC; an older record without one can still be saved", async () => {
+  const { dbPatients, controller } = load([
+    { _id: "has", patient_id: "P-000001", name: "Has One", cnic: "12345-1234567-1", createdBy: OWNER },
+    { _id: "none", patient_id: "P-000002", name: "Old Without", createdBy: OWNER },
+    { _id: "half", patient_id: "P-000003", name: "Old Half", cnic: "12345", createdBy: OWNER },
+  ]);
+  const update = async (id, body) => { const res = mockRes(); await controller.updatePatient({ user: admin, body: { id, ...body } }, res); return res; };
+  const cnicOf = async (id) => (await dbPatients.get(id)).cnic || "";
+
+  for (const cnic of ["", null, "12345", "12345-1234567"]) {
+    const res = await update("has", { cnic });
+    assert.equal(res.statusCode, 400, `${cnic}`); assert.equal(res.body.code, "CNIC_REQUIRED");
+  }
+  assert.equal(await cnicOf("has"), "12345-1234567-1");
+  assert.equal((await update("has", { cnic: "22222-2222222-2" })).statusCode, 200);
+  assert.equal((await update("has", { patientName: "Renamed" })).statusCode, 200, "no CNIC in the request leaves it alone");
+  assert.equal(await cnicOf("has"), "22222-2222222-2");
+
+  assert.equal((await update("none", { cnic: "", patientName: "Still Without" })).statusCode, 200);
+  assert.equal((await update("half", { cnic: "12345", patientName: "Still Half" })).statusCode, 200);
+  assert.equal((await update("half", { cnic: "123456" })).statusCode, 400);
+  assert.equal((await update("none", { cnic: "33333-3333333-3" })).statusCode, 200);
+  assert.equal(await cnicOf("none"), "33333-3333333-3");
 });

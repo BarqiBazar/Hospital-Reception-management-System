@@ -8,7 +8,7 @@ import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
-import { orderedByName, orderedByTitle } from "../utils/orderedBy";
+import { orderedByName, orderedByTitle, originDeskText } from "../utils/orderedBy";
 import { REFERRAL_FILTER_TYPES, referredByText, referredByTitle } from "../utils/referredBy";
 import { lmApi, errorText } from "../api/lmApi";
 import { ADMIN_STATUS_LABEL, ADMIN_STATUS_OPTIONS, countByStatus, downloadBlob, pdfName } from "../utils/reportHelpers";
@@ -76,7 +76,7 @@ export const AdminLabReports = () => {
         <div className="flex flex-col gap-2 w-full">
           <div className="flex flex-wrap gap-2 items-center" onKeyDown={(e) => e.key === "Enter" && search()}>
             <InputText value={f.patientName} onChange={set("patientName")} placeholder="Patient name" className="w-44" aria-label="Patient name" />
-            <InputText value={f.patientRef} onChange={set("patientRef")} placeholder="Patient ID" className="w-36 font-mono" aria-label="Patient ID" />
+            <InputText value={f.patientRef} onChange={set("patientRef")} placeholder="Patient ID" className="w-48 font-mono" aria-label="Patient ID" />
             <InputText value={f.token} onChange={set("token")} placeholder="Token" className="w-24 font-mono" aria-label="Token" />
             <InputText value={f.orderNumber} onChange={set("orderNumber")} placeholder="Lab order number" className="w-44 font-mono" aria-label="Lab order number" />
             <InputText value={f.test} onChange={set("test")} placeholder="Test name" className="w-40" aria-label="Test name" />
@@ -113,7 +113,7 @@ export const AdminLabReports = () => {
             <Column header="Patient" style={{ minWidth: "10rem" }} body={(r) => <div><div className="font-medium">{r.patient?.name || "Walk-in"}</div><div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></div>} />
             <Column header="Order / Token" body={(r) => <div><span className="font-mono whitespace-nowrap">{r.orderNumber}</span><div className="text-xs text-gray-500">Token {r.token ?? "-"}</div></div>} />
             <Column header="Ordered" body={(r) => day(r.orderedAt)} />
-            <Column header="Ordered by" body={(r) => <span title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</span>} />
+            <Column header="Ordered by" body={(r) => <div title={orderedByTitle(r.orderedBy)}><div>{orderedByName(r.orderedBy)}</div>{originDeskText(r.originDesk) && <div className="text-xs text-gray-500">{originDeskText(r.originDesk)}</div>}</div>} />
             <Column header="Referred by" body={(r) => <span className="whitespace-nowrap" title={referredByTitle(r.referredBy)} data-testid="row-referred-by">{referredByText(r.referredBy)}</span>} />
             <Column header="Test / attributes" style={{ minWidth: "12rem" }} body={(r) => <div>{r.testName}{r.group ? <div className="text-xs text-gray-500">{[r.group, r.subgroup].filter(Boolean).join(" › ")}</div> : null}<AttributeChips attributes={r.attributes} emptyText="Whole test" /></div>} />
             <Column header="Status" style={{ minWidth: "10rem" }} body={(r) => <div><Tag value={ADMIN_STATUS_LABEL[r.status] || r.statusLabel} severity={SEVERITY[r.status] || "info"} />{r.confirmedAt ? <div className="text-xs text-gray-500 mt-1">receipt confirmed {fmtTime(r.confirmedAt)}</div> : null}</div>} />
@@ -157,7 +157,7 @@ const ReportDetail = ({ data }) => {
       <section aria-label="Patient and order" className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <KV k="Patient" v={p.name || "Walk-in"} /><KV k="Patient ID" v={p.patientRef} />
         <KV k="Age / gender" v={[basis.age !== undefined && basis.age !== null && basis.age !== "" ? `${basis.age} y` : p.age ? `${p.age} y` : "", basis.gender || p.gender].filter(Boolean).join(" / ")} /><KV k="Father / husband" v={p.fatherHusbandName} />
-        <KV k="Order no." v={order.orderNumber} /><KV k="Token" v={order.token} /><KV k="Desk" v={order.deskName} /><KV k="Ordered" v={fmtTime(order.orderedAt)} />
+        <KV k="Order no." v={order.orderNumber} /><KV k="Token" v={order.token} /><KV k="Desk" v={order.deskName} /><KV k="Ordered from" v={originDeskText(order.originDesk).replace("Ordered from ", "")} /><KV k="Ordered" v={fmtTime(order.orderedAt)} />
         <KV k="Referred by" v={referredByText(order.referredBy)} />
       </section>
       <section aria-label="Test and status" className="flex flex-wrap items-start gap-x-8 gap-y-2">

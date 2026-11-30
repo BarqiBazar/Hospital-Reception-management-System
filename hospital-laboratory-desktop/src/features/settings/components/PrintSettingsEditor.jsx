@@ -16,7 +16,7 @@ import { ReportAddressCard } from "./ReportAddressCard";
 // A representative transaction so the preview shows real-looking content.
 const SAMPLE = {
   receiptNumber: "T-1024-2026", orderNumber: "T-1024-2026", tokenNumber: 7,
-  patient_name: "Imran Ali", patient_ref: "P-018", patient_phone: "0300-1234567",
+  patient_name: "Imran Ali", patient_ref: "THQ-KH-AAA-0018", patient_phone: "0300-1234567",
   patient_gender: "male", patient_age: 34, patient_type: "Civil", patient_district: "Bagh",
   category: { name: "General OPD", code: "general", billingType: "flat" },
   opd: { name: "General OPD" }, doctor: { name: "Ahmed Khan", specialization: "Medicine" },

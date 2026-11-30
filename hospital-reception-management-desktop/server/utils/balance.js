@@ -14,7 +14,7 @@
  *
  * Records without the marker (every earlier visit, every other desk) behave exactly as before.
  */
-const { isOpdAllowed } = require("./opdScope");
+const { isOpdAllowed, isReceptionist, resolveAllowedDesks } = require("./opdScope");
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -57,9 +57,20 @@ const parseAmountPaid = (raw, patientDue) => {
   return { amount, partial: amount < due };
 };
 
+/** A laboratory visit: category "laboratory", or any billed test (the same rule the laboratory module uses). */
+const isLabVisit = (tx) => !!tx && ((!!tx.category && tx.category.code === "laboratory")
+  || !!(tx.fee && Array.isArray(tx.fee.tests) && tx.fee.tests.length));
+
+/** Did this account record the visit? */
+const isOwnVisit = (user, tx) => {
+  const by = tx && (tx.createdBy || (tx.createdByUser && tx.createdByUser._id));
+  return !!by && !!user && by === user._id;
+};
+
 /**
  * Who may take money for, and print the report link of, a laboratory visit: Super Admin, Medical Superintendent,
- * Accountant, and a receptionist assigned to that desk. (Role based: staff sessions do not carry `permissions`.)
+ * Accountant, a receptionist assigned to that desk, and the receptionist account that raised the order. (Role based:
+ * staff sessions do not carry `permissions`.)
  */
 const canHandleLabBilling = (user, tx) => {
   if (!user) return false;
@@ -67,10 +78,33 @@ const canHandleLabBilling = (user, tx) => {
   const role = user.staffRole || "receptionist";
   if (role === "admin" || role === "accountant") return true;
   if (role !== "receptionist") return false;
-  return isOpdAllowed(user, tx && tx.opd && tx.opd.id, tx && tx.category && tx.category.code);
+  if (isOpdAllowed(user, tx && tx.opd && tx.opd.id, tx && tx.category && tx.category.code)) return true;
+  return isLabVisit(tx) && isOwnVisit(user, tx);
+};
+
+/**
+ * May this user be SHOWN a visit? Only laboratory visits are restricted: a receptionist who does not work the laboratory
+ * desk sees the laboratory orders their own account raised, and nobody else's. Everyone else (Super Admin, Medical
+ * Superintendent, Accountant, technician, laboratory-desk receptionists, receptionists with no desk assigned) and every
+ * non-laboratory visit are unaffected.
+ */
+const canSeeLabVisit = (user, tx) => {
+  if (!user) return false;
+  if (!isReceptionist(user) || !isLabVisit(tx) || isOwnVisit(user, tx)) return true;
+  return isOpdAllowed(user, tx.opd && tx.opd.id, "laboratory");
+};
+
+/**
+ * True when no laboratory visit can ever be hidden from this user, so a list may be served straight from the database.
+ * An old OPD-id assignment can only be judged visit by visit, so it is not in this group.
+ */
+const seesEveryLabVisit = (user) => {
+  if (!isReceptionist(user)) return true;
+  const allowed = resolveAllowedDesks(user);
+  return !allowed || allowed.codes.includes("laboratory");
 };
 
 module.exports = {
   r2, hasBalance, collectionsOf, sumCollections, collectedLaterOf, paidAtBillingOf, receivedOf, outstandingOf,
-  reportAmountOf, canCollect, parseAmountPaid, canHandleLabBilling,
+  reportAmountOf, canCollect, parseAmountPaid, canHandleLabBilling, isLabVisit, canSeeLabVisit, seesEveryLabVisit,
 };

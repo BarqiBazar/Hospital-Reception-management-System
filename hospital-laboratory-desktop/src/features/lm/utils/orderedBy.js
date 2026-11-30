@@ -4,6 +4,10 @@
  */
 
 const ROLE_LABEL = { receptionist: "Receptionist", accountant: "Accountant", admin: "Medical Superintendent", lab_technician: "Laboratory Technician" };
+const DESK_LABEL = { laboratory: "Laboratory", general: "General OPD", emergency: "Emergency OPD", specialist: "Specialist OPD" };
+
+/** "Ordered from General OPD" for the desk stored on the order (`originDesk`); "" for older orders without one. */
+export const originDeskText = (desk) => (DESK_LABEL[desk] ? `Ordered from ${DESK_LABEL[desk]}` : "");
 
 /** Short account id shown next to the name (server-made; derived from the id for older payloads). */
 export const accountCodeOf = (ob) => {

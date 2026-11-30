@@ -24,3 +24,8 @@ test("one code only: the two are never mixed or substituted for each other", () 
 test("the stand-in on printer test slips is as long as a real link", () => {
   assert.equal(SAMPLE_REPORT_LINK.split("/R/")[1].length, 52);
 });
+
+test("the longer patient ID still makes the smallest QR code, so the receipt keeps its size", async () => {
+  const { qrMatrix } = await import("../src/utils/escposRaster.js");
+  for (const id of ["P-000001", "THQ-KH-AAA-0001", "THQ-KH-WWW-9999"]) assert.equal(qrMatrix(id, "M").size, 21, id);
+});

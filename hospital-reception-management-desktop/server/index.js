@@ -77,7 +77,8 @@ app.use(reportRoutes.createReportRouter());
 // compressed, which is the difference between instant and sluggish on hospital wiring. The live
 // event stream (/events, SSE) must NOT be compressed: compression buffers it, and a buffered event
 // stream delivers nothing until the connection closes.
-const compression = require('compression');
+// requireFromBase: in the installed app this file runs from app.asar, which does not carry the server's own packages.
+const compression = requireFromBase('./node_modules/compression');
 // Update installers are already compressed, and compressing them would break resuming a download.
 app.use(compression({
   filter: (req, res) => req.path !== '/events' && !req.path.startsWith('/updates/') && compression.filter(req, res),

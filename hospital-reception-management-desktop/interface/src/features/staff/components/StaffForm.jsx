@@ -461,8 +461,12 @@ export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = nul
                 <Button type="button" label="Clear" icon="pi pi-times" size="small" text severity="secondary"
                   onClick={() => set({ allowedOpds: [], opdType: "" })} />
               </div>
+              {/* Saved in the order of the buttons, not of the clicks: the first one is the account's main desk. */}
               <SelectButton value={formData.allowedOpds} options={OPD_TYPE_OPTIONS} multiple
-                onChange={(e) => set({ allowedOpds: e.value || [], opdType: (e.value && e.value[0]) || "" })}
+                onChange={(e) => {
+                  const ticked = OPD_TYPE_OPTIONS.map((o) => o.value).filter((v) => (e.value || []).includes(v));
+                  set({ allowedOpds: ticked, opdType: ticked[0] || "" });
+                }}
                 pt={{ root: { className: "flex flex-wrap gap-1.5" }, button: { className: "px-4" } }} />
             </>
           )}

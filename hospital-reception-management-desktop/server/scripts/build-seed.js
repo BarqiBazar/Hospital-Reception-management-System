@@ -13,6 +13,7 @@
  * @returns {Promise<Array<{ base: string, doc: object }>>}
  */
 const { buildBase } = require("./build-base");
+const { PATIENT_ID_PREFIX, formatPatientId } = require("../utils/patientId");
 
 async function buildSeed(hash, uuid, nowIso) {
   // Start from the base accounts + setup (Super Admin, MS, accountant, the four reception desks,
@@ -68,11 +69,11 @@ async function buildSeed(hash, uuid, nowIso) {
 
   // ---- Patients + counter
   const loc = { district: "Bagh", tehsil: "Bagh", unionCouncil: "Bagh", village: "Chamiati" };
-  const patient1 = { _id: uuid(), patient_id: "P-000001", name: "Imran Ali", fatherHusbandName: "Ali Khan", gender: "male", age: 34, phone: "0300-1234567", location: loc, patientType: "Civil", cardNumber: "", ...owned };
-  const patient2 = { _id: uuid(), patient_id: "P-000002", name: "Ayesha Noor", fatherHusbandName: "Noor Muhammad", gender: "female", age: 27, phone: "0301-7654321", location: loc, patientType: "Health Card", cardNumber: "HC-4471902", ...owned };
+  const patient1 = { _id: uuid(), patient_id: formatPatientId(1), name: "Imran Ali", fatherHusbandName: "Ali Khan", gender: "male", age: 34, phone: "0300-1234567", location: loc, patientType: "Civil", cardNumber: "", ...owned };
+  const patient2 = { _id: uuid(), patient_id: formatPatientId(2), name: "Ayesha Noor", fatherHusbandName: "Noor Muhammad", gender: "female", age: 27, phone: "0301-7654321", location: loc, patientType: "Health Card", cardNumber: "HC-4471902", ...owned };
   add("patients", patient1);
   add("patients", patient2);
-  add("patients_id", { _id: "id_counter", last_patient_id: 2 });
+  add("patients_id", { _id: `series_counter:${PATIENT_ID_PREFIX}`, last_seq: 2 });
 
   // Accounts, settings, OPD desks and expense categories all come from buildBase() above. The general
   // receptionist (staff-reception-general) is the acting user on the demo transactions below.

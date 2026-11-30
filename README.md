@@ -39,7 +39,7 @@ Four OPD desks, each with its own official slip (full A4, govt emblems, header/c
 
 | Desk | Flow | Slip | Fee |
 |------|------|------|-----|
-| **General OPD** | Register a new patient (minimum fields, auto `P-######` ID, CNIC, patient type/card) | Out-Door Patient Ticket | Fixed OPD fee (Super Admin) |
+| **General OPD** | Register a new patient (minimum fields, auto `THQ-KH-AAA-0001` ID, CNIC, patient type/card) | Out-Door Patient Ticket | Fixed OPD fee (Super Admin) |
 | **Specialist OPD** | **Search & select** an existing patient (already registered at General) → pick a specialty (fee auto) → doctor name | Out-Door Patient Ticket | Per-specialty fee (Super Admin) |
 | **Laboratory OPD** | **Search & select** an existing patient → tick one or more **tests** (searchable box) → total auto-computes | **Laboratory Test Slip** (tests + prices + total) | Sum of selected test prices (Super Admin) |
 | **Emergency OPD** | Free registration, triage **P1–P5**, arrival (auto), mode of arrival, brought-by, **MLC** (police station/ref), Unknown-patient toggle | Patient History Sheet | Free |

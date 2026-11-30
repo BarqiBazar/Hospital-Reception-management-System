@@ -388,7 +388,7 @@ test("DEMO previews: every enabled design, watermark and DEMO wording on every p
   await s.settings.saveDesigns({ hospitalId: H, user: T, body: { reset: true } });
   // no order, sample, result, report or design document appeared (settings and audit entries are not patient data)
   assert.deepEqual(await idsOf(), before, "previews wrote no document");
-  assert.ok(!(await idsOf()).some((id) => /SAMPLE-0001|P-SAMPLE|DEMO/.test(id)), "no demo record");
+  assert.ok(!(await idsOf()).some((id) => /SAMPLE-0001|THQ-KH-SAMPLE|DEMO/.test(id)), "no demo record");
 });
 
 test("routes: order design and DEMO samples for the technician; saving needs result-entry permission; the Super Admin settings stay Super Admin only", async () => {

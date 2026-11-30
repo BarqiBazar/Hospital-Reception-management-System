@@ -9,6 +9,7 @@ import { useSettings } from "@/hooks/useSettings";
 import { LocationCascade } from "@/features/locations/components/LocationCascade";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { normalizePatientTypes, resolvePatientTypeName, cardFieldLabel } from "@/features/settings/utils/patientBilling";
+import { formatCnic, isValidCnic } from "@/utils/cnic";
 
 const GENDER_OPTIONS = [
   { label: "Male", value: "male" },
@@ -36,7 +37,11 @@ export const PatientForm = ({
     location: initialData?.location || null,
     patientType: initialData?.patientType || "",
     cardNumber: initialData?.cardNumber || "",
+    cnic: initialData?.cnic || "",
   });
+  // Required of every patient (the server refuses without it). The warning waits until something is typed.
+  const cnicOk = isValidCnic(formData.cnic);
+  const cnicBad = !!formData.cnic.trim() && !cnicOk;
 
   const { showGlobalToast } = useContext(GlobalToastContext);
   const { isLoading, createPatient, updatePatient } = usePatient();
@@ -55,6 +60,7 @@ export const PatientForm = ({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!cnicOk) return;
 
     try {
       let createdPatient = null;
@@ -85,6 +91,7 @@ export const PatientForm = ({
           location: null,
           patientType: "",
           cardNumber: "",
+          cnic: "",
         });
       }
 
@@ -170,6 +177,22 @@ export const PatientForm = ({
             />
           </div>
           <div className="flex flex-col gap-2">
+            <label htmlFor="cnic" className="font-semibold">CNIC *</label>
+            <InputText
+              id="cnic"
+              name="cnic"
+              inputMode="numeric"
+              value={formData.cnic}
+              onChange={(e) => set({ cnic: formatCnic(e.target.value) })}
+              placeholder="99999-9999999-9"
+              required
+              className={`w-full ${cnicBad ? "p-invalid" : ""}`}
+            />
+            <small className={cnicBad ? "text-red-500" : "text-gray-500"}>
+              {cnicBad ? "A CNIC has 13 digits." : "Required (for a child, the parent's CNIC)."}
+            </small>
+          </div>
+          <div className="flex flex-col gap-2">
             <label htmlFor="patientType" className="font-semibold">Patient Type</label>
             <Dropdown
               id="patientType"
@@ -220,7 +243,7 @@ export const PatientForm = ({
             label={mode === "edit" ? "Save Changes" : "Create Patient"}
             icon={mode === "edit" ? "pi pi-check" : "pi pi-plus"}
             loading={isLoading}
-            disabled={isLoading}
+            disabled={isLoading || !cnicOk}
           />
         </div>
       </form>

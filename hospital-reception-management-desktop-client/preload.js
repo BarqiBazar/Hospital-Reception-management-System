@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // distinct from the 80mm-roll printHTML above.
     printPage: (payload) => ipcRenderer.invoke("print-page", payload),
     savePDF: (payload) => ipcRenderer.invoke("save-pdf", payload),
+    // A report PDF straight to the A5 / A4 printer, on A4.
+    printPdf: (payload) => ipcRenderer.invoke("print-pdf", payload),
     // Renderer -> main log line. The renderer console is invisible on a deployed desk, so anything
     // that silently ends a session must be recorded in the app log file instead.
     appLog: (level, message) => ipcRenderer.invoke("app-log", { level, message }),

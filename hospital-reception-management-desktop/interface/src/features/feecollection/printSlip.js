@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { printThermalDoc, printPageDoc } from "@/utils/printDocument";
+import { getPagePrinter } from "@/utils/printReceipt";
 import { withPrintTheme } from "@/utils/printEngine";
 import { escposForTransaction } from "./escposSlips";
 import { ROLL_PRINTABLE_MM } from "@/components/common/thermalSlip";
@@ -92,14 +93,20 @@ export const slipPrintLabel = (txn) => {
   return code === "emergency" ? "Print Sheet" : code === "laboratory" ? "Print Receipt" : "Print Ticket";
 };
 
-/**
- * @param txn       the SAVED transaction (it carries the receipt number and token the slip prints)
- * @param settings  hospital settings (header, footer, logos)
- * @param opts.htmlEl  the rendered slip element, used only if thermal printing is unavailable
- * @param opts.onFallbackWarn  called when ESC/POS composition failed and we fell back to the page
- * @returns {Promise<boolean>} true when something was actually sent to a printer
- */
 export const SLIP_FORMATS = ["thermal", "a5", "a4"];
+
+/**
+ * PAPER FIXED BY THE HOSPITAL: the Out-Door Patient Ticket (General and Specialist OPD) prints only on A5, the laboratory
+ * token only on the thermal roll. Neither the policy, a computer's own choice nor a preview button changes these two. Any
+ * other desk (Emergency) keeps the policy. (The laboratory test report is an A4 PDF, see PdfViewerDialog.)
+ */
+export const FIXED_SLIP_FORMATS = { general: "a5", specialist: "a5", laboratory: "thermal" };
+
+/** The paper choices a desk's slip offers: one where the paper is fixed. */
+export const slipFormatsFor = (deskCode) => (FIXED_SLIP_FORMATS[deskCode] ? [FIXED_SLIP_FORMATS[deskCode]] : SLIP_FORMATS);
+
+/** Shown when an A5 slip has no printer it can go to. */
+export const NO_PAGE_PRINTER = "No A5 printer is chosen. Pick it beside the slip preview or on the Printer screen, then print again.";
 
 /**
  * Which output THIS visit's slip prints on — resolved from the Super Admin's central per-desk
@@ -120,6 +127,9 @@ export const resolveSlipFormat = async (settings, deskCode) => {
   return SLIP_FORMATS.includes(assigned) ? assigned : "thermal";
 };
 
+/** The paper THIS desk's slip prints on: the fixed one, else the policy's (resolveSlipFormat). */
+export const slipFormatFor = async (settings, deskCode) => FIXED_SLIP_FORMATS[deskCode] || resolveSlipFormat(settings, deskCode);
+
 /** The hospital's page-print preferences (orientation / margins / copies) with safe defaults. */
 export const pagePrefsOf = (settings) => {
   const p = settings?.printPolicy?.page || {};
@@ -131,13 +141,25 @@ export const pagePrefsOf = (settings) => {
   };
 };
 
-export const printTransactionSlip = async (txn, settings, { htmlEl, onFallbackWarn, format: formatOverride } = {}) => {
+/**
+ * @param txn       the SAVED transaction (it carries the receipt number and token the slip prints)
+ * @param settings  hospital settings (header, footer, logos)
+ * @param opts.htmlEl  the rendered slip element, used only if thermal printing is unavailable
+ * @param opts.format  the paper picked in the preview, for desks whose paper is not fixed
+ * @param opts.onFallbackWarn  called when the wanted output failed and the slip went another way
+ * @param opts.onNotPrinted  called with the reason when an A5-only slip could not be printed
+ * @returns {Promise<boolean>} true when something was actually sent to a printer
+ */
+export const printTransactionSlip = async (txn, settings, { htmlEl, onFallbackWarn, onNotPrinted, format: formatOverride } = {}) => {
   if (!txn) return false;
-  // A TEMPORARY format (picked in the preview for this one print) wins for this call only — the
-  // configured default is never changed by it.
-  const format = ["thermal", "a5", "a4"].includes(formatOverride)
-    ? formatOverride
-    : await resolveSlipFormat(settings, txn?.category?.code || "general");
+  const code = txn?.category?.code || "general";
+  const fixed = FIXED_SLIP_FORMATS[code];
+  // Fixed paper wins. Elsewhere a TEMPORARY format (picked in the preview for this one print) wins
+  // for this call only — the configured default is never changed by it.
+  const format = fixed || (SLIP_FORMATS.includes(formatOverride) ? formatOverride : await resolveSlipFormat(settings, code));
+  // An A5-only slip never falls back to the receipt roll: the desk is told why and prints again.
+  const a5Only = fixed === "a5";
+  const notPrinted = (reason) => { onNotPrinted?.(reason); return false; };
 
   // A5 / A4: the SAME government ticket, laid out FOR the real sheet — the dedicated PageSlip form
   // (sheet-scale typography, bordered label/value grid, compact QR), composed fresh from the
@@ -148,9 +170,13 @@ export const printTransactionSlip = async (txn, settings, { htmlEl, onFallbackWa
     let deviceName, writingInches;
     try {
       const cs = await window.electronAPI?.getClientSettings?.();
-      deviceName = cs?.defaultPrinter || undefined;
+      deviceName = cs?.pagePrinter || cs?.defaultPrinter || undefined;
       writingInches = cs?.writingInches ?? 8;
     } catch { /* OS dialog, default writing area */ }
+    if (a5Only) {
+      deviceName = await getPagePrinter();
+      if (!deviceName) return notPrinted(NO_PAGE_PRINTER);
+    }
     const prefs = pagePrefsOf(settings);
     const layout = pageLayoutOf(format, prefs);
     let innerHTML = null;
@@ -168,10 +194,12 @@ export const printTransactionSlip = async (txn, settings, { htmlEl, onFallbackWa
         landscape: prefs.landscape, copies: prefs.copies, marginMm: layout.marginMm,
       });
       if (r?.success) return true;
+      if (a5Only) return notPrinted(`"${deviceName}" did not print the A5 slip (${r?.reason || "page print failed"}).`);
       // The page printer failed (offline, wrong name) — fall through to the thermal pipeline so the
       // desk still gets a slip in hand, and say why.
       onFallbackWarn?.(new Error(r?.reason || "page print failed"));
     }
+    if (a5Only) return notPrinted("The A5 slip could not be prepared.");
   }
 
   // Thermal (default): the shared raw-first / HTML-fallback transport (see utils/printDocument).

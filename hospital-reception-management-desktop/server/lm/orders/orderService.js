@@ -19,6 +19,8 @@ const crypto = require("crypto");
 const { LmError } = require("../common/errors");
 const { logError } = require("../../utils/logger");
 const { referralOf } = require("../../utils/referral");
+const { originDeskOf } = require("../../utils/opdScope");
+const { canonicalSeriesId } = require("../../utils/patientId");
 const { NOOP } = require("../recovery/recoveryService");
 const { isTemporary } = require("../recovery/retryPolicy");
 
@@ -60,7 +62,7 @@ const cleanTests = (tx) => {
 
 const snapshotOf = (tx) => ({
   hmsPatientId: tx.patient_id && tx.patient_id !== "walk-in" ? String(tx.patient_id) : null,
-  patientRef: tx.patient_ref ? String(tx.patient_ref) : null,        // human id P-######
+  patientRef: tx.patient_ref ? String(tx.patient_ref) : null,        // human patient ID (utils/patientId)
   name: String(tx.patient_name || "").slice(0, 200),
   fatherHusbandName: String(tx.patient_father || "").slice(0, 200),
   age: tx.patient_age === undefined ? null : tx.patient_age,
@@ -122,6 +124,9 @@ const buildOrder = (tx, nowIso, account = null) => ({
   // Who referred the patient (internal doctor / external hospital and doctor / self), as recorded at the desk. null = not recorded.
   // Deliberately NOT part of fingerprintOf: adding it there would re-hash every existing order and flag them all as changed.
   referredBy: referralOf(tx),
+  // The desk the order was raised from (laboratory | general | emergency | specialist). Absent on older records. Not part
+  // of fingerprintOf, for the same reason as referredBy.
+  ...(originDeskOf(tx) ? { originDesk: originDeskOf(tx) } : {}),
   status: tx.status === "void" || tx.status === "delete" ? STATUS.CANCELLED : STATUS.RECEIVED,
   reviewRequired: null,
   sourceFingerprint: fingerprintOf(tx),
@@ -193,6 +198,10 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date(), lo
       }
       // Orders created before receptionist tracking existed: record the creating account once (never overwritten later).
       if (!existing.orderedBy) await fillOrderedBy(id, tx);
+      // An order built without the originating desk (by an earlier version of the server) gets it once.
+      if (!existing.originDesk && originDeskOf(tx)) {
+        await store.update(id, (d) => { if (d.originDesk) return null; d.originDesk = originDeskOf(tx); return d; });
+      }
       return { result: "duplicate", orderId: id };
     }
 
@@ -202,6 +211,7 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date(), lo
     const { changed } = await store.update(id, (cur) => {
       if (cur.sourceFingerprint === fingerprint) return null;           // someone else already applied it
       if (!cur.orderedBy && creator) cur.orderedBy = creator;           // set once, never replaced: the creator owns the order
+      if (!cur.originDesk && originDeskOf(tx)) cur.originDesk = originDeskOf(tx);   // set once as well
       const stamp = now().toISOString();
       cur.hmsStatus = tx.status || cur.hmsStatus;
       cur.sourceFingerprint = fingerprint;
@@ -304,6 +314,7 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date(), lo
   const list = async ({ hospitalId, orderNumber, patientRef, status, orderedBy, limit = 50, skip = 0 }) => {
     const lim = Math.min(Math.max(1, Number(limit) || 50), 200);
     const sk = Math.max(0, Number(skip) || 0);
+    if (patientRef) patientRef = canonicalSeriesId(patientRef) || patientRef;   // "AAA1" -> "THQ-KH-AAA-0001"
     let rows;
     if (orderNumber) {
       // Typing just the number is enough: "123", "T123" and "T-123" all find "T-123-2026".

@@ -10,6 +10,7 @@ const { LmError } = require("../common/errors");
 const { requirePermission } = require("../authorization/requirePermission");
 const { describe, can, hospitalIdOf } = require("../authorization/access");
 const { orderIdFor } = require("../orders/orderService");
+const { canSeeLabVisit } = require("../../utils/balance");
 const { createConfigRouter } = require("./config");
 const { addSampleRoutes } = require("./samples");
 const { addResultRoutes } = require("./results");
@@ -88,6 +89,11 @@ const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samp
   if (tokenStatus) {
     router.get("/orders/:id/token-status", hospitalDesk, asyncHandler(async (req, res) => {
       if (!ID_RE.test(req.params.id)) throw new LmError("LMS_BAD_ID", "Invalid order id", 400);
+      // Another account's order is "not found" to a receptionist who does not work the laboratory desk (utils/balance).
+      const order = await orders.get({ hospitalId: req.lm.hospitalId, orderId: orderIdFor(req.params.id) });
+      if (order && !canSeeLabVisit(req.user, { category: { code: "laboratory" }, createdBy: order.orderedBy && order.orderedBy.accountId, opd: { id: order.opdId } })) {
+        throw new LmError("LMS_NOT_FOUND", "Order not found", 404);
+      }
       const out = await tokenStatus({ hospitalId: req.lm.hospitalId, txId: req.params.id });
       res.status(200).json(out || { orderNumber: null, cancelled: false, lines: [] });   // no LM order yet = nothing submitted
     }));

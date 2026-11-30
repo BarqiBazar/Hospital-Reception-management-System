@@ -1,7 +1,9 @@
 const { v4: uuidv4 } = require("uuid");
 const { dbPatients, dbAppointments, dbPatientsId } = require("../db/config");
 const { generatePatientId } = require("../utils/helpers");
+const { canonicalSeriesId, foldIdQuery, idSearchText, idNumber, comparePatientIds } = require("../utils/patientId");
 const { normalizeCardStatus } = require("../utils/patientBilling");
+const { isValidCnic, CNIC_REQUIRED } = require("../utils/cnic");
 const { logError } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
 
@@ -14,7 +16,7 @@ const SCAN_CAP = 4000;
 // Everything a patient can be found by, as one lower-cased haystack — used to refine a multi-word
 // query in memory (substring, so "hme" still narrows "Ahmed" once the first word has seeked).
 const haystack = (p) =>
-  [p?.name, p?.fatherHusbandName, p?.patient_id, p?.phone, p?.cnic, p?.cardNumber, p?.location?.district]
+  [p?.name, p?.fatherHusbandName, idSearchText(p?.patient_id), p?.phone, p?.cnic, p?.cardNumber, p?.location?.district]
     .filter(Boolean).join(" ").toLowerCase();
 
 /**
@@ -134,18 +136,31 @@ const searchPatientIds = async (owner, filter) => {
 };
 
 /**
- * Normalise what a human (or a worn ticket) offers as a patient ID to the stored `P-000123` form:
- * case, missing `P-`, and missing zero-padding are all forgiven. Returns candidate refs to try in
- * order — the normalised form first, the raw input as a fallback for any legacy shape.
+ * Normalise what a human (or a worn ticket) offers as a patient ID to a stored form: `THQ-KH-AAA-0001`
+ * (also "AAA1", no hyphens) or the earlier `P-000123` (also "P123", "123"). Case and missing zero-padding
+ * are forgiven. Returns candidate refs to try in order, the raw input last as a fallback.
  */
 const normalizeRefCandidates = (raw) => {
   const ref = `${raw || ""}`.trim().toUpperCase().replace(/\s+/g, "");
   if (!ref) return [];
   const candidates = [];
+  const series = canonicalSeriesId(ref);
+  if (series) candidates.push(series);
   const m = ref.match(/^(?:P-?)?0*(\d+)$/i);
   if (m) candidates.push(`P-${m[1].padStart(6, "0")}`);
   if (!candidates.includes(ref)) candidates.push(ref);
   return candidates;
+};
+
+const patientByRef = async (owner, ref) => {
+  const result = await dbPatients.query("patients/byPatientRef", { key: [owner, ref], include_docs: true, limit: 1 });
+  return result.rows[0]?.doc || null;
+};
+
+/** The new-series patients whose ID ends in this number: THQ-KH-AAA-0005, THQ-KH-AAB-0005, ... */
+const seriesPatientsByNumber = async (owner, number) => {
+  const result = await dbPatients.query("patients/byIdNumber", { key: [owner, number], include_docs: true, limit: SEARCH_CAP });
+  return result.rows.map((r) => r.doc).filter(Boolean);
 };
 
 const createPatient = async (req, res) => {
@@ -156,7 +171,14 @@ const createPatient = async (req, res) => {
     key = req.user.adminId;
   }
 
+  // A card claimed for a patient who then fails to save must be released, or it stays locked.
+  let cardClaimed = false;
+  let saved = false;
+
   try {
+    // Every patient has a CNIC (a child: the parent's). Checked first, so a refusal uses up no card claim or patient ID.
+    if (!isValidCnic(req.body.cnic)) return res.status(400).json(CNIC_REQUIRED);
+
     // Phone is optional and NOT unique — several patients (e.g. a family) may share one number. The
     // reception UI shows a "same phone?" prompt so the receptionist can pick an existing patient or
     // deliberately register a new one on the same number.
@@ -180,7 +202,9 @@ const createPatient = async (req, res) => {
       });
     }
 
-    const patientId = await generatePatientId();
+    cardClaimed = true;
+
+    const patientId = await generatePatientId(key);
 
     const rawAge = req.body.age;
     const patient = {
@@ -224,6 +248,7 @@ const createPatient = async (req, res) => {
     }
 
     await dbPatients.put(patient);
+    saved = true;
     eventBus.broadcast("patients");
 
     res.status(201).json({
@@ -231,6 +256,7 @@ const createPatient = async (req, res) => {
       patient,
     });
   } catch (err) {
+    if (cardClaimed && !saved) await releaseCardNumber(key, req.body.cardNumber, patientUUID);
     console.error("Error creating patient:", err.message);
     logError("PATIENT CONTROLLER - CREATE PATIENT: ", err.message);
     res.status(400).json({
@@ -251,7 +277,8 @@ const getAllPatients = async (req, res) => {
     const rows = parseInt(req.query.rows) || 10; // Rows per page
     const sortField = req.query.sortField || "patient_id"; // Default sort field
     const sortOrder = req.query.sortOrder === "1" ? 1 : -1; // 1 for ascending, -1 for descending
-    const filter = req.query.filter?.toLowerCase() || ""; // Global filter value
+    const filter = foldIdQuery(req.query.filter); // Global filter value, lower-cased, typed IDs normalised
+    const typedNumber = /^\d+$/.test(filter) ? Number(filter) : 0; // may be the end of an old and a new ID
     // Structured filters (all optional, combinable with the text filter):
     //   patientType  the billing category ("Civil", "Health Card", …)
     //   gender       male | female | other
@@ -276,7 +303,7 @@ const getAllPatients = async (req, res) => {
     // into memory (the old byAdminOrStaff + slice pattern). patient_id is the only sortable column, so
     // this covers every unfiltered list the UI can ask for.
     if (!filter && !hasStructured) {
-      const descending = sortOrder === -1; // default: newest (highest P-number) first
+      const descending = sortOrder === -1; // default: newest (highest patient ID) first
       const info = await dbPatients.info();
       const patientsCount = Math.max(0, (info.doc_count || 0) - 1); // minus the single design doc
       const pageResp = await dbPatients.query("patients/byPatientRef", {
@@ -305,6 +332,12 @@ const getAllPatients = async (req, res) => {
         ? await dbPatients.allDocs({ keys: ids, include_docs: true })
         : { rows: [] };
       patients = docsResp.rows.map((r) => r.doc).filter(Boolean);
+      // A broad number ("1") can fill the index window before every ID ending in it is reached.
+      if (typedNumber) {
+        const have = new Set(patients.map((p) => p._id));
+        const exact = [await patientByRef(key, normalizeRefCandidates(filter)[0]), ...(await seriesPatientsByNumber(key, typedNumber))];
+        patients.push(...exact.filter((p) => p && !have.has(p._id)));
+      }
     } else if (startDate || endDate) {
       // createdAt is a UTC ISO string but the desk asks in LOCAL days — pad the index range a day
       // each side, then keep exactly the local-day window. (Same discipline as the fee reports.)
@@ -370,20 +403,19 @@ const getAllPatients = async (req, res) => {
       }
     }
     patients.sort((a, b) => {
-      if (sortField === "patient_id") {
-        // Numeric order on the padded P-###### ref.
-        const num = (id) => {
-          const m = (id || "").match(/p-(\d+)/i);
-          return m ? parseInt(m[1], 10) : 0;
-        };
-        return (num(a.patient_id) - num(b.patient_id)) * sortOrder;
-      }
+      if (sortField === "patient_id") return comparePatientIds(a.patient_id, b.patient_id) * sortOrder;
       const aValue = a[sortField]?.toString().toLowerCase() || "";
       const bValue = b[sortField]?.toString().toLowerCase() || "";
       if (aValue < bValue) return -1 * sortOrder;
       if (aValue > bValue) return 1 * sortOrder;
       return 0;
     });
+
+    // A typed number: the patients whose ID ends in exactly that number go to the top of the list.
+    if (typedNumber) {
+      const rank = (p) => (idNumber(p.patient_id) === typedNumber ? 0 : 1);
+      patients.sort((a, b) => rank(a) - rank(b));
+    }
 
     // Cap AFTER sorting, so a very broad term keeps the most relevant end of the range (newest
     // patients by default) rather than an arbitrary slice of the index. Text searches are for finding
@@ -436,22 +468,32 @@ const getPatientById = async (req, res) => {
   }
 };
 
-// GET /patients/by-ref/:ref — instant exact lookup by the printed patient ID (e.g. P-000123) through the
-// [owner, patient_id] index. Used when a ticket's QR/barcode is scanned, so a busy desk resolves the
+// GET /patients/by-ref/:ref — instant exact lookup by the printed patient ID (e.g. THQ-KH-AAA-0001) through
+// the [owner, patient_id] index. Used when a ticket's QR/barcode is scanned, so a busy desk resolves the
 // patient in ONE indexed hit instead of a full text search over every patient.
 const getPatientByRef = async (req, res) => {
   try {
     const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
-    // Forgive what a human or a worn ticket gets wrong: case ("p-000123"), missing zero-padding
-    // ("P-123"), a bare number ("123"). Each candidate is still ONE exact indexed hit.
+    // Forgive what a human or a worn ticket gets wrong: case, missing hyphens or zero-padding
+    // ("thqkhaaa0001", "AAA1", "P-123"). Each candidate is still ONE exact indexed hit.
     const candidates = normalizeRefCandidates(req.params.ref);
     if (!candidates.length) return res.status(400).json({ message: "A patient ID is required" });
+    let patient = null;
     for (const ref of candidates) {
-      const result = await dbPatients.query("patients/byPatientRef", {
-        key: [key, ref], include_docs: true, limit: 1,
-      });
-      if (result.rows.length) return res.status(200).json(result.rows[0].doc);
+      patient = await patientByRef(key, ref);
+      if (patient) break;
     }
+    // A bare number can belong to an old patient (P-000005) and to new ones (…-AAA-0005). Never guess:
+    // one match is loaded, more than one is left for the desk to pick from the search list.
+    const typed = `${req.params.ref || ""}`.replace(/\s+/g, "");
+    if (/^\d+$/.test(typed) && Number(typed)) {
+      const matches = [patient, ...(await seriesPatientsByNumber(key, Number(typed)))].filter(Boolean);
+      if (matches.length > 1) {
+        return res.status(404).json({ message: "More than one patient has this number. Pick from the list.", ambiguous: true });
+      }
+      patient = matches[0] || null;
+    }
+    if (patient) return res.status(200).json(patient);
     return res.status(404).json({ message: "Patient not found" });
   } catch (err) {
     logError("PATIENT CONTROLLER - GET BY REF: ", err);
@@ -504,6 +546,10 @@ const updatePatient = async (req, res) => {
     }
 
     const patient = patientDocResult.rows[0].doc;
+
+    // A changed CNIC must be whole. An older record without one can still be saved as it is, but a CNIC is never
+    // removed or half written.
+    if (cnic !== undefined && `${cnic ?? ""}` !== `${patient.cnic || ""}` && !isValidCnic(cnic)) return res.status(400).json(CNIC_REQUIRED);
 
     // Same rule as registration: a card number may not move onto a second patient. Only checked when
     // it actually changes, so re-saving a patient's own card is never blocked.

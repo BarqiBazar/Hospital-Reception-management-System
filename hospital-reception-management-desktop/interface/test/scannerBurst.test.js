@@ -113,3 +113,7 @@ test("reset() abandons a burst in progress", () => {
   r.reset();
   assert.equal(r.enter().code, null);
 });
+
+test("a new patient ID scanned from a slip is returned whole", () => {
+  assert.equal(type("THQ-KH-AAA-0001", 5).code, "THQ-KH-AAA-0001");
+});

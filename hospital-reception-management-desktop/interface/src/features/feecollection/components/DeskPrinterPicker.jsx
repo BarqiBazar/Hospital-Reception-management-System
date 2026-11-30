@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Dropdown } from "primereact/dropdown";
 import { Button } from "primereact/button";
-import { looksThermalPrinter } from "@/utils/printReceipt";
+import { looksThermalPrinter, getPagePrinter } from "@/utils/printReceipt";
 
 /**
  * DeskPrinterPicker — the printer control the RECEPTIONIST sees, right where they register and
@@ -11,13 +11,14 @@ import { looksThermalPrinter } from "@/utils/printReceipt";
  *   • which one is IN USE for this machine
  *   • how to switch to a different one — in one click, no settings screen
  *
- * The choice is saved to this machine's clientSettings.defaultPrinter, the SAME value the whole
- * print pipeline reads (printReceipt.getSelectedPrinter / printSlip page path), so picking here is
- * what makes the slip come out of the right printer. Without it, silent printing falls to the OS
- * default — which is exactly how a slip ends up at an unplugged printer.
+ * A computer keeps TWO choices, so one desk can print both kinds of paper: the receipt printer
+ * (clientSettings.defaultPrinter) for thermal, and the "A5 / A4 printer" (clientSettings.pagePrinter)
+ * for page formats. The print pipeline reads the same two values (printReceipt / printSlip), so picking
+ * here is what makes the slip come out of the right printer. Without it, silent printing falls to the
+ * OS default — which is exactly how a slip ends up at an unplugged printer.
  *
- * `format` ("thermal" | "a5" | "a4") lets the control flag a mismatch (a page format pointed at a
- * receipt printer, or the reverse) so the desk fixes it before printing, not after.
+ * `format` ("thermal" | "a5" | "a4") picks which of the two this control shows and saves, and lets it
+ * flag a mismatch (a page format pointed at a receipt printer, or the reverse) before printing.
  */
 // Trust the main process's platform-normalised `ready` flag. The fallback (older builds without
 // it) accepts BOTH conventions — Windows idle (0) and CUPS idle/processing (3/4) — so a connected
@@ -33,17 +34,18 @@ export const DeskPrinterPicker = ({ format = "thermal", onSelected }) => {
   const [printers, setPrinters] = useState(null);
   const [selected, setSelected] = useState("");
   const [saving, setSaving] = useState(false);
+  const wantThermal = format === "thermal";
 
   const load = useCallback(async () => {
     try {
       const list = (await window.electronAPI?.getPrinters?.()) || [];
       setPrinters(list);
-      const cs = await window.electronAPI?.getClientSettings?.();
-      setSelected(cs?.defaultPrinter || "");
+      // For a page format: the A5 / A4 printer, else the one the print would use instead (never a receipt printer).
+      setSelected(wantThermal ? (await window.electronAPI?.getClientSettings?.())?.defaultPrinter || "" : await getPagePrinter());
     } catch {
       setPrinters([]);
     }
-  }, []);
+  }, [wantThermal]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -52,7 +54,7 @@ export const DeskPrinterPicker = ({ format = "thermal", onSelected }) => {
     setSaving(true);
     try {
       const cs = (await window.electronAPI?.getClientSettings?.()) || {};
-      await window.electronAPI?.saveClientSettings?.({ ...cs, defaultPrinter: name });
+      await window.electronAPI?.saveClientSettings?.({ ...cs, [wantThermal ? "defaultPrinter" : "pagePrinter"]: name });
       onSelected?.(name);
     } catch { /* keep the UI selection; the pipeline still falls back to the OS default */ }
     finally { setSaving(false); }
@@ -60,13 +62,14 @@ export const DeskPrinterPicker = ({ format = "thermal", onSelected }) => {
 
   const list = printers || [];
   const chosen = list.find((p) => p.name === selected) || null;
-  const wantThermal = format === "thermal";
   const mismatch = chosen && (wantThermal ? !looksThermalPrinter(chosen) : looksThermalPrinter(chosen));
   const chosenOffline = chosen && !isReady(chosen);
 
-  // A ready receipt printer for thermal, or a ready page printer for A5/A4 — the one to suggest.
-  const suggestion = list.find((p) => isReady(p) && (wantThermal ? looksThermalPrinter(p) : !looksThermalPrinter(p)))
-    || list.find((p) => isReady(p));
+  // A ready receipt printer for thermal, or a ready page printer for A5/A4 — the one to suggest. A page is never
+  // suggested to a receipt printer or to a "printer" that only makes files or faxes.
+  const suggestion = wantThermal
+    ? list.find((p) => isReady(p) && looksThermalPrinter(p)) || list.find((p) => isReady(p))
+    : list.find((p) => isReady(p) && !looksThermalPrinter(p) && !/pdf|xps|onenote|fax/i.test(`${p.name} ${p.displayName}`));
 
   const options = list.map((p) => ({
     label: `${p.displayName}${p.isDefault ? " · system default" : ""}${isReady(p) ? "" : " · offline"}`,
@@ -81,7 +84,7 @@ export const DeskPrinterPicker = ({ format = "thermal", onSelected }) => {
     </div>
   );
   const valueTemplate = (o) => {
-    if (!o) return <span className="text-gray-400">{printers === null ? "Checking printers…" : "No printer selected — pick one"}</span>;
+    if (!o) return <span className="text-gray-400">{printers === null ? "Checking printers…" : wantThermal ? "No printer selected — pick one" : "Pick the A5 / A4 printer"}</span>;
     const p = list.find((x) => x.name === o.value);
     return (
       <div className="flex items-center gap-2">
@@ -102,7 +105,7 @@ export const DeskPrinterPicker = ({ format = "thermal", onSelected }) => {
         optionValue="value"
         itemTemplate={itemTemplate}
         valueTemplate={valueTemplate}
-        placeholder={printers === null ? "Checking printers…" : list.length ? "Select printer" : "No printers found"}
+        placeholder={printers === null ? "Checking printers…" : !list.length ? "No printers found" : wantThermal ? "Select printer" : "Pick the A5 / A4 printer"}
         disabled={saving || !list.length}
         className="text-xs"
         style={{ minWidth: "13rem" }}

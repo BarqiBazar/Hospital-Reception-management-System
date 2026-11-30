@@ -66,7 +66,7 @@ export const ReportAddressCard = () => {
         disabled={!isAdmin || choosing} aria-label="QR code on laboratory receipts" />
       <div className="text-xs text-gray-600">
         {report
-          ? "The patient scans it with their phone to download the report, once the fee is fully paid and the report is approved."
+          ? "The patient scans it with their phone, types their CNIC and downloads the report, once the fee is fully paid and the report is approved."
           : "The same patient ID code as on the other desks' tickets: reception scans it to open the patient. No report link is printed."}
       </div>
 

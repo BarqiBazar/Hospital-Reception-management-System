@@ -23,7 +23,7 @@ const buildSamplePdf = ({ design, settings, now = new Date() }) => {
   }
   return buildReportPdf({
     design, settings, demo: true, watermark: "DEMO / SAMPLE REPORT",
-    order: { orderNumber: "SAMPLE-0001", token: 1, deskName: "Laboratory", orderedAt: iso, patient: { name: "SAMPLE PATIENT (not a real person)", patientRef: "P-SAMPLE", fatherHusbandName: "Sample Guardian" } },
+    order: { orderNumber: "SAMPLE-0001", token: 1, deskName: "Laboratory", orderedAt: iso, patient: { name: "SAMPLE PATIENT (not a real person)", patientRef: "THQ-KH-SAMPLE", fatherHusbandName: "Sample Guardian" } },
     basis: { age: 30, gender: "female" }, test: { name: "Sample Test (layout preview)", code: "SAMPLE" },
     sections: [{ code: "S", title: "Sample Test (layout preview)", fields: SAMPLE_FIELDS.map(([code, label, type]) => ({ code, label, type })) }],
     fieldConfig, version: { version: 1, submittedAt: iso, submittedBy: { name: "Sample technician" }, sampleIds: ["SAMPLE-ID"], values, evaluations },

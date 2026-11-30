@@ -98,9 +98,12 @@ export const TransactionsDataTable = () => {
     const label = isEmergency ? "Patient History Sheet" : code === "laboratory" ? "Laboratory Receipt" : "Out-Door Patient Ticket";
     const id = setTimeout(async () => {
       try {
-        // Policy-aware slip printing: the Super Admin's per-desk format (thermal / A5 / A4) decides
+        // The fixed paper (OPD: A5, laboratory: thermal) or else the Super Admin's per-desk format decides
         // the output; thermal keeps the raw-ESC/POS-first pipeline with the offscreen HTML fallback.
-        await printTransactionSlip(directPrint, settings, { htmlEl: printRef.current });
+        await printTransactionSlip(directPrint, settings, {
+          htmlEl: printRef.current,
+          onNotPrinted: (reason) => showGlobalToast({ severity: "warn", summary: "Not printed", detail: reason, life: 8000 }),
+        });
       } catch { showGlobalToast({ severity: "error", summary: "Print failed", detail: "Could not print the token." }); }
       setDirectPrint(null);
     }, 60);

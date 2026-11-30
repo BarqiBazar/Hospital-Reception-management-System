@@ -170,7 +170,7 @@ export const PatientsDataTable = () => {
             return (
               <tr key={p._id || i}>
                 <td style={st.td}>{i + 1}</td>
-                <td style={st.td}>{p.patient_id || ""}</td>
+                <td style={{ ...st.td, whiteSpace: "nowrap" }}>{p.patient_id || ""}</td>
                 <td style={st.td}>{p.name || ""}</td>
                 <td style={st.td}>{p.fatherHusbandName || ""}</td>
                 <td style={st.td}>{[p.age != null ? p.age : "", p.gender ? p.gender[0].toUpperCase() : ""].filter((x) => x !== "").join(" / ")}</td>

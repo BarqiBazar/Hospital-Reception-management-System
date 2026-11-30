@@ -43,7 +43,7 @@ A void/delete cancels a received order; once laboratory work has started (later 
 | Method and path | Permission | Notes |
 |---|---|---|
 | `GET /me` | any signed-in | `{ role, permissions[] }` for the interface |
-| `GET /orders?orderNumber=&patientRef=&status=received\|cancelled&limit=&skip=` | `lms.orders.view` | Newest first; exact lookups by HMS order number or patient id (`P-######`) |
+| `GET /orders?orderNumber=&patientRef=&status=received\|cancelled&limit=&skip=` | `lms.orders.view` | Newest first; exact lookups by HMS order number or patient id (`THQ-KH-AAA-0001`, short form `AAA1`, or an earlier `P-######`) |
 | `GET /orders/:transactionId` | `lms.orders.view` | One order |
 | `POST /orders/reconcile` `{days}` | `lms.sync.run` | 1-400 days; audited |
 | `GET /audit?limit=&skip=` | `lms.audit.view` | Newest first |

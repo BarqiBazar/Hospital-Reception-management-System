@@ -20,6 +20,8 @@ import { useSettings } from "@/hooks/useSettings";
 import { useDebounce } from "@/hooks/useDebounce";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { newRequestId } from "@/utils/idempotency";
+import { idAliases } from "@/utils/patientId";
+import { isValidCnic } from "@/utils/cnic";
 import { ReceiptModal } from "./ReceiptModal";
 import { DoctorPickerModal } from "./DoctorPickerModal";
 
@@ -76,7 +78,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
   const [tests, setTests] = useState([]);
   const [procedures, setProcedures] = useState([]);
 
-  const [patientId, setPatientId] = useState("walk-in");
+  const [patientId, setPatientId] = useState(null);
   const [opdId, setOpdId] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [categoryId, setCategoryId] = useState(null);
@@ -190,15 +192,14 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
   const total = Math.max(0, base - (Number(discount) || 0));
 
   const serviceReady =
-    type === "opd" ? true // fixed fee — just needs a patient (walk-in allowed)
+    type === "opd" ? true // fixed fee — just needs a patient
     : type === "lab" ? selectedTests.length > 0
     : (useCustomProc ? (customProcName.trim().length > 0 && Number(customProcFee) > 0) : !!procedureId);
-  const canSave = !isLoading && serviceReady && (!isHealthCard || cardNumber.trim().length > 0);
+  // Every visit is a registered patient with a CNIC (the server refuses anything else).
+  const patientReady = !!selectedPatient && isValidCnic(selectedPatient.cnic);
+  const canSave = !isLoading && patientReady && serviceReady && (!isHealthCard || cardNumber.trim().length > 0);
 
-  const patientOptions = [
-    { label: "Walk-in (no patient record)", value: "walk-in" },
-    ...patients.map((p) => ({ label: `${p.name}${p.patient_id ? ` — ${p.patient_id}` : ""}${p.phone ? ` — ${p.phone}` : ""}`, value: p._id })),
-  ];
+  const patientOptions = patients.map((p) => ({ label: `${p.name}${p.patient_id ? ` — ${p.patient_id}` : ""}${p.phone ? ` — ${p.phone}` : ""}`, value: p._id, idSearch: idAliases(p.patient_id) }));
   const procedureOptions = procedures.map((p) => ({ label: `${p.name}${p.category ? ` (${p.category})` : ""} — ${pkr(p.price)}`, value: p._id }));
 
   const buildPayload = () => {
@@ -213,7 +214,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
 
     if (type === "opd") {
       return {
-        patient_id: patientId || "walk-in",
+        patient_id: patientId,
         // General OPD is a single fixed-fee category (paper-slip model) — no visit-category record.
         category: { id: null, name: "General OPD", code: "general", billingType: "flat" },
         opd: opdObj, doctor: doctorObj,
@@ -223,7 +224,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
     }
     if (type === "lab") {
       return {
-        patient_id: patientId || "walk-in",
+        patient_id: patientId,
         category: { id: labCategory._id, name: labCategory.name, code: "laboratory", billingType: "lab" },
         opd: opdObj, doctor: null,
         fee: { base: 0, tests: selectedTests.map((t) => ({ name: t.name, price: Number(t.price) || 0 })), discount: Number(discount) || 0, total },
@@ -233,7 +234,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
     // procedure / surgery
     const procName = useCustomProc ? customProcName.trim() : (selectedProc?.name || "Procedure");
     return {
-      patient_id: patientId || "walk-in",
+      patient_id: patientId,
       category: { id: useCustomProc ? null : (selectedProc?._id || null), name: procName, code: "procedure", billingType: "procedure" },
       opd: opdObj, doctor: doctorObj,
       fee: { base, tests: [], discount: Number(discount) || 0, total },
@@ -273,7 +274,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
   };
 
   const resetForm = () => {
-    setPatientId("walk-in"); setCategoryId(defaultCategory?.id || null); setDoctorId(null); setDiscount(0);
+    setPatientId(null); setCategoryId(defaultCategory?.id || null); setDoctorId(null); setDiscount(0);
     setSelectedTestIds([]); setProcedureId(null); setUseCustomProc(false); setCustomProcName(""); setCustomProcFee(0);
     setCardNumber(""); setBeneficiary(""); setPaymentMethod("cash");
     requestIdRef.current = newRequestId();
@@ -334,9 +335,9 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
 
           {/* Patient */}
           <div className="card p-4">
-            <Step n={stepN(2)} title="Patient" hint={selectedPatient ? selectedPatient.name : "Walk-in"} />
+            <Step n={stepN(2)} title="Patient" hint={selectedPatient ? selectedPatient.name : "Choose a patient"} />
             <div className="flex gap-2">
-              <Dropdown value={patientId} options={patientOptions} onChange={(e) => setPatientId(e.value)} filter onFilter={(e) => setPatientSearch(e.filter)} placeholder="Search patient by name / phone / ref" className="flex-1" />
+              <Dropdown value={patientId} options={patientOptions} onChange={(e) => setPatientId(e.value)} filter filterBy="label,idSearch" onFilter={(e) => setPatientSearch(e.filter)} placeholder="Search patient by name / phone / ref" className="flex-1" />
               <Button label="New" icon="pi pi-user-plus" type="button" outlined onClick={() => setShowRegister(true)} />
             </div>
             {patients.length > 0 && (
@@ -488,7 +489,7 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
             <div className="p-5 space-y-3">
               <div className="text-sm space-y-2">
                 <div className="flex justify-between gap-2"><span className="text-gray-500">Service</span><span className="font-medium">{activeType?.label}</span></div>
-                <div className="flex justify-between gap-2"><span className="text-gray-500">Patient</span><span className="font-medium text-right truncate">{selectedPatient?.name || "Walk-in"}</span></div>
+                <div className="flex justify-between gap-2"><span className="text-gray-500">Patient</span><span className="font-medium text-right truncate">{selectedPatient?.name || "—"}</span></div>
                 {type === "opd" && <div className="flex justify-between gap-2"><span className="text-gray-500">Service</span><span className="font-medium text-right truncate">General OPD</span></div>}
                 {type === "lab" && <div className="flex justify-between"><span className="text-gray-500">Tests</span><span className="font-medium">{selectedTests.length}</span></div>}
                 {type === "procedure" && <div className="flex justify-between gap-2"><span className="text-gray-500">Procedure</span><span className="font-medium text-right truncate">{useCustomProc ? (customProcName || "—") : (selectedProc?.name || "—")}</span></div>}
@@ -503,9 +504,13 @@ export const UnifiedCollectionForm = ({ initialType = null }) => {
               <Button label="Collect & Print" icon="pi pi-check" className="w-full" onClick={handleSave} loading={isLoading} disabled={!canSave} size="large" />
               {!canSave && !isLoading ? (
                 <div className="text-xs text-gray-400 text-center flex items-center justify-center gap-1"><i className="pi pi-info-circle" />
-                  {!serviceReady
-                    ? (type === "opd" ? "Select a category." : type === "lab" ? "Select at least one test." : "Pick or enter a procedure.")
-                    : "Enter the health card number."}
+                  {!selectedPatient
+                    ? "Choose a patient."
+                    : !patientReady
+                      ? "This patient has no CNIC. Add it under Patients → Edit."
+                      : !serviceReady
+                        ? (type === "opd" ? "Select a category." : type === "lab" ? "Select at least one test." : "Pick or enter a procedure.")
+                        : "Enter the health card number."}
                 </div>
               ) : null}
             </div>

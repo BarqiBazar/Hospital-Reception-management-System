@@ -17,9 +17,22 @@ export const PdfViewerDialog = ({ blob, filename, title = "Laboratory report", a
   const frame = useRef(null);
   const [loaded, setLoaded] = useState(false);
   const [note, setNote] = useState("");
+  const [sending, setSending] = useState(false);
 
-  const print = () => {
-    setNote("");
+  // Where an "A5 / A4 printer" is chosen (Printer screen) the report goes straight to it, on A4. Without one, in an app
+  // that cannot print a PDF itself (the laboratory desk), or if that fails, the Windows print window opens instead.
+  const print = async () => {
+    setNote(""); setSending(true);
+    try {
+      const printer = window.electronAPI?.printPdf ? (await window.electronAPI.getClientSettings?.())?.pagePrinter : "";
+      if (printer) {
+        const r = await window.electronAPI.printPdf({ data: new Uint8Array(await blob.arrayBuffer()), deviceName: printer });
+        if (r?.success) { setNote(`Sent to ${printer} on A4.`); return; }
+      }
+    } catch { /* the print window below */ } finally { setSending(false); }
+    printFrame();
+  };
+  const printFrame = () => {
     try {
       const w = frame.current && frame.current.contentWindow;
       if (!w) throw new Error("The report is not ready yet.");
@@ -39,7 +52,7 @@ export const PdfViewerDialog = ({ blob, filename, title = "Laboratory report", a
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-gray-500" role="status">{note}</span>
           <div className="flex gap-2">
-            <Button label="Print" icon="pi pi-print" onClick={print} disabled={!loaded} />
+            <Button label="Print" icon="pi pi-print" onClick={print} loading={sending} disabled={!loaded || sending} />
             {onDownload && <Button label="Download PDF" icon="pi pi-download" outlined onClick={onDownload} />}
             <Button label="Close" text onClick={onHide} />
           </div>

@@ -5,7 +5,7 @@ import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, BlankWriteArea, Pa
 /**
  * OUT-DOOR PATIENT TICKET — printed on the 80mm thermal roll (same stock as the Laboratory receipt).
  *
- * Carries every field the old A4 government form did — District, CRP No., Facility, Name, Age, Sex,
+ * Carries every field the old A4 government form did — District, patient ID, Facility, Name, Age, Sex,
  * Father/Husband, CNIC, Monthly OPD Serial No., Date, consulting doctor, patient category and card
  * details — plus the scannable patient-ID QR, laid out as one narrow column.
  *
@@ -14,7 +14,7 @@ import { SlipShell, SlipHeader, KV, KVPair, QrRow, SerialRow, BlankWriteArea, Pa
  * clinical-notes area.
  *
  *  - `compact` shrinks it for the on-screen preview.
- *  - `preview` shows the auto-assigned fields (CRP No / Serial No) as hints before saving.
+ *  - `preview` shows the auto-assigned fields (patient ID / Serial No) as hints before saving.
  */
 export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview = false, compact = false, fill = false }) => {
   const { settings: ctxSettings } = useSettings();
@@ -43,8 +43,8 @@ export const OutDoorTicket = ({ transaction, settings: settingsOverride, preview
       <SerialRow label="Serial:" value={t.tokenNumber != null ? `${t.tokenNumber}` : null}
         placeholder={autoHint || "--"} s={s}
         right={<KV label="Date:" value={`${dateStr} ${timeStr}`} s={s} />} />
-      <KVPair s={s}
-        left={<KV label="CRP:" value={t.patient_ref || ""} placeholder={autoHint} s={s} />}
+      <KVPair s={s} wrap
+        left={<KV label="ID:" value={t.patient_ref || ""} placeholder={autoHint} s={s} />}
         right={<KV label="Receipt:" value={t.receiptNumber || t.orderNumber || ""} placeholder={autoHint} s={s} />} />
 
       {/* Patient details with the code beside them. The printed slip composes this same band as a

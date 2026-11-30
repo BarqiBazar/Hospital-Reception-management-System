@@ -81,6 +81,16 @@ export const wrap = (text, width = COLS) => {
 };
 
 /**
+ * Two "Label: value" texts on one row, the second starting at column `at` so a column of values lines up.
+ * A pair too wide for the roll (a long patient ID beside a long receipt number) prints on two rows, so
+ * the printer never wraps it in the middle of a field.
+ */
+export const pairRows = (a, b, at, width = COLS) => {
+  const row = a.length >= at ? `${a}  ${b}` : a.padEnd(at, " ") + b;
+  return row.length <= width ? [row] : [a, b];
+};
+
+/**
  * Fluent builder. Every method returns `this`; `build()` yields the Uint8Array to spool.
  *
  *   new Escpos().init().center().bold(true).text("TITLE").feed(2).cut().build()

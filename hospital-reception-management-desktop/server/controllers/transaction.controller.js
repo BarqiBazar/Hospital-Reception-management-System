@@ -3,7 +3,7 @@ const { startOfDay, endOfDay, parseISO, format, addDays, compareAsc } = require(
 
 const { generateTransactionRef, generateTokenNumber } = require("../utils/helpers");
 const { QUEUE_STATES, matchesFilter, canVoidTransaction } = require("../utils/txPolicy");
-const { isOpdAllowed } = require("../utils/opdScope");
+const { isOpdAllowed, homeDeskOf } = require("../utils/opdScope");
 const { logError } = require("../utils/logger");
 const { dbPatients, dbProducts, dbTransactions, dbStock, dbExpenses, dbRefund, dbSettings, dbClaims } = require("../db/config");
 const { claimFromTransaction, historyEntry, canTransition } = require("../utils/claims");
@@ -19,6 +19,8 @@ const { syncOrderSafe, inactiveTestsSafe, attributePricingSafe, getServices: get
 const { reportBase, reportUrlFor } = require("../utils/reportUrl");
 const { normalizeReferral, ReferralError } = require("../utils/referral");
 const balance = require("../utils/balance");
+const { foldIdQuery, idSearchText, idMatches } = require("../utils/patientId");
+const { isValidCnic, CNIC_REQUIRED } = require("../utils/cnic");
 const { readCollections, collectorIdOf } = require("../utils/collections");
 
 /**
@@ -247,6 +249,11 @@ const createTransaction = async (req, res) => {
       };
     }
 
+    // ---- Every visit needs the patient's CNIC, so there is no visit without a registered patient. (The laboratory
+    // token's QR code opens the report only after the patient types it, see controllers/publicReport.controller.)
+    // Checked before pricing and numbering, so a refused request consumes nothing.
+    if (!isValidCnic(patientSnapshot.patient_cnic)) return res.status(400).json(CNIC_REQUIRED);
+
     // ---- PRICE THE VISIT HERE. The desk says what was sold; the server says what it costs, using its
     // own settings. Anything the client sent in `fee`/`paymentMethod`/`paymentStatus` is advisory only.
     const sResp = await dbSettings.query("settings/byUserId", { key: adminId, include_docs: true });
@@ -334,7 +341,8 @@ const createTransaction = async (req, res) => {
         return res.status(409).json({
           message: `This visit was already recorded moments ago (receipt ${dup.receiptNumber || dup.orderNumber || ""}). Reprint the slip instead of charging again.`,
           code: "DUPLICATE_SUSPECTED",
-          transaction: dup,
+          // Another account's laboratory order is not handed to this desk; the message alone still stops a second charge.
+          ...(balance.canSeeLabVisit(req.user, dup) ? { transaction: dup } : {}),
         });
       }
     }
@@ -363,6 +371,8 @@ const createTransaction = async (req, res) => {
       doctor,
       // Laboratory referral (internal doctor / external hospital and doctor / self). Absent = not recorded.
       ...(referral ? { referredBy: referral } : {}),
+      // The ordering account's own desk, on a laboratory order. Absent on non-laboratory visits and on older records.
+      ...(category?.code === "laboratory" ? { originDesk: homeDeskOf(req.user) } : {}),
       // `programme` is what a card scheme OWES the hospital; `collected` is money actually taken at
       // the desk. A mixed bill (scheme-covered tests + one charged exception) keeps both, so reports
       // never have to guess from a single payment method.
@@ -625,7 +635,7 @@ const searchTransactions = async (adminId, filter) => {
 
   // 2. Patients matching the text, then their visits. The patient index is small and already fast, so
   // this turns "find every visit by Ahmed" into a handful of tiny key-range reads.
-  const terms = q.split(/\s+/).filter(Boolean);
+  const terms = foldIdQuery(q).split(/\s+/).filter(Boolean); // a typed patient ID, in the form the index holds
   const seek = [...terms].sort((a, b) => b.length - a.length)[0];
   const pResp = await dbPatients.query("patients/search", {
     startkey: [adminId, seek],
@@ -638,7 +648,7 @@ const searchTransactions = async (adminId, filter) => {
     pResp.rows.map((r) => r.doc).filter(Boolean)
       .filter((p) => {
         if (terms.length < 2) return true;
-        const hay = [p.name, p.fatherHusbandName, p.patient_id, p.phone, p.cnic]
+        const hay = [p.name, p.fatherHusbandName, idSearchText(p.patient_id), p.phone, p.cnic]
           .filter(Boolean).join(" ").toLowerCase();
         return terms.every((t) => hay.includes(t));
       })
@@ -909,6 +919,8 @@ const getAllTransactions = async (req, res) => {
 
     // patient / date already applied at the DB level above.
     if (ownOnly) list = list.filter((t) => (t.createdBy || t.createdByUser?._id) === ownOnly);
+    // A patient's history shows every desk's visits, but not another account's laboratory orders (utils/balance).
+    if (patientId) list = list.filter((t) => balance.canSeeLabVisit(req.user, t));
 
     if (handover === "received") list = list.filter((t) => !!t.handedOver);
     else if (handover === "pending") list = list.filter((t) => !t.handedOver && (t.status || "") !== "delete");
@@ -1005,7 +1017,8 @@ const getQueue = async (req, res) => {
     });
     let items = resp.rows
       .map((r) => r.value)
-      .filter((t) => t.opd && t.opd.id && t.tokenNumber != null && t.status !== "delete" && t.status !== "void");
+      .filter((t) => t.opd && t.opd.id && t.tokenNumber != null && t.status !== "delete" && t.status !== "void")
+      .filter((t) => balance.canSeeLabVisit(req.user, t));
     if (opdFilter) items = items.filter((t) => t.opd.id === opdFilter);
     items.sort((a, b) => (Number(a.tokenNumber) || 0) - (Number(b.tokenNumber) || 0));
 
@@ -1075,15 +1088,29 @@ const getTransactionsByStatus = async (req, res) => {
     // --- No search term: the status tab IS the key range, so page it DB-side off the facet index.
     // (This used to read every transaction in the window and filter in memory — ~39s at 250k rows.)
     if (!filter) {
-      return await sendFacetPage(res, {
-        adminId, facet: `s:${rawStatus}`, page, rows, sortField, sortOrder,
-        date: "", startDate: sd, endDate: ed,
+      if (balance.seesEveryLabVisit(req.user)) {
+        return await sendFacetPage(res, {
+          adminId, facet: `s:${rawStatus}`, page, rows, sortField, sortOrder,
+          date: "", startDate: sd, endDate: ed,
+        });
+      }
+      // Some laboratory orders are hidden from this receptionist: walk the same range, keeping what may be shown, until
+      // one row past the requested page (so the pages stay full and "next page" stays available).
+      const facet = `s:${rawStatus}`;
+      const { rows: hits, complete } = await scanFacetRange([adminId, facet, sd], [adminId, facet, `${ed}￿`], {
+        descending: sortOrder === -1, predicate: (t) => balance.canSeeLabVisit(req.user, t), need: page * rows + rows + 1,
+      });
+      return res.status(200).json({
+        transactions: hits.slice(page * rows, (page + 1) * rows),
+        totalTransactions: hits.length,
+        totalIsCapped: !complete,
+        pageInfo: { page, rows, sortField, sortOrder },
       });
     }
 
     // --- With a search term: resolve it through the indexes, then keep only this status.
     let transactions = (await searchTransactions(adminId, filter))
-      .filter(tx => (tx.status || "").toLowerCase() === rawStatus);
+      .filter(tx => (tx.status || "").toLowerCase() === rawStatus && balance.canSeeLabVisit(req.user, tx));
     if (sd) transactions = transactions.filter(t => (t.createdAt || "").slice(0, 10) >= sd);
     if (ed) transactions = transactions.filter(t => (t.createdAt || "").slice(0, 10) <= ed);
 
@@ -1547,6 +1574,25 @@ const deleteTransaction = async (req, res) => {
   }
 };
 
+/**
+ * Balance payments (always laboratory money) this user may be shown: those they received themselves, and those on a visit
+ * they may see. The payment index does not say who raised the visit, so the visit itself is read when needed.
+ */
+const visibleCollections = async (user, payments) => {
+  if (balance.seesEveryLabVisit(user)) return payments;
+  const seen = new Map();
+  const out = [];
+  for (const p of payments) {
+    if (collectorIdOf(p) === user._id) { out.push(p); continue; }
+    if (!seen.has(p.transactionId)) {
+      const tx = await dbTransactions.get(p.transactionId).catch((e) => { if (e.status === 404) return null; throw e; });
+      seen.set(p.transactionId, !!tx && balance.canSeeLabVisit(user, tx));
+    }
+    if (seen.get(p.transactionId)) out.push(p);
+  }
+  return out;
+};
+
 const getTransactionsReport = async (req, res) => {
   try {
     const adminId = req.user.role === "admin" ? req.user._id : req.user.adminId;
@@ -1604,6 +1650,9 @@ const getTransactionsReport = async (req, res) => {
       );
     }
 
+    // Another account's laboratory orders are neither listed nor totalled for a receptionist who does not work that desk.
+    transactions = transactions.filter(t => balance.canSeeLabVisit(req.user, t));
+
     // ---- Text filter ----
     if (filter) {
       transactions = transactions.filter(
@@ -1611,15 +1660,15 @@ const getTransactionsReport = async (req, res) => {
           tx?.orderNumber?.toLowerCase()?.includes(filter) ||
           tx?.patient_name?.toLowerCase()?.includes(filter) ||
           tx?.patient_phone?.toLowerCase()?.includes(filter) ||
-          tx?.patient_ref?.toLowerCase()?.includes(filter) ||
+          idMatches(tx?.patient_ref, filter) ||
           tx?._id?.toLowerCase()?.includes(filter)
       );
     }
 
     // Balances received in the window (whatever day the visit was), by who received them, under the same text filter.
-    const payments = (await readCollections(adminId, startMs, endMs))
+    const payments = await visibleCollections(req.user, (await readCollections(adminId, startMs, endMs))
       .filter((c) => !createdBy || String(collectorIdOf(c)) === String(createdBy))
-      .filter((c) => !filter || [c.receiptNumber, c.patient_name, c.patient_phone, c.patient_ref, c.transactionId].some((v) => String(v || "").toLowerCase().includes(filter)));
+      .filter((c) => !filter || idMatches(c.patient_ref, filter) || [c.receiptNumber, c.patient_name, c.patient_phone, c.transactionId].some((v) => String(v || "").toLowerCase().includes(filter))));
 
     // ---- Sort ----
     transactions.sort((a, b) => {
@@ -2266,6 +2315,10 @@ const markReceived = async (req, res) => {
 
     const txAdminId = transaction.adminId || transaction.admin;
     if (!txAdminId || txAdminId !== adminScopeId) {
+      return res.status(403).json({ message: "Not authorized for this transaction." });
+    }
+    // The reply carries the whole visit: not for another account's laboratory order.
+    if (!balance.canSeeLabVisit(req.user, transaction)) {
       return res.status(403).json({ message: "Not authorized for this transaction." });
     }
 

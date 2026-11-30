@@ -19,6 +19,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useSettings } from "@/hooks/useSettings";
 import { useDoctor } from "../../doctors/hooks/useDoctor";
 import { DoctorPickerModal } from "@/features/feecollection/components/DoctorPickerModal";
+import { idAliases, idSearchText, foldIdQuery } from "@/utils/patientId";
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const pad = (n) => String(n).padStart(2, "0");
@@ -48,7 +49,7 @@ export const AppointmentForm = ({ initialData, onSuccess, onCancel, mode = "crea
   const [showDoctorPicker, setShowDoctorPicker] = useState(false);
 
   const [availablePatients, setAvailablePatients] = useState([]);
-  const patientToOpt = (p) => ({ label: `${p?.patient_id} · ${p?.name} · ${p?.phone || "—"}`, value: p._id });
+  const patientToOpt = (p) => ({ label: `${p?.patient_id} · ${p?.name} · ${p?.phone || "—"}`, value: p._id, idSearch: idAliases(p?.patient_id) });
   const [selectedPatientOpt, setSelectedPatientOpt] = useState(
     initialData?.patient ? patientToOpt(initialData.patient) : null
   );
@@ -112,7 +113,8 @@ export const AppointmentForm = ({ initialData, onSuccess, onCancel, mode = "crea
       const response = await getAppointmentsByDate(formData?.appointmentDate);
       if (response && response.length > 0) {
         setDisabledSlots(new Set(response.map((apt) => apt?.appointmentTime)));
-        setAppointments(response);
+        // ref_search: the patient ID as typed text matches it (never the fixed "THQ-KH" prefix).
+        setAppointments(response.map((apt) => ({ ...apt, ref_search: idSearchText(apt?.patient_ref) })));
       } else { setDisabledSlots(new Set()); setAppointments([]); }
     } catch { showGlobalToast({ severity: "error", summary: "Error", detail: "Failed to load appointments" }); setAppointments([]); }
   };
@@ -150,7 +152,7 @@ export const AppointmentForm = ({ initialData, onSuccess, onCancel, mode = "crea
   };
   const onGlobalFilterChange = (e) => {
     const value = e.target.value;
-    setFilters({ global: { value, matchMode: FilterMatchMode.CONTAINS } });
+    setFilters({ global: { value: foldIdQuery(value), matchMode: FilterMatchMode.CONTAINS } });
     setGlobalFilterValue(value);
   };
   const formatDate = (rowData) => new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", day: "numeric" }).format(new Date(rowData?.appointmentDate));
@@ -234,7 +236,7 @@ export const AppointmentForm = ({ initialData, onSuccess, onCancel, mode = "crea
           <div>
             <label className="block text-sm font-medium mb-1">Patient</label>
             <div className="p-inputgroup">
-              <Dropdown value={formData.patientId} options={patientOptions} filter filterBy="label" filterValue={patientFilter}
+              <Dropdown value={formData.patientId} options={patientOptions} filter filterBy="label,idSearch" filterValue={patientFilter}
                 onFilter={loadPatientsLazy} showClear
                 onChange={(e) => { setFormData({ ...formData, patientId: e.value }); setSelectedPatientOpt(patientOptions.find((o) => o.value === e.value) || null); }}
                 placeholder="Search or select a patient" emptyMessage="No patients found" emptyFilterMessage="No match — keep typing" className="w-full" />
@@ -296,7 +298,7 @@ export const AppointmentForm = ({ initialData, onSuccess, onCancel, mode = "crea
         <section className="card p-4 xl:col-span-2">
           <DataTable value={appointments} showGridlines paginator rows={10} header={header} rowsPerPageOptions={[10, 25, 50]} className="w-full"
             emptyMessage="No appointments booked for the selected date." filters={filters}
-            globalFilterFields={["patient_ref", "patient_name", "patient_phone"]} sortField="appointmentTime" sortOrder={1}>
+            globalFilterFields={["ref_search", "patient_name", "patient_phone"]} sortField="appointmentTime" sortOrder={1}>
             <Column field="patient_ref" header="Patient ID" />
             <Column field="patient_name" header="Patient Name" />
             <Column field="patient_phone" header="Phone No." />

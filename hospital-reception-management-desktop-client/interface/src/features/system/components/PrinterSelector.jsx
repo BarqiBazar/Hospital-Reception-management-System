@@ -8,8 +8,8 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useAuth } from "@/hooks/useAuth";
 import { settingsApi } from "@/features/settings/api/settingApi";
 import { useSettings } from "@/hooks/useSettings";
-import { printTransactionSlip, pagePrefsOf, pageLayoutOf, composePageSlipHtml } from "@/features/feecollection/printSlip";
-import { looksThermalPrinter, escposLayout } from "@/utils/printReceipt";
+import { printTransactionSlip, pagePrefsOf, pageLayoutOf, composePageSlipHtml, FIXED_SLIP_FORMATS } from "@/features/feecollection/printSlip";
+import { looksThermalPrinter, escposLayout, pagePrinterName } from "@/utils/printReceipt";
 import { normalizeRollWidth } from "@/utils/printEngine";
 import { printPageDoc } from "@/utils/printDocument";
 import { escposForTransaction } from "@/features/feecollection/escposSlips";
@@ -69,14 +69,16 @@ const DEFAULT_PAGE = { orientation: "portrait", margin: "normal", copies: 1 };
 // exactly what a live registration prints.
 const TEST_TXN = {
   receiptNumber: "T-0000-TEST", orderNumber: "T-0000-TEST", tokenNumber: 99,
-  patient_name: "TEST SLIP — NOT A PATIENT", patient_ref: "P-000000", patient_gender: "male", patient_age: 30,
-  patient_type: "Civil", patient_district: "Bagh",
+  patient_name: "TEST SLIP — NOT A PATIENT", patient_ref: "THQ-KH-AAA-0000", patient_gender: "male", patient_age: 30,
+  patient_type: "Civil", patient_district: "Bagh", patient_phone: "0300-0000000",
   category: { name: "General OPD", code: "general", billingType: "flat" },
   opd: { name: "General OPD" },
   fee: { base: 20, tests: [], discount: 0, total: 20 }, grandTotal: 20, paidAmount: 20,
   paymentMethod: "cash", paymentStatus: "paid",
   createdByUser: { name: "Printer Test" }, createdAt: new Date().toISOString(),
 };
+// The receipt printer's test ticket is a laboratory token: the OPD ticket prints only on A5.
+const LAB_TEST_TXN = { ...TEST_TXN, category: { name: "Laboratory", code: "laboratory" }, fee: { ...TEST_TXN.fee, tests: [{ name: "CBC (Test)", price: 400 }] } };
 
 const SectionTitle = ({ icon, children, right }) => (
   <div className="flex items-center gap-2 mb-2">
@@ -92,6 +94,7 @@ const machineDraftOf = (cs) => {
   const roll = normalizeRollWidth(cs?.rollWidthMm);
   return {
     printer: cs?.defaultPrinter || "",
+    pagePrinter: cs?.pagePrinter || "",
     rawMode: cs?.thermalRaw !== false,
     qrBeside: cs?.qrBeside !== false,
     roll,
@@ -175,6 +178,7 @@ export const PrinterSelector = () => {
           writingInches: machine.writing,
         };
         if (machine.formatOverride) next.slipFormat = machine.formatOverride; else delete next.slipFormat;
+        if (machine.pagePrinter) next.pagePrinter = machine.pagePrinter; else delete next.pagePrinter;
         await window.electronAPI?.saveClientSettings?.(next);
         setMachineSaved(machine);
       }
@@ -199,15 +203,17 @@ export const PrinterSelector = () => {
     setBusy(true);
     try {
       const testTxn = { ...TEST_TXN, category: { ...TEST_TXN.category, code: deskType || "general" } };
+      let reason = "";
       const ok = await printTransactionSlip(testTxn, settings, {
         htmlEl: testSlipRef.current,
         onFallbackWarn: () => showGlobalToast({ severity: "warn", summary: "Fell back", detail: "The assigned format could not print — sent to the thermal pipeline instead.", life: 4000 }),
+        onNotPrinted: (r) => { reason = r; },
       });
       showGlobalToast({
         severity: ok ? "success" : "warn",
         summary: ok ? "Test slip sent" : "Nothing printed",
-        detail: ok ? "Check the printer — the slip shows exactly what a live registration prints." : "No printer accepted the job. Pick a printer, Save, and try again.",
-        life: 3500,
+        detail: ok ? "Check the printer — the slip shows exactly what a live registration prints." : reason || "No printer accepted the job. Pick a printer, Save, and try again.",
+        life: reason ? 8000 : 3500,
       });
     } catch {
       showGlobalToast({ severity: "error", summary: "Test print failed", detail: "Could not send the test slip.", life: 3500 });
@@ -221,7 +227,7 @@ export const PrinterSelector = () => {
     try {
       let ok = false;
       if (looksThermal(p)) {
-        const bytes = escposForTransaction(TEST_TXN, settings, await escposLayout());
+        const bytes = escposForTransaction(LAB_TEST_TXN, settings, await escposLayout());
         const r = await window.electronAPI?.printRaw?.({ data: Array.from(bytes), deviceName: p.name });
         ok = !!r?.success;
       } else {
@@ -246,19 +252,26 @@ export const PrinterSelector = () => {
   };
 
   // ---- derived (from the DRAFT, so the screen previews exactly what Save will apply) ----
-  const assignedFormat = policyDraft.desks?.[deskType] || "thermal";
-  const overrideAllowed = !!policyDraft.allowDeskOverride;
+  // An account with no desk of its own prints the General OPD form (as the test slip does).
+  const formatDesk = deskType || "general";
+  const fixedFormat = FIXED_SLIP_FORMATS[formatDesk] || "";
+  const assignedFormat = fixedFormat || policyDraft.desks?.[formatDesk] || "thermal";
+  const overrideAllowed = !fixedFormat && !!policyDraft.allowDeskOverride;
   const effectiveFormat = overrideAllowed && machine.formatOverride ? machine.formatOverride : assignedFormat;
+  // The printer list chooses the receipt printer; an A5-only desk has its own "A5 / A4 printer" below it.
+  const listFormat = fixedFormat === "a5" ? "thermal" : effectiveFormat;
 
   const allPrinters = printers || [];
   const sorted = useMemo(
-    () => [...allPrinters].sort((a, b) => Number(fitsFormat(b, effectiveFormat)) - Number(fitsFormat(a, effectiveFormat))),
-    [allPrinters, effectiveFormat]
+    () => [...allPrinters].sort((a, b) => Number(fitsFormat(b, listFormat)) - Number(fitsFormat(a, listFormat))),
+    [allPrinters, listFormat]
   );
-  const list = onlyMatching ? sorted.filter((p) => fitsFormat(p, effectiveFormat)) : sorted;
+  const list = onlyMatching ? sorted.filter((p) => fitsFormat(p, listFormat)) : sorted;
   const hasPrinter = allPrinters.length > 0;
   const def = allPrinters.find((p) => p.isDefault);
-  const chosenPrinter = allPrinters.find((p) => p.name === machine.printer) || null;
+  const isPageDesk = effectiveFormat !== "thermal";
+  const slipPrinter = isPageDesk ? pagePrinterName({ defaultPrinter: machine.printer, pagePrinter: machine.pagePrinter }, allPrinters) : machine.printer;
+  const chosenPrinter = allPrinters.find((p) => p.name === slipPrinter) || null;
   const chosenMismatch = !!chosenPrinter && !fitsFormat(chosenPrinter, effectiveFormat);
   const deskRow = DESK_CONFIG_ROWS.find((r) => r.key === deskType);
 
@@ -276,11 +289,13 @@ export const PrinterSelector = () => {
             {dirty && <Tag severity="warning" icon="pi pi-pencil" value="Unsaved changes" />}
           </div>
           <div className="text-sm text-gray-500 truncate">
-            {machine.printer
-              ? <>Printing to <b>{machine.printer}</b> · slips as <b>{FORMAT_LABEL[effectiveFormat]}</b>{deskRow ? <> · {deskRow.desk}</> : null}</>
-              : hasPrinter
-                ? `No printer selected — the OS dialog will ask each time${def ? ` (system default: ${def.displayName})` : ""}.`
-                : "Connect a printer (or install its driver), then Refresh."}
+            {slipPrinter
+              ? <>Printing to <b>{slipPrinter}</b> · slips as <b>{FORMAT_LABEL[effectiveFormat]}</b>{deskRow ? <> · {deskRow.desk}</> : null}</>
+              : !hasPrinter
+                ? "Connect a printer (or install its driver), then Refresh."
+                : isPageDesk
+                  ? <>This desk prints <b>{FORMAT_LABEL[effectiveFormat]}</b> — choose the A5 / A4 printer below, then Save.</>
+                  : `No printer selected — the OS dialog will ask each time${def ? ` (system default: ${def.displayName})` : ""}.`}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -313,15 +328,16 @@ export const PrinterSelector = () => {
         </SectionTitle>
         <div className="text-xs text-gray-500 mb-3">
           {canEditPolicy
-            ? "Assign each desk the DOC TYPE its form prints on — one click per desk, then Save. Applied to every desk immediately."
-            : "Which form each desk prints, and on which doc type — set centrally by the Super Admin. Your desk follows the highlighted row automatically."}
+            ? "General OPD, Specialist OPD (A5) and Laboratory (thermal) have fixed paper. Choose the paper for the other desk, then Save. Applied to every desk immediately."
+            : "Which form each desk prints, and on which paper. Fixed rows cannot be changed; the others are set by the Super Admin."}
         </div>
 
         {/* Plain rows on purpose — always re-render with state (see file docstring). */}
         <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#e5e7eb" }}>
           {DESK_CONFIG_ROWS.map((r, i) => {
             const mine = r.key === deskType;
-            const val = policyDraft.desks[r.key] || "thermal";
+            const fixed = FIXED_SLIP_FORMATS[r.key];
+            const val = fixed || policyDraft.desks[r.key] || "thermal";
             return (
               <div key={r.key}
                 className="flex items-center gap-3 px-3 py-2.5 flex-wrap"
@@ -331,7 +347,9 @@ export const PrinterSelector = () => {
                   {mine && <Tag value="this desk" severity="info" className="ml-2" />}
                 </div>
                 <div className="text-xs text-gray-500 flex-1 min-w-0">{r.form}</div>
-                {canEditPolicy ? (
+                {fixed ? (
+                  <Tag value={`${FORMAT_LABEL[val]} · fixed`} icon="pi pi-lock" severity={val === "thermal" ? "info" : "warning"} />
+                ) : canEditPolicy ? (
                   <SelectButton
                     value={val}
                     options={FORMAT_CHOICES}
@@ -399,14 +417,14 @@ export const PrinterSelector = () => {
             <span className="text-2xl font-bold" style={{ color: "#2563eb" }}>{FORMAT_LABEL[effectiveFormat]}</span>
             {overrideAllowed && machine.formatOverride
               ? <span className="text-xs text-gray-400">local choice · assigned: {FORMAT_LABEL[assignedFormat]}</span>
-              : <span className="text-xs text-gray-400">assigned by the administrator</span>}
+              : <span className="text-xs text-gray-400">{fixedFormat ? "fixed for this desk" : "assigned by the administrator"}</span>}
           </div>
           <div className="text-xs font-medium" style={{ color: "#64748b" }}>{FORMAT_SIZE[effectiveFormat]}</div>
           <div className="text-xs text-gray-500 mt-1 mb-3">
             Prints the <b>{deskRow?.form || "Out-Door Patient Ticket"}</b>.{" "}
             {overrideAllowed
               ? "The administrator allows this desk to pick a different available format:"
-              : "The format is managed centrally — this desk cannot change it."}
+              : fixedFormat ? "This slip always prints on this paper." : "The format is managed centrally — this desk cannot change it."}
           </div>
           {overrideAllowed && (
             <SelectButton value={machine.formatOverride} options={OVERRIDE_OPTS} allowEmpty={false}
@@ -419,10 +437,10 @@ export const PrinterSelector = () => {
             right={hasPrinter ? (
               <label className="flex items-center gap-2 text-xs text-gray-500 cursor-pointer">
                 <InputSwitch checked={onlyMatching} onChange={(e) => setOnlyMatching(!!e.value)} />
-                Only matching ({FORMAT_LABEL[effectiveFormat]})
+                Only matching ({FORMAT_LABEL[listFormat]})
               </label>
             ) : null}>
-            This machine&apos;s printer
+            {listFormat === "thermal" ? "This machine's receipt printer (thermal)" : "This machine's printer"}
           </SectionTitle>
           {hasPrinter ? (
             <>
@@ -430,12 +448,12 @@ export const PrinterSelector = () => {
               <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#e5e7eb" }}>
                 {list.length === 0 && (
                   <div className="px-3 py-3 text-sm text-gray-400">
-                    No {effectiveFormat === "thermal" ? "receipt" : "page"} printers detected — turn the filter off to see all.
+                    No {listFormat === "thermal" ? "receipt" : "page"} printers detected — turn the filter off to see all.
                   </div>
                 )}
                 {list.map((p, i) => {
                   const inUse = machine.printer === p.name;
-                  const fits = fitsFormat(p, effectiveFormat);
+                  const fits = fitsFormat(p, listFormat);
                   return (
                     <div key={p.name}
                       className="flex items-center gap-3 px-3 py-2.5 flex-wrap"
@@ -462,6 +480,17 @@ export const PrinterSelector = () => {
                 <span className="text-xs text-gray-400">A chosen printer prints silently after Save; otherwise the OS dialog asks each time.</span>
                 {machine.printer ? <Button label="Ask every time (OS dialog)" icon="pi pi-times" text size="small" onClick={() => setM({ printer: "" })} disabled={busy} /> : null}
               </div>
+              {/* The second printer: page formats and laboratory reports, so one computer can print both kinds of paper. */}
+              <div className="mt-3 pt-3 border-t">
+                <div className="font-medium text-sm mb-1">A5 / A4 printer</div>
+                <Dropdown value={machine.pagePrinter || null} onChange={(e) => setM({ pagePrinter: e.value || "" })} disabled={busy}
+                  options={allPrinters.map((p) => ({ label: p.displayName, value: p.name }))} placeholder="Not chosen" showClear
+                  className="w-full md:w-96" aria-label="A5 / A4 printer" />
+                <div className="text-xs text-gray-500 mt-1">
+                  General and Specialist OPD slips (A5) and laboratory reports (A4) print here. Load the matching paper.
+                  If not chosen, slips use the printer above only when it is not a receipt printer.
+                </div>
+              </div>
             </>
           ) : (
             <div className="text-sm text-gray-500">No printers detected on this machine — connect one (or install its driver) and press Refresh.</div>
@@ -469,8 +498,8 @@ export const PrinterSelector = () => {
         </div>
       </div>
 
-      {/* ===== Thermal layout — one compact panel, thermal desks only ===== */}
-      {effectiveFormat === "thermal" ? (
+      {/* ===== Thermal layout — one compact panel. Always shown: the laboratory token prints on the roll on any computer
+          that registers it, whatever this account's own desk prints. ===== */}
         <div className="rounded-xl border p-4" style={{ borderColor: "#e5e7eb", background: "#fff" }}>
           <SectionTitle icon="pi pi-cog">Thermal layout</SectionTitle>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
@@ -513,18 +542,12 @@ export const PrinterSelector = () => {
             </div>
             <div className="min-w-0">
               <div className="font-medium text-sm mb-1">Doctor&apos;s writing area</div>
-              <SelectButton value={machine.writing} onChange={(e) => e.value != null && setM({ writing: e.value })} disabled={busy || !machine.rawMode}
+              <SelectButton value={machine.writing} onChange={(e) => e.value != null && setM({ writing: e.value })} disabled={busy}
                 options={[{ label: "None", value: 0 }, { label: "4\"", value: 4 }, { label: "6\"", value: 6 }, { label: "8\"", value: 8 }]} />
-              <div className="text-xs text-gray-500 mt-1">Blank space on the OPD ticket / emergency sheet for clinical notes.</div>
+              <div className="text-xs text-gray-500 mt-1">Blank space on the OPD ticket / emergency sheet for clinical notes. On A5 / A4 pages the sheet sets the height; None removes it.</div>
             </div>
           </div>
         </div>
-      ) : (
-        <div className="rounded-xl border p-3 text-xs text-gray-500" style={{ borderColor: "#e5e7eb", background: "#fafafa" }}>
-          <i className="pi pi-info-circle mr-1" /> This desk prints slips as <b>{FORMAT_LABEL[effectiveFormat]}</b> —
-          the thermal layout settings (raw mode, paper width, QR position, writing area) don&apos;t apply and are hidden.
-        </div>
-      )}
 
       {/* Off-screen sample slip — the desk's OWN form; used by both test paths. */}
       <div style={{ position: "absolute", left: "-99999px", top: 0 }} aria-hidden="true">

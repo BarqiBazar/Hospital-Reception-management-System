@@ -73,16 +73,23 @@ export const BigToken = ({ label, value, s, placeholder }) => (
   </div>
 );
 
-/** Two short fields side by side — used where a roll can still fit a pair (Age / Sex, Date / Time). */
-export const KVPair = ({ left, right, s }) => (
-  <div style={{ display: "flex", gap: 8 }}>
-    <div style={{ flex: 1, minWidth: 0 }}>{left}</div>
-    {/* Zero-width on screen/graphics, but real whitespace in the text run — without it a text-mode
-        driver prints "Age:10Sex:Male". */}
-    <span style={{ width: 0, overflow: "hidden", display: "inline-block" }}>{"   "}</span>
-    <div style={{ flex: 1, minWidth: 0 }}>{right}</div>
-  </div>
-);
+/**
+ * Two short fields side by side — used where a roll can still fit a pair (Age / Sex, Date / Time).
+ * `wrap`: for a pair holding the patient ID. Each side keeps the width of its text, and the right one drops
+ * to the next line on a narrow roll instead of the ID breaking at a hyphen.
+ */
+export const KVPair = ({ left, right, s, wrap = false }) => {
+  const side = wrap ? { flex: "1 0 auto" } : { flex: 1, minWidth: 0 };
+  return (
+    <div style={{ display: "flex", gap: 8, ...(wrap ? { flexWrap: "wrap" } : {}) }}>
+      <div style={side}>{left}</div>
+      {/* Zero-width on screen/graphics, but real whitespace in the text run — without it a text-mode
+          driver prints "Age:10Sex:Male". */}
+      <span style={{ width: 0, overflow: "hidden", display: "inline-block" }}>{"   "}</span>
+      <div style={side}>{right}</div>
+    </div>
+  );
+};
 
 /**
  * Slip header: hospital identity, the document title, and the desk badge.
@@ -290,6 +297,7 @@ export const PatientBlock = ({ t, settings, s }) => {
         right={<KV label="Sex:" value={sex} s={s} />} />
       <KV label="District:" value={t?.patient_district || settings?.clinicLocation || ""} s={s} />
       <KV label="Category:" value={t?.patient_type || ""} s={s} />
+      {t?.patient_phone ? <KV label="Phone:" value={t.patient_phone} s={s} /> : null}
       {t?.patient_cnic ? <KV label="CNIC:" value={t.patient_cnic} s={s} /> : null}
       {(isService || isHealth) ? (
         <KV label={`${isHealth ? "Health" : "Service"} Card #:`} value={t?.patient_card || ""} s={s} />

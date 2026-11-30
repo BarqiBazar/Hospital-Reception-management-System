@@ -1,6 +1,6 @@
 {
   "name": "hospital-reception-management-system",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Hospital Reception Management System — patient registration, appointments, fee collection, receipts, doctor scheduling, and reporting.",
   "main": "main.js",
   "scripts": {

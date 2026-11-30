@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { useSearchParams } from "react-router-dom";
-import { orderedByName, orderedByTitle } from "../utils/orderedBy";
+import { orderedByName, orderedByTitle, originDeskText } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
@@ -116,7 +116,7 @@ export const ReportsWorklist = ({ can }) => {
       actions={<>
         <RefreshButton onClick={load} />
         <SearchInput value={orderNumber} onChange={(v) => { setOrderNumber(v); setPatientRef(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="HMS order number" width="14rem" className="font-mono" />
-        <SearchInput value={patientRef} onChange={(v) => { setPatientRef(v); setOrderNumber(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="Patient ID" width="12rem" className="font-mono" />
+        <SearchInput value={patientRef} onChange={(v) => { setPatientRef(v); setOrderNumber(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="Patient ID" width="14rem" className="font-mono" />
         <Button label="Search" icon="pi pi-search" size="small" onClick={load} disabled={!orderNumber.trim() && !patientRef.trim()} />
       </>}
       filters={<LabTabs label="Report tabs" testId="report-tabs" value={searching ? null : tab}
@@ -133,7 +133,7 @@ export const ReportsWorklist = ({ can }) => {
           <Column field="_sn" header="S. No" />
           <Column header="Order No." body={(r) => <div><span className="font-mono whitespace-nowrap">{r.orderNumber}</span><div className="text-xs text-gray-500">Token {r.token ?? "-"}</div></div>} />
           <Column header="Patient" style={{ minWidth: "11rem" }} body={(r) => <div><div className="font-medium">{r.patient?.name || "Walk-in"}</div><div className="text-xs text-gray-500">{r.patient?.patientRef || ""}</div></div>} />
-          <Column header="Ordered by" body={(r) => <span title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</span>} />
+          <Column header="Ordered by" body={(r) => <div title={orderedByTitle(r.orderedBy)}><div>{orderedByName(r.orderedBy)}</div>{originDeskText(r.originDesk) && <div className="text-xs text-gray-500">{originDeskText(r.originDesk)}</div>}</div>} />
           <Column header="Referred by" body={(r) => <span className="whitespace-nowrap" title={referredByTitle(r.referredBy)}>{referredByText(r.referredBy)}</span>} />
           <Column header="Test" body={(r) => r.testName} />
           <Column header="Result" body={(r) => <div>v{r.resultVersion}{r.correctionOpen ? <div className="text-xs text-amber-700">correction open</div> : null}</div>} />

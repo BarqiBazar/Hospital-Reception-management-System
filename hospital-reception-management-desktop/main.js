@@ -1080,6 +1080,36 @@ ipcMain.handle("print-page", async (_evt, payload) => {
   }
 });
 
+// A laboratory report PDF sent straight to the chosen A5 / A4 printer with the paper locked to A4 (see PdfViewerDialog).
+// The PDF goes to a temporary file, is drawn by the built-in PDF viewer in a hidden window, printed, and deleted.
+ipcMain.handle("print-pdf", async (_evt, payload) => {
+  const { data, deviceName } = payload || {};
+  if (!data || !deviceName) return { success: false, reason: "no-content" };
+  const file = path.join(app.getPath("temp"), `hms-report-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.pdf`);
+  let win;
+  try {
+    fs.writeFileSync(file, Buffer.from(data));
+    win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, plugins: true } });
+    await win.loadURL(require("url").pathToFileURL(file).href);
+    // The viewer reads and draws the report after the page says "loaded" (a few seconds on a cold start); printing
+    // before that can give a blank sheet.
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    return await new Promise((resolve) => {
+      win.webContents.print({ silent: true, printBackground: true, deviceName, pageSize: "A4" },
+        (success, reason) => resolve({ success, reason: reason || null }));
+    });
+  } catch (e) {
+    logError(`Report print failed: ${e.message}`);
+    return { success: false, reason: e.message };
+  } finally {
+    // A little later, so the spooler has the job. The file holds a patient's report, so it does not stay on disk.
+    setTimeout(() => {
+      try { win && win.close(); } catch (e) { /* already closed */ }
+      try { fs.rmSync(file, { force: true }); } catch (e) { logError(`Report print: temporary file not removed: ${e.message}`); }
+    }, 5000);
+  }
+});
+
 // Render inline-styled HTML to a PDF at a real page size and let the user Save As — used by the same
 // government-form picker as print-page.
 ipcMain.handle("save-pdf", async (_evt, payload) => {

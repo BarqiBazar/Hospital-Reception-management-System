@@ -249,3 +249,16 @@ test("list: newest first, exact lookups by order number and patient id, status f
     assert.equal((await store.allLmDocs()).filter((d) => d.type === "lms_order").length, 4);
   } finally { await cleanup(); }
 });
+
+test("list: a new patient ID is found by its full form or its short form; old IDs as before", async () => {
+  const { orders, cleanup } = await setup();
+  try {
+    await orders.syncFromTransaction(labTx({ _id: "tx-new", orderNumber: "R-1", patient_ref: "THQ-KH-AAA-0001" }));
+    await orders.syncFromTransaction(labTx({ _id: "tx-old", orderNumber: "R-2" }));
+    for (const patientRef of ["THQ-KH-AAA-0001", "THQKHAAA0001", "AAA-0001", "AAA1"]) {
+      assert.deepEqual((await orders.list({ hospitalId: "admin-1", patientRef })).map((o) => o.hmsOrderNumber), ["R-1"], patientRef);
+    }
+    assert.deepEqual((await orders.list({ hospitalId: "admin-1", patientRef: "P-000001" })).map((o) => o.hmsOrderNumber), ["R-2"]);
+    assert.deepEqual(await orders.list({ hospitalId: "admin-1", patientRef: "AAA2" }), []);
+  } finally { await cleanup(); }
+});

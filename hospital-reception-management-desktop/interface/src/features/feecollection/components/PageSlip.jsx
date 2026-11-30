@@ -51,8 +51,6 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
     : isSpecialist
       ? [t.category?.name || "Specialist", t.doctor?.name ? `Dr. ${t.doctor.name}` : ""].filter(Boolean).join(" — ")
       : "";
-  const refLabel = isER ? "B. No" : isLab ? "Lab ID" : "CRP No";
-  const serialLabel = isLab ? "Lab No" : "Serial";
   const autoHint = preview ? "on register" : "—";
   const sex = t.patient_gender ? t.patient_gender[0].toUpperCase() + t.patient_gender.slice(1) : "";
   const isHealth = /health/i.test(t.patient_type || "");
@@ -121,11 +119,13 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
         {sub ? <div style={{ fontSize: s.sm, fontWeight: 600, marginTop: 1 }}>{sub}</div> : null}
       </div>
 
-      {/* ---- Visit strip: serial / date / ref / receipt — one bordered band ---- */}
+      {/* ---- Visit strip: serial / date / ID / receipt — one bordered band. The laboratory token prints no serial. ---- */}
       <table style={table}>
         <tbody>
-          {row2(serialLabel, t.tokenNumber, "Date", `${fmtDate(created)}  ${fmtTime(created)}`)}
-          {row2(refLabel, t.patient_ref, "Receipt", t.receiptNumber || t.orderNumber)}
+          {isLab
+            ? rowWide("Date", `${fmtDate(created)}  ${fmtTime(created)}`)
+            : row2("Serial", t.tokenNumber, "Date", `${fmtDate(created)}  ${fmtTime(created)}`)}
+          {row2("ID", t.patient_ref, "Receipt", t.receiptNumber || t.orderNumber)}
         </tbody>
       </table>
 
@@ -137,6 +137,7 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
             {rowWide("S-D-W/o", t.patient_father)}
             {row2("Age", t.patient_age != null ? `${t.patient_age}` : "", "Sex", sex)}
             {row2("District", t.patient_district || settings?.clinicLocation || "", "Category", t.patient_type)}
+            {t.patient_phone ? rowWide("Phone", t.patient_phone) : null}
             {t.patient_cnic ? rowWide("CNIC", t.patient_cnic) : null}
             {(isService || isHealth) ? rowWide(`${isHealth ? "Health" : "Service"} Card #`, t.patient_card) : null}
             {(isService || isHealth) && t.patient_card_relation && !/^self$/i.test(t.patient_card_relation)

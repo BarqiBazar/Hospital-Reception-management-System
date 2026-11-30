@@ -18,8 +18,9 @@ records, health-card-as-payment) that the district hospital does not use. This s
 ## Confirmed decisions (client, 2026-07-21)
 1. **Patient types are in scope now.** Default set: **Civil · Government Employee · Health Card · Service
    Card · Free** (Super-Admin editable). Health/Service card capture a **card number**.
-2. **Patient ID format: `P-123456`** — `P-` prefix + a 6-digit number, auto-assigned at registration
-   (replaces the old `P-01` 2-digit format). Printed on the slip; used to pull the patient at any desk.
+2. **Patient ID format: `THQ-KH-AAA-0001`** (since 2026-11-30; it replaces `P-123456`, which earlier
+   patients keep) — fixed `THQ-KH`, then `AAA-0001`…`AAA-9999`, `AAB-0001`…, auto-assigned at
+   registration. Printed on the slip; used to pull the patient at any desk. `P-123456` below means the ID.
 3. **Slips must match the printed forms exactly** — the **Out-Door Patient Ticket** (General/Specialist)
    and the **Patient History Sheet** (Emergency). The slip **is** the receipt; no separate invoice.
 4. **Specialist referral is optional.** Two valid paths:

@@ -34,14 +34,25 @@ const patientDesignDoc = {
           }
         }.toString(),
       },
-      // Ordered by patient_id (zero-padded P-######, so string order == numeric order) for DB-side
-      // paginated listing. Value is null → use include_docs on the page query (no doc duplication).
+      // Ordered by patient_id for DB-side paginated listing. Both shapes are fixed width, so string order is
+      // number order, and "P-######" sorts before the newer "THQ-KH-AAA-0001" series: string order is also
+      // registration order. Value is null → use include_docs on the page query (no doc duplication).
       byPatientRef: {
         map: function (doc) {
           if (!doc._deleted && doc.patient_id) {
             var owner = doc.admin || doc.createdBy;
             if (owner) emit([owner, doc.patient_id], null);
           }
+        }.toString(),
+      },
+      // [owner, number] for new-series IDs. A bare typed number may end several IDs (AAA-0005, AAB-0005),
+      // so scan and search ask for all of them here.
+      byIdNumber: {
+        map: function (doc) {
+          if (doc._deleted) return;
+          var owner = doc.admin || doc.createdBy;
+          var series = /^THQ-KH-[A-Z]{3}-(\d{4})$/.exec("" + (doc.patient_id || ""));
+          if (owner && series) emit([owner, parseInt(series[1], 10)], null);
         }.toString(),
       },
       // Registration-date windowing: [owner, createdAt] → null. Backs the patient list's date filters
@@ -96,9 +107,19 @@ const patientDesignDoc = {
           words(doc.fatherHusbandName);
           // words() also emits the punctuated form whole, so "P-000123", "0300-1234567" and
           // "99999-9999999-9" are all reachable exactly as they are printed on the ticket / CNIC.
-          words(doc.patient_id);
-          // Bare number too: typing "123" finds P-000123.
-          if (doc.patient_id) push(("" + doc.patient_id).replace(/^p-0*/i, ""));
+          // A new-series ID never indexes its fixed "THQ-KH" prefix: it would match every patient.
+          // (The server drops the prefix from typed text before searching.)
+          var series = /^thq-kh-([a-z]{3})-(\d{4})$/.exec(("" + (doc.patient_id || "")).toLowerCase());
+          if (series) {
+            push(series[1] + "-" + series[2]);
+            push(series[1] + series[2]);
+            push(series[2]);
+            push("" + parseInt(series[2], 10));
+          } else {
+            words(doc.patient_id);
+            // Bare number too: typing "123" finds P-000123.
+            if (doc.patient_id) push(("" + doc.patient_id).replace(/^p-0*/i, ""));
+          }
           words(doc.phone);
           if (doc.phone) push(("" + doc.phone).replace(/\D/g, ""));
           words(doc.cnic);

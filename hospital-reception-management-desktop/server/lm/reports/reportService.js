@@ -36,6 +36,7 @@ const { NOOP } = require("../recovery/recoveryService");
 const { isSuperAdmin } = require("../authorization/access");
 const { isTemporary } = require("../recovery/retryPolicy");
 const { referralOf, TYPES: REFERRAL_TYPES } = require("../../utils/referral");
+const { originDeskOf } = require("../../utils/opdScope");
 
 const PUBLISHED = ["published", "viewed", "confirmed"];
 const MAX_ROWS = 200;
@@ -190,7 +191,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const d = describe(order, result, report);
     return {
       transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName || null,
-      orderedBy: creatorOf(order), referredBy: referralOf(order),
+      orderedBy: creatorOf(order), referredBy: referralOf(order), originDesk: originDeskOf(order),
       patient: order.patient ? { name: order.patient.name, patientRef: order.patient.patientRef } : null,
       lineNo: line.lineNo, testName: line.name, orderStatus: order.status,
       resultStatus: result ? result.status : "none", resultVersion: result ? result.currentVersion : 0,
@@ -796,7 +797,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
           reportDate = (result && result.submittedAt) || null;
         }
         out.push({
-          transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, orderedAt: order.orderedAt, orderedBy: creatorOf(order), referredBy: referralOf(order),
+          transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, orderedAt: order.orderedAt, orderedBy: creatorOf(order), referredBy: referralOf(order), originDesk: originDeskOf(order),
           patient: order.patient ? { name: order.patient.name, patientRef: order.patient.patientRef } : null,
           lineNo: line.lineNo, testName: line.name, group: chain[0] ? chain[0].name : "", subgroup: chain.length > 1 ? chain.slice(1).map((c) => c.name).join(" > ") : "",
           attributes: attributesOf(line),
@@ -843,7 +844,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const chain = []; const byCode = new Map(cats.map((c) => [c.code, c])); const seen = new Set();
     for (let cur = def && def.categoryCode ? byCode.get(def.categoryCode) : null; cur && !seen.has(cur.code); cur = cur.parentCode ? byCode.get(cur.parentCode) : null) { seen.add(cur.code); chain.unshift(cur); }
     return {
-      order: { transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName || null, orderedAt: order.orderedAt, orderedBy: creatorOf(order), referredBy: referralOf(order), orderStatus: order.status, patient: order.patient || null },
+      order: { transactionId: order.hmsTransactionId, orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName || null, orderedAt: order.orderedAt, orderedBy: creatorOf(order), referredBy: referralOf(order), originDesk: originDeskOf(order), orderStatus: order.status, patient: order.patient || null },
       line: { lineNo: line.lineNo, testName: line.name, group: chain[0] ? chain[0].name : "", subgroup: chain.length > 1 ? chain.slice(1).map((c) => c.name).join(" > ") : "", attributes: attributesOf(line) },
       status: { key: st.key, label: DESK_LABELS[st.key], approval: st.approval, final: st.final, canDownload: st.canDownload, stage: d.stage },
       approval: report && !d.outdated && report.status !== "revoked" ? report.approval || null : null,

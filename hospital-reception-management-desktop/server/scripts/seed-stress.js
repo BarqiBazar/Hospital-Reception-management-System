@@ -1,6 +1,6 @@
 /**
  * STRESS seed → ISOLATED LOCAL PouchDB env. Generates a heavy dataset to test the system at scale:
- *   - ~30,000 patients (P-###### IDs, patient types, AJK locations)
+ *   - ~30,000 patients (THQ-KH-AAA-#### IDs, patient types, AJK locations)
  *   - a handful of extra receptionists (desk types)
  *   - ~250,000 fee transactions spread over ~18 months: General OPD (fixed fee) + Emergency (free),
  *     assigned to receptionists, most handed-over. Streamed to disk in batches (low memory).
@@ -25,6 +25,7 @@ process.env.COUCH_DB_URI_PROD = "";
 const { v4: uuid } = require("uuid");
 const bcrypt = require("bcryptjs");
 const db = require("../db/config");
+const { PATIENT_ID_PREFIX, formatPatientId } = require("../utils/patientId");
 const bootstrap = require("../utils/bootstrap");
 
 // ---- knobs (override via env) ----
@@ -90,8 +91,8 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
     console.log(`  receptionists: ${receptionists.length}`);
 
     // 3) PATIENTS (streamed).
-    const patientCounter = await db.dbPatientsId.get("id_counter").catch(() => ({ _id: "id_counter", last_patient_id: 0 }));
-    let pid = patientCounter.last_patient_id || 0;
+    const patientCounter = await db.dbPatientsId.get(`series_counter:${PATIENT_ID_PREFIX}`).catch(() => ({ _id: `series_counter:${PATIENT_ID_PREFIX}`, last_seq: 0 }));
+    let pid = patientCounter.last_seq || 0;
     const patientPool = []; // keep a light pool for txn assignment (id + snapshot fields only)
     let pbuf = [];
     for (let i = 0; i < PATIENTS; i++) {
@@ -100,7 +101,7 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
       const name = fullName(gender);
       const ptype = rand(PTYPES);
       const needsCard = ptype === "Health Card" || ptype === "Government Employee";
-      const ref = `P-${String(pid).padStart(6, "0")}`;
+      const ref = formatPatientId(pid);
       const doc = {
         _id: uuid(), patient_id: ref, name, fatherHusbandName: `${rand(FIRST_M)} ${rand(LAST)}`,
         gender, age: randInt(1, 85), phone: phone(),
@@ -113,7 +114,7 @@ const allDocs = async (pouch) => (await pouch.allDocs({ include_docs: true })).r
       if (pbuf.length >= BATCH) { await db.dbPatients.bulkDocs(pbuf); pbuf = []; if (i % 10000 < BATCH) console.log(`  patients: ${i + 1}/${PATIENTS}`); }
     }
     if (pbuf.length) await db.dbPatients.bulkDocs(pbuf);
-    await db.dbPatientsId.put({ ...patientCounter, last_patient_id: pid });
+    await db.dbPatientsId.put({ ...patientCounter, last_seq: pid });
     console.log(`  patients done: ${PATIENTS.toLocaleString()}`);
 
     // 4) TRANSACTIONS (streamed in batches).

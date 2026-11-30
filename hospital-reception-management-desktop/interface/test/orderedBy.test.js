@@ -3,7 +3,16 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountCodeOf, orderedByName, orderedByRole, orderedByText, orderedByTitle } from "../src/features/lm/utils/orderedBy.js";
+import { accountCodeOf, orderedByName, orderedByRole, orderedByText, orderedByTitle, originDeskText } from "../src/features/lm/utils/orderedBy.js";
+
+test("the desk an order was raised from; nothing for an older order without one", () => {
+  assert.equal(originDeskText("general"), "Ordered from General OPD");
+  assert.equal(originDeskText("emergency"), "Ordered from Emergency OPD");
+  assert.equal(originDeskText("specialist"), "Ordered from Specialist OPD");
+  assert.equal(originDeskText("laboratory"), "Ordered from Laboratory");
+  assert.equal(originDeskText(null), "");
+  assert.equal(originDeskText(undefined), "");
+});
 
 const ob = { accountId: "5f1c2d3e-aaaa-bbbb-cccc-000000000001", accountCode: "5F1C2D3E", name: "Asma Khan", username: "asma", role: "staff", staffRole: "receptionist" };
 

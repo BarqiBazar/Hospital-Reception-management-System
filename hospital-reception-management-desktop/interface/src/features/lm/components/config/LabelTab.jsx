@@ -23,7 +23,7 @@ export const LabelTab = () => {
   const previewHtml = useMemo(() => {
     if (!label) return "";
     try {
-      return buildLabelHtml({ barcodeValue: "L0000", sampleId: "L0000", patientName: "Preview Patient", patientRef: "P-000000", orderNumber: "R-0000", sampleType: "Sample type", collectedAt: new Date().toISOString(), tests: [{ lineNo: 1, code: "TEST1", name: "Test 1" }, { lineNo: 2, code: "TEST2", name: "Test 2" }], label });
+      return buildLabelHtml({ barcodeValue: "L0000", sampleId: "L0000", patientName: "Preview Patient", patientRef: "THQ-KH-AAA-0000", orderNumber: "R-0000", sampleType: "Sample type", collectedAt: new Date().toISOString(), tests: [{ lineNo: 1, code: "TEST1", name: "Test 1" }, { lineNo: 2, code: "TEST2", name: "Test 2" }], label });
     } catch (e) { return ""; }
   }, [form]);   // eslint-disable-line react-hooks/exhaustive-deps
 

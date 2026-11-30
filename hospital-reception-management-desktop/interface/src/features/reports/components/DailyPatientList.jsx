@@ -135,7 +135,7 @@ export const DailyPatientList = () => {
                 <td style={st.td}>{i + 1}</td>
                 <td style={st.td}>{t.tokenNumber ?? ""}</td>
                 <td style={st.td}>{timeOf(t.createdAt)}</td>
-                <td style={st.td}>{t.patient_ref || ""}</td>
+                <td style={{ ...st.td, whiteSpace: "nowrap" }}>{t.patient_ref || ""}</td>
                 <td style={st.td}>{t.patient_name || "Walk-in"}</td>
                 <td style={st.td}>{[t.patient_age != null ? t.patient_age : "", t.patient_gender ? t.patient_gender[0].toUpperCase() : ""].filter((x) => x !== "").join("/")}</td>
                 <td style={st.td}>{t.registeredOnly ? "Registered only" : (t.opd?.name || DESK_LABEL[t.category?.code] || t.category?.name || "")}</td>

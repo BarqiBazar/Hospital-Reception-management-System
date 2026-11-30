@@ -13,6 +13,7 @@
 const { v4: uuidv4 } = require("uuid");
 const { dbClaims, dbTransactionsRef } = require("../db/config");
 const { logError } = require("../utils/logger");
+const { idMatches } = require("../utils/patientId");
 const eventBus = require("../utils/eventBus");
 const {
   CLAIM_STATUSES, OPEN_STATUSES, canTransition, statusAfterReceipt, refundableAmount, historyEntry,
@@ -124,7 +125,8 @@ const listClaims = async (req, res) => {
       if (from && (c.visitDate || "") < from) return false;
       if (to && (c.visitDate || "") > to) return false;
       if (!term) return true;
-      return [c.claimRef, c.receiptNumber, c.patient?.name, c.patient?.patient_id, c.card?.number, c.batch?.ref]
+      if (idMatches(c.patient?.patient_id, term)) return true;
+      return [c.claimRef, c.receiptNumber, c.patient?.name, c.card?.number, c.batch?.ref]
         .filter(Boolean).join(" ").toLowerCase().includes(term);
     });
 
