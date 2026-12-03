@@ -111,15 +111,16 @@ test("HMS backup util excludes lm: documents", () => {
   assert.match(read("utils/backup.js"), /withoutLmDocs\(/);
 });
 
-test("REPLICATION: patient data (labtests) is never synced; the shared laboratory CONFIGURATION (labconfig) and every other database are", () => {
+test("REPLICATION: the laboratory records (labtests), their report PDFs (labfiles), the shared configuration (labconfig) and every other database are synced", () => {
   const src = read("db/config.js");
   const active = [...src.matchAll(/^syncDatabase\((db\w+),\s*"(\w+)"\);?\s*$/gm)].map((m) => m[2]);
-  assert.ok(!active.includes("labtests"), "labtests (orders, samples, results, reports) must not be synchronised");
+  assert.ok(active.includes("labtests"), "labtests (orders, samples, results, reports) is replicated to CouchDB (hrms_labtests)");
+  assert.ok(active.includes("labfiles"), "labfiles (the report PDFs as attachments) is replicated to CouchDB (hrms_labfiles)");
   assert.ok(active.includes("labconfig"), "labconfig (tests, categories, templates: no patient data) must be synchronised");
-  assert.ok(!/^syncDatabase\(dbLabTests/m.test(src));
+  assert.ok(/^syncDatabase\(dbLabTests/m.test(src));
   const expected = ["staff", "admin", "appointments", "patients", "patients_id", "settings", "transactions", "expenses", "expensecategories",
-    "products", "stock", "stockHistory", "refund", "refundRef", "doctor", "opds", "visitcategories", "procedures", "locations", "closings", "ledger", "claims", "rollups", "audit", "labconfig"];
-  assert.deepEqual([...active].sort(), [...expected].sort(), "the 24 previously synced databases plus the shared laboratory configuration; labtests stays local");
+    "products", "stock", "stockHistory", "refund", "refundRef", "doctor", "opds", "visitcategories", "procedures", "locations", "closings", "ledger", "claims", "rollups", "audit", "labconfig", "labtests", "labfiles"];
+  assert.deepEqual([...active].sort(), [...expected].sort(), "the 24 previously synced databases plus the shared laboratory configuration, the laboratory records and the report PDFs");
 });
 
 test("temp databases used by these tests are cleaned up", async () => {

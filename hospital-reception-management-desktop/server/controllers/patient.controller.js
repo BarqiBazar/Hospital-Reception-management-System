@@ -1,6 +1,7 @@
 const { v4: uuidv4 } = require("uuid");
 const { dbPatients, dbAppointments, dbPatientsId } = require("../db/config");
-const { generatePatientId } = require("../utils/helpers");
+const { generatePatientId, getPatientIdPrefix } = require("../utils/helpers");
+const { idCandidates } = require("../utils/patientId");
 const { normalizeCardStatus } = require("../utils/patientBilling");
 const { logError } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
@@ -147,21 +148,6 @@ const searchPatientIds = async (owner, filter) => {
   return [...ids];
 };
 
-/**
- * Normalise what a human (or a worn ticket) offers as a patient ID to the stored `P-000123` form:
- * case, missing `P-`, and missing zero-padding are all forgiven. Returns candidate refs to try in
- * order — the normalised form first, the raw input as a fallback for any legacy shape.
- */
-const normalizeRefCandidates = (raw) => {
-  const ref = `${raw || ""}`.trim().toUpperCase().replace(/\s+/g, "");
-  if (!ref) return [];
-  const candidates = [];
-  const m = ref.match(/^(?:P-?)?0*(\d+)$/i);
-  if (m) candidates.push(`P-${m[1].padStart(6, "0")}`);
-  if (!candidates.includes(ref)) candidates.push(ref);
-  return candidates;
-};
-
 // The patient's e-mail address (optional; used only to send the laboratory report link). "" when not given; null when it is not a valid address.
 const EMAIL_PATTERN = /^[^\s@<>()[\],;:"\\]+@[^\s@<>()[\],;:"\\]+\.[A-Za-z]{2,}$/;
 const parseEmail = (v) => {
@@ -204,7 +190,7 @@ const createPatient = async (req, res) => {
       });
     }
 
-    const patientId = await generatePatientId();
+    const patientId = await generatePatientId(key);
 
     const rawAge = req.body.age;
     const patient = {
@@ -482,7 +468,7 @@ const getPatientByRef = async (req, res) => {
     const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
     // Forgive what a human or a worn ticket gets wrong: case ("p-000123"), missing zero-padding
     // ("P-123"), a bare number ("123"). Each candidate is still ONE exact indexed hit.
-    const candidates = normalizeRefCandidates(req.params.ref);
+    const candidates = idCandidates(req.params.ref, await getPatientIdPrefix(key));
     if (!candidates.length) return res.status(400).json({ message: "A patient ID is required" });
     for (const ref of candidates) {
       const result = await dbPatients.query("patients/byPatientRef", {

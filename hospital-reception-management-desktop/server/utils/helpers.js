@@ -1,5 +1,6 @@
 const { dbPatientsId, dbProducts, dbSettings, dbTransactionsRef } = require("../db/config");
 const crypto = require("crypto");
+const { derivePrefix, formatPatientId } = require("./patientId");
 
 /**
  * Function to convert time to minutes.
@@ -29,7 +30,22 @@ const isTimeOverlapping = (startTime, endTime, existingStart, existingEnd) => {
  * @returns ID
  */
 
-const generatePatientId = async () => {
+/**
+ * The first part of every NEW patient ID, from Hospital Setup: initials of the hospital name and of its location
+ * (District Head Quater + Khuirrata -> DHQ-KH). Never throws: with no settings yet it falls back to HMS-XX.
+ */
+const getPatientIdPrefix = async (owner) => {
+  try {
+    if (dbSettings && owner) {
+      const r = await dbSettings.query("settings/byUserId", { key: owner, include_docs: true });
+      const doc = r.rows.length ? r.rows[0].doc : null;
+      if (doc) return derivePrefix(doc.clinicName, doc.clinicLocation);
+    }
+  } catch (err) { /* use the default below */ }
+  return derivePrefix("", "");
+};
+
+const generatePatientId = async (owner) => {
   try {
     let idCounterDoc;
     try {
@@ -54,9 +70,9 @@ const generatePatientId = async () => {
     // Increment the patient ID counter
     const newPatientId = idCounterDoc.last_patient_id + 1;
 
-    // Format the new patient ID as P-###### (6-digit). Printed on the slip; used to pull the patient
-    // at any desk (General → Specialist).
-    const formattedPatientId = `P-${newPatientId.toString().padStart(6, "0")}`;
+    // Format the new patient ID as HOSPITAL-LOCATION-AAA-0001 (e.g. THQ-KH-AAA-0001, then ...-AAA-9999, ...-AAB-0001).
+    // Printed on the slip; used to pull the patient at any desk. Patients registered earlier keep their P-000123.
+    const formattedPatientId = formatPatientId(newPatientId, await getPatientIdPrefix(owner));
 
     // Update the document with the new patient ID
     idCounterDoc.last_patient_id = newPatientId;
@@ -259,6 +275,7 @@ module.exports = {
   convertTimeToMinutes,
   isTimeOverlapping,
   generatePatientId,
+  getPatientIdPrefix,
   generateTransactionRef,
   generateTokenNumber,
   getProductById,
