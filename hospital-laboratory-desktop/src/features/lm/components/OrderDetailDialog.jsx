@@ -7,7 +7,6 @@ import { Checkbox } from "primereact/checkbox";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { lmApi, errorText } from "../api/lmApi";
-import { printLabel } from "../utils/labelHtml";
 import { ACTION_LABEL, commonTypes, defaultPick, isSelectable, linesNeedingReplacement, sampleActions } from "../utils/sampleHelpers";
 import { RESULT_STATUS, lineAction } from "../utils/resultHelpers";
 import { ResultEntryDialog } from "./ResultEntryDialog";
@@ -32,6 +31,7 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState([]);              // selected line numbers
   const [typeCode, setTypeCode] = useState("");
+  const [labelNumber, setLabelNumber] = useState("");     // the number on the tube sticker, typed by the technician (nothing is printed)
   const [replace, setReplace] = useState(null);          // { sampleId } when registering a replacement
   const [reject, setReject] = useState(null);            // { sample, reasonCode, note }
   const [reasons, setReasons] = useState([]);
@@ -67,21 +67,17 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
   useEffect(() => { if (detail && !replace) setPicked(defaultPick(detail.lines, detail.samples, detail.canRegister && can.create)); }, [detail]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const afterChange = async () => { await load(); onChanged && onChanged(); };
-  const doPrint = async (sampleId) => {
-    try { await printLabel(await lmApi.sampleLabel(sampleId)); } catch (e) { showGlobalToast({ severity: "error", summary: "Label", detail: errorText(e, "Could not print the label."), life: 6000 }); }
-  };
-
-  const register = async (andPrint) => {
+  const register = async () => {
     setBusy(true);
     try {
-      const body = { sampleTypeCode: typeCode, lineNos: picked, ...(replace ? { replacesSampleId: replace.sampleId } : {}) };
+      const label = labelNumber.replace(/\s+/g, "");
+      const body = { sampleTypeCode: typeCode, lineNos: picked, ...(label ? { labelNumber: label } : {}), ...(replace ? { replacesSampleId: replace.sampleId } : {}) };
       // Register = received + processing in one action (when this account may), so result entry is open straight away.
       const out = can.edit ? await lmApi.registerSampleAndStart(txId, body) : { sample: await lmApi.registerSample(txId, body), advanced: false, note: null };
       const s = out.sample;
-      showGlobalToast({ severity: out.note ? "warn" : "success", summary: out.advanced ? "Sample registered and processing" : "Sample registered", detail: out.note || `${s.sampleId} (${s.lines.map((l) => l.testCode).join(", ")})`, life: out.note ? 9000 : 4000 });
-      setPicked([]); setTypeCode(""); setReplace(null);
+      showGlobalToast({ severity: out.note ? "warn" : "success", summary: out.advanced ? "Sample registered and processing" : "Sample registered", detail: out.note || `${s.labelNumber ? `Label ${s.labelNumber}` : s.sampleId} (${s.lines.map((l) => l.testCode).join(", ")})`, life: out.note ? 9000 : 4000 });
+      setPicked([]); setTypeCode(""); setLabelNumber(""); setReplace(null);
       await afterChange();
-      if (andPrint) await doPrint(s.sampleId);
     } catch (e) { showGlobalToast({ severity: "error", summary: "Cannot register sample", detail: errorText(e), life: 7000 }); } finally { setBusy(false); }
   };
 
@@ -167,8 +163,11 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
                   <label className="block text-xs text-gray-500">Sample type</label>
                   <Dropdown value={typeCode} options={types.map((t) => ({ label: typeName(t), value: t }))} onChange={(e) => setTypeCode(e.value)} disabled={!picked.length} placeholder={picked.length ? (types.length ? "Choose" : "No common sample type") : "Tick tests first"} className="w-full" />
                 </div>
-                <Button label="Register" icon="pi pi-plus" onClick={() => register(false)} disabled={busy || !picked.length || !typeCode} data-testid="register-sample" />
-                <Button label="Register and print label" icon="pi pi-print" outlined onClick={() => register(true)} disabled={busy || !picked.length || !typeCode} />
+                <div className="min-w-[12rem]">
+                  <label className="block text-xs text-gray-500" htmlFor="sample-label-number">Label number (optional)</label>
+                  <InputText id="sample-label-number" value={labelNumber} onChange={(e) => setLabelNumber(e.target.value.toUpperCase())} maxLength={30} autoComplete="off" placeholder="number on the tube" className="w-full font-mono" data-testid="sample-label-number" />
+                </div>
+                <Button label="Register" icon="pi pi-plus" onClick={register} disabled={busy || !picked.length || !typeCode} data-testid="register-sample" />
                 {replace && <Button label="Cancel replacement" text onClick={() => { setReplace(null); setPicked([]); setTypeCode(""); }} />}
               </div>
               {picked.length > 1 && !types.length && <p className="text-xs text-amber-700">The ticked tests do not share a sample type. Tick fewer tests, or register them separately.</p>}
@@ -186,7 +185,7 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
                 return (
                   <div key={s.sampleId} className="border rounded p-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2"><span className="font-mono font-semibold">{s.sampleId}</span><Tag value={st.label} severity={st.severity} /><span className="text-sm">{s.sampleTypeName}</span></div>
+                      <div className="flex items-center gap-2"><span className="font-mono font-semibold">{s.sampleId}</span>{s.labelNumber && <Tag value={`Label ${s.labelNumber}`} severity="info" data-testid={`label-${s.sampleId}`} />}<Tag value={st.label} severity={st.severity} /><span className="text-sm">{s.sampleTypeName}</span></div>
                       <div className="text-xs text-gray-600">Tests: {s.lines.map((l) => l.name).join(", ")}</div>
                       <div className="text-xs text-gray-500">Collected {fmt(s.collectedAt)} by {s.collectedBy?.name || "-"}{s.receivedAt ? ` · received ${fmt(s.receivedAt)} by ${s.receivedBy?.name || "-"}` : ""}{s.replacesSampleId ? ` · replaces ${s.replacesSampleId}` : ""}</div>
                       {s.rejection && <div className="text-xs text-red-700">Rejected: {s.rejection.reasonName}{s.rejection.note ? ` (${s.rejection.note})` : ""}</div>}
@@ -194,7 +193,6 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
                     <div className="flex flex-wrap gap-2">
                       {acts.map((a) => <Button key={a} label={ACTION_LABEL[a]} size="small" severity={a === "reject" ? "danger" : undefined} outlined={a === "reject"} disabled={busy} onClick={() => (a === "reject" ? setReject({ sample: s, reasonCode: "", note: "" }) : act(s, a))} />)}
                       {needsReplacement && can.create && detail.canRegister && <Button label="Register replacement" size="small" icon="pi pi-refresh" onClick={() => startReplacement(s)} />}
-                      <Button label="Print label" icon="pi pi-print" size="small" text onClick={() => doPrint(s.sampleId)} />
                     </div>
                   </div>
                 );

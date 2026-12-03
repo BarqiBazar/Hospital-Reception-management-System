@@ -112,12 +112,20 @@ const createLmStore = ({ db, configDb } = {}) => {
     }
   };
 
+  /** Counts successful writes, so a cache of derived figures (the dashboard) knows when it is out of date. */
+  let writes = 0;
+  const writeVersion = () => writes;
+  const writeListeners = [];
+  const onWrite = (fn) => { writeListeners.push(fn); };
+  const wrote = (doc) => { writes += 1; for (const fn of writeListeners) { try { fn(doc); } catch (e) { /* a listener never blocks a write */ } } };
+
   /** Insert a NEW document. A document with the same _id already existing is reported as `duplicate`. */
   const create = async (doc) => {
     assertLmDoc(doc);
     if (doc._rev) throw new LmError("LMS_DOC_REV", "create() takes a document without _rev", 500);
     try {
       const r = await dbFor(doc._id).put(doc);
+      wrote(doc);
       return { ...doc, _rev: r.rev };
     } catch (e) {
       if (isConflict(e)) throw new LmError("LMS_DUPLICATE", "Document already exists", 409);
@@ -145,6 +153,7 @@ const createLmStore = ({ db, configDb } = {}) => {
       assertLmDoc(next);
       try {
         const r = await dbFor(next._id).put(next);
+        wrote(next);
         return { doc: { ...next, _rev: r.rev }, changed: true };
       } catch (e) {
         if (isConflict(e) && attempt < retries) continue;
@@ -159,6 +168,89 @@ const createLmStore = ({ db, configDb } = {}) => {
     const target = CONFIG_VIEWS.includes(view) ? getConfigDb() : getDb();
     const res = await target.query(`lms/${view}`, opts);
     return res.rows || [];
+  };
+
+  /**
+   * Documents whose patient ID CONTAINS `term` anywhere ("BEU-0800" finds THQ-KH-BEU-0800), newest first, one page of them, plus how many match.
+   * The patient IDs of all orders / samples are kept in memory (built once from the index keys, then kept up to date from the changes feed),
+   * so a search is a scan of a short list instead of a read of the database. `view` is "ordersByPatientRef" or "samplesByPatientRef".
+   */
+  const REF_KINDS = {
+    ordersByPatientRef: { type: "lms_order",
+      row: (r) => ({ hospitalId: r.key[0], ref: String(r.key[1]).toUpperCase(), time: String(r.key[2] || "") }),
+      doc: (d) => (d.patient && d.patient.patientRef ? { ref: String(d.patient.patientRef).toUpperCase(), time: String(d.orderedAt || "") } : null) },
+    samplesByPatientRef: { type: "lms_sample",
+      row: (r) => ({ hospitalId: r.key[0], ref: String(r.key[1]).toUpperCase(), time: String(r.key[2] || "") }),
+      doc: (d) => (d.patient && d.patient.patientRef ? { ref: String(d.patient.patientRef).toUpperCase(), time: String(d.collectedAt || "") } : null) },
+    // Orders by the account that created them (a receptionist's own list): only counted.
+    ordersByCreator: { type: "lms_order",
+      row: (r) => ({ hospitalId: r.key[0], ref: String(r.key[1]).toUpperCase(), time: String(r.key[2] || "") }),
+      doc: (d) => (d.orderedBy && d.orderedBy.accountId ? { ref: String(d.orderedBy.accountId).toUpperCase(), time: String(d.orderedAt || "") } : null) },
+    // Tokens restart every month on every desk, so a token alone points at many orders: the list is searched for an exact token.
+    ordersByToken: { type: "lms_order",
+      row: (r) => ({ hospitalId: r.key[0], ref: String(r.key[3]).toUpperCase(), time: String(r.key[2] || "") }),
+      doc: (d) => (d.hmsTokenNumber !== null && d.hmsTokenNumber !== undefined && typeof d.orderedAt === "string" && d.orderedAt.length >= 7 ? { ref: String(d.hmsTokenNumber).toUpperCase(), time: d.orderedAt.slice(0, 7) } : null) },
+  };
+  const refLists = new Map();                                        // view -> { seq, map: id -> { hospitalId, ref, time }, building }
+  const refEntry = (kind, d) => {
+    if (!d || d._deleted || d.type !== kind.type || typeof d._id !== "string" || d._id.indexOf("lms:") !== 0 || !d.hospitalId) return null;
+    const v = kind.doc(d);
+    return v ? { hospitalId: d.hospitalId, ...v } : null;
+  };
+  const refList = async (view) => {
+    let st = refLists.get(view);
+    if (!st) {
+      st = { seq: null, map: new Map(), building: null };
+      refLists.set(view, st);
+      st.building = (async () => {
+        const target = getDb();
+        const start = (await target.info()).update_seq;              // changes after this point are replayed below
+        const rows = await query(view, {});
+        for (const r of rows) st.map.set(r.id, REF_KINDS[view].row(r));
+        st.seq = start;
+      })().catch((e) => { refLists.delete(view); throw e; });
+    }
+    await st.building;
+    // Catch up with what was written since the last look (new orders / samples, edits, deletions).
+    const kind = REF_KINDS[view];
+    const res = await getDb().changes({ since: st.seq, include_docs: true });
+    for (const ch of res.results) {
+      const e = ch.deleted ? null : refEntry(kind, ch.doc);
+      if (e) st.map.set(ch.id, e); else if (ch.deleted || (ch.doc && ch.doc.type === kind.type)) st.map.delete(ch.id);
+    }
+    st.seq = res.last_seq;
+    return st.map;
+  };
+  const warmPatientRefs = () => Promise.all(Object.keys(REF_KINDS).map((v) => refList(v)));   // also builds the token list
+  /** How many documents carry exactly this value in the named list (e.g. the orders one account created). */
+  const countByRef = async (view, hospitalId, value) => {
+    const map = await refList(view); const needle = String(value).trim().toUpperCase(); let n = 0;
+    for (const e of map.values()) if (e.hospitalId === hospitalId && e.ref === needle) n += 1;
+    return n;
+  };
+  const searchByPatientRef = async (view, hospitalId, term, { limit = 50, skip = 0, filter = null, exact = false } = {}) => {
+    const map = await refList(view);
+    const needle = String(term).trim().toUpperCase();
+    const found = [];
+    for (const [id, e] of map) if (e.hospitalId === hospitalId && (exact ? e.ref === needle : e.ref.includes(needle))) found.push({ id, time: e.time });
+    found.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
+    if (filter) {
+      // Only some documents may be shown (e.g. a receptionist sees only their own orders): read the matches in small groups until the page is full.
+      const out = []; let passed = 0; let i = 0;
+      for (; i < found.length && out.length < limit && i < 2000; i += 50) {
+        const group = (await Promise.all(found.slice(i, i + 50).map((r) => get(r.id)))).filter(Boolean);
+        for (const d of group) if (filter(d) && passed++ >= skip && out.length < limit) out.push(d);
+      }
+      return { docs: out, total: undefined, more: i < found.length };
+    }
+    const docs = (await Promise.all(found.slice(skip, skip + limit).map((r) => get(r.id)))).filter(Boolean);
+    return { docs, total: found.length };
+  };
+  /** How many rows a named view holds (reads the index size, no documents are loaded). Used for the "N of TOTAL" counters. */
+  const viewTotal = async (view) => {
+    const target = CONFIG_VIEWS.includes(view) ? getConfigDb() : getDb();
+    const res = await target.query(`lms/${view}`, { limit: 0 });
+    return Number(res.total_rows) || 0;
   };
 
   const RANGE = { startkey: ID_PREFIX, endkey: `${ID_PREFIX}￰` };
@@ -209,7 +301,7 @@ const createLmStore = ({ db, configDb } = {}) => {
     try { await dbFor(id).remove(cur); return true; } catch (e) { if (isConflict(e) || isNotFound(e)) return false; throw e; }
   };
 
-  return { get, create, update, query, listConfig, allLmDocs, countLmDocs, removeOperation, removeTestDefinition };
+  return { get, create, update, writeVersion, onWrite, query, viewTotal, searchByPatientRef, countByRef, warmPatientRefs, listConfig, allLmDocs, countLmDocs, removeOperation, removeTestDefinition };
 };
 
 module.exports = { createLmStore, assertLmDoc, isLmId, isConfigId, CONFIG_ID_PREFIXES, CONFIG_VIEWS, ID_PREFIX, TYPE_PREFIX, DESIGN_ID, FORBIDDEN_FIELDS };

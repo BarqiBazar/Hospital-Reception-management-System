@@ -47,6 +47,7 @@ const PERMISSIONS = {
   "lms.dashboard.view": { technician: ["laborders", "view"] },
   "lms.dashboard.admin": { admin: true },
   "lms.config.report": { admin: true },                          // report header/footer text
+  "lms.config.portal": { admin: true },                          // patient report e-mail: service address, key, outbox
   // The Administrator's own Laboratory Reports page (every report, with results, units and ranges). Super Admin only.
   "lms.reports.admin": { admin: true },
   // Reception side: only finalized (published) reports. Confirming receipt also needs view.

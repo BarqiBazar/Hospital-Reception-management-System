@@ -196,7 +196,6 @@ export default function Navbar() {
       items.push(nav("Samples", "pi pi-qrcode", "/lms/samples"));
       items.push(nav("Results", "pi pi-pencil", "/lms/results"));
       items.push(nav("Reports", "pi pi-file-pdf", "/lms/reports"));
-      if (!isLabApp) items.push(nav("Printer", "pi pi-print", "/printer"));
       return items.filter(Boolean);
     }
 
@@ -219,7 +218,6 @@ export default function Navbar() {
       if (hasPermission("financialreports", "view")) items.push(nav("Departments", "pi pi-building", "/department-reports"));
       if (hasPermission("transactions", "view")) items.push(nav("Transactions", "pi pi-money-bill", "/transactions"));
       if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
-      items.push(nav("Printer", "pi pi-print", "/printer"));
       return items.filter(Boolean);
     }
 
@@ -286,9 +284,8 @@ export default function Navbar() {
     // through this same tail, so they get their day-to-day Printer screen here instead.
     if (userRole === "admin" || staffRole === "admin") {
       items.push(nav("Configuration", "pi pi-wrench", "/configuration"));
-    } else {
-      items.push(nav("Printer", "pi pi-print", "/printer"));
     }
+    // (Desk roles have no Printer menu entry: printers and desk document types are set by the admin under Configuration → Printing.)
 
     return items.filter(Boolean);
   };
@@ -342,12 +339,13 @@ export default function Navbar() {
   // Identity shown on the account chip. Fall back to the role when no name was stored (older sessions
   // signed in before name was captured — a re-login refreshes it).
   const accountName = (displayName || "").trim() || roleLabel;
-  const accountInitials = accountName
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase())
-    .join("") || "U";
+  // Two letters: the first letter of the first two words ("Ali Khan" -> AK), or the first two letters of a
+  // single word ("admin" -> AD).
+  const nameWords = accountName.split(/\s+/).filter(Boolean);
+  const accountInitials = (nameWords.length > 1
+    ? nameWords.slice(0, 2).map((w) => w[0]).join("")
+    : (nameWords[0] || "U").slice(0, 2)
+  ).toUpperCase();
 
   // Account dropdown — password change is available to EVERY role; account edit + system config are
   // Super-Admin-only. Keeps a single tidy menu instead of a row of loose icon buttons.
@@ -430,18 +428,13 @@ export default function Navbar() {
         aria-haspopup="true"
         title={`${accountName} · ${roleLabel}`}
         onClick={(e) => accountMenuRef.current?.toggle(e)}
-        className="group flex items-center gap-2.5 rounded-full pl-1 pr-2.5 py-1 border transition-all hover:shadow-sm"
+        className="flex items-center justify-center rounded-full p-1 border transition-all hover:shadow-sm"
         style={{ borderColor: "#e5edfb", background: "#fff" }}
       >
         <span className="flex items-center justify-center h-9 w-9 rounded-full text-white font-bold text-sm shrink-0"
           style={{ background: "linear-gradient(135deg, #2563eb, #1e40af)", boxShadow: "0 2px 6px rgba(37,99,235,0.28)" }}>
           {accountInitials}
         </span>
-        <span className="hidden md:flex flex-col items-start leading-tight max-w-[11rem]">
-          <span className="text-sm font-semibold truncate w-full" style={{ color: "#1e3a8a" }}>{accountName}</span>
-          <span className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: "#2563eb", opacity: 0.7 }}>{roleLabel}</span>
-        </span>
-        <i className="pi pi-chevron-down hidden md:inline text-[10px] transition-transform group-hover:translate-y-0.5" style={{ color: "#94a3b8" }} />
       </button>
     </div>
   );

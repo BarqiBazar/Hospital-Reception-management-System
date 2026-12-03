@@ -12,6 +12,7 @@ import { FeeReceipt } from "@/features/feecollection/components/FeeReceipt";
 import { PrescriptionSlip } from "@/features/feecollection/components/PrescriptionSlip";
 import { OutDoorTicket } from "@/features/feecollection/components/OutDoorTicket";
 import { ReportAddressCard } from "./ReportAddressCard";
+import { PayLaterCard } from "./PayLaterCard";
 
 // A representative transaction so the preview shows real-looking content.
 const SAMPLE = {
@@ -186,6 +187,7 @@ export const PrintSettingsEditor = () => {
 
           {/* Saved on its own (Super Admin only): it is not print text. */}
           <ReportAddressCard />
+          <PayLaterCard />
 
           {/* Desk doc types, page preferences and printers live in ONE place — the Printing section —
               so there is exactly one source of truth for the print policy. */}

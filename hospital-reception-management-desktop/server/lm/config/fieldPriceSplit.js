@@ -5,8 +5,10 @@
  * first fields (ABO-RH 800 over 3 fields = 266.67 + 266.67 + 266.66). Used by the Super Admin "Price all tests by field" action and by the
  * script that prepares the default package, so both produce identical numbers.
  */
+const { isCommentField, withoutCommentPrices } = require("./common");
+
 const splitEqually = (totalPKR, fieldCodes) => {
-  const codes = Array.isArray(fieldCodes) ? fieldCodes : [];
+  const codes = (Array.isArray(fieldCodes) ? fieldCodes : []).filter((c) => !isCommentField(c));   // Comments is never priced
   const total = Math.round((Number(totalPKR) || 0) * 100);
   if (!codes.length || !Number.isFinite(total) || total < 0) return {};
   const base = Math.floor(total / codes.length);
@@ -17,6 +19,6 @@ const splitEqually = (totalPKR, fieldCodes) => {
 };
 
 /** Sum of a { code: PKR } map in exact paisa (for checks and for showing a total). */
-const sumPrices = (prices) => Object.values(prices || {}).reduce((s, v) => s + Math.round((Number(v) || 0) * 100), 0) / 100;
+const sumPrices = (prices) => Object.values(withoutCommentPrices(prices)).reduce((s, v) => s + Math.round((Number(v) || 0) * 100), 0) / 100;
 
 module.exports = { splitEqually, sumPrices };

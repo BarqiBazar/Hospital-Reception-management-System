@@ -4,6 +4,7 @@ const { generatePatientId } = require("../utils/helpers");
 const { normalizeCardStatus } = require("../utils/patientBilling");
 const { logError } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
+const patientSearchIndex = require("../utils/patientSearchIndex");   // in-memory search list; null (off) in tests/tools → the PouchDB views are used
 
 // A search never returns more than this many patients, and never reads more than SCAN_CAP index rows
 // to find them. Reception searches are for locating ONE person, so a very broad term ("a") is
@@ -14,7 +15,7 @@ const SCAN_CAP = 4000;
 // Everything a patient can be found by, as one lower-cased haystack — used to refine a multi-word
 // query in memory (substring, so "hme" still narrows "Ahmed" once the first word has seeked).
 const haystack = (p) =>
-  [p?.name, p?.fatherHusbandName, p?.patient_id, p?.phone, p?.cnic, p?.cardNumber, p?.location?.district]
+  [p?.name, p?.patient_id]       // the Patients screen searches by name and patient ID only
     .filter(Boolean).join(" ").toLowerCase();
 
 /**
@@ -74,6 +75,15 @@ const releaseCardNumber = async (owner, card, patientId) => {
 const findCardHolder = async (owner, card, selfId) => {
   const token = `${card || ""}`.trim().toLowerCase();
   if (!token) return null;
+  const idx = patientSearchIndex.get();
+  if (idx) {
+    // While the list is still being built this friendly check is skipped; claimCardNumber() below is the real guard.
+    if (!idx.isReady()) return null;
+    const ids = idx.byCard(owner, token);
+    if (!ids.length) return null;
+    const docs = (await dbPatients.allDocs({ keys: ids, include_docs: true })).rows.map((r) => r.doc).filter(Boolean);
+    return docs.find((d) => d._id !== selfId && `${d.cardNumber || ""}`.trim().toLowerCase() === token) || null;
+  }
   const rows = await dbPatients.query("patients/search", {
     startkey: [owner, token], endkey: [owner, token + "￿"], limit: 20, include_docs: true,
   });
@@ -102,6 +112,10 @@ const searchPatientIds = async (owner, filter) => {
   // index emits whole, so they prefix-match exactly as printed.
   const terms = filter.split(/\s+/).map((t) => t.trim()).filter(Boolean);
   if (!terms.length) return [];
+
+  const idx = patientSearchIndex.get();
+  // The Patients screen searches by NAME and PATIENT ID only. (Throws SEARCH_INDEX_BUILDING, HTTP 503, until the list is ready.)
+  if (idx) return idx.search(owner, terms, SCAN_CAP, [patientSearchIndex.FIELD.name, patientSearchIndex.FIELD.patientId]).ids;
 
   const seek = [...terms].sort((a, b) => b.length - a.length)[0];
   // Read a healthy candidate window even for a single word: the caller substring-refines, so an
@@ -148,6 +162,14 @@ const normalizeRefCandidates = (raw) => {
   return candidates;
 };
 
+// The patient's e-mail address (optional; used only to send the laboratory report link). "" when not given; null when it is not a valid address.
+const EMAIL_PATTERN = /^[^\s@<>()[\],;:"\\]+@[^\s@<>()[\],;:"\\]+\.[A-Za-z]{2,}$/;
+const parseEmail = (v) => {
+  const s = String(v == null ? "" : v).trim().toLowerCase();
+  if (!s) return "";
+  return s.length <= 120 && EMAIL_PATTERN.test(s) ? s : null;
+};
+
 const createPatient = async (req, res) => {
   const patientUUID = uuidv4();
   let key = req.user._id;
@@ -161,6 +183,8 @@ const createPatient = async (req, res) => {
     // reception UI shows a "same phone?" prompt so the receptionist can pick an existing patient or
     // deliberately register a new one on the same number.
     const phone = (req.body.patientPhone || "").trim();
+    const email = parseEmail(req.body.email);
+    if (email === null) return res.status(400).json({ message: "The e-mail address is not valid.", field: "email" });
 
     // A card number IS the entitlement — two patients holding the same one means the scheme is being
     // billed twice for one beneficiary. Warn on a clash (the desk decides) rather than silently
@@ -194,6 +218,7 @@ const createPatient = async (req, res) => {
       age: rawAge !== undefined && rawAge !== null && rawAge !== "" ? Number(rawAge) || 0 : null,
       dob: req.body.dob || "", // optional date of birth (YYYY-MM-DD); age can be derived from it
       phone: phone,
+      email,
       // Denormalized location snapshot: { district, tehsil, unionCouncil, village } names.
       location: req.body.location || null,
       // Paper-slip model: patient category (Civil / Health Card / …) + card number for card types.
@@ -317,17 +342,29 @@ const getAllPatients = async (req, res) => {
       };
       const lo = startDate ? shift(startDate, -1) : "";
       const hi = (endDate ? shift(endDate, 1) : "￿") + "￿";
-      const resp = await dbPatients.query("patients/byCreatedAt", {
-        startkey: [key, lo],
-        endkey: [key, hi],
-        include_docs: true,
-        reduce: false,
-        // Bounded: a very wide window (or a mass import that landed on one day) must not drag tens of
-        // thousands of docs into memory. The capped flag below tells the UI to narrow the range.
-        limit: SCAN_CAP,
-      });
-      candidatesCapped = resp.rows.length >= SCAN_CAP;
-      patients = resp.rows.map((r) => r.doc).filter(Boolean).filter((p) => {
+      let dateDocs;
+      const sIdx = patientSearchIndex.get();
+      if (sIdx) {
+        // Same window, read from the in-memory list (no 4 GB date view to build).
+        const fromMs = lo ? new Date(`${lo}T00:00:00`).getTime() : 0;
+        const toMs = endDate ? new Date(`${shift(endDate, 1)}T23:59:59.999`).getTime() : Infinity;
+        const found = sIdx.byCreated(key, fromMs, toMs, SCAN_CAP);
+        candidatesCapped = found.capped;
+        dateDocs = found.ids.length ? (await dbPatients.allDocs({ keys: found.ids, include_docs: true })).rows.map((r) => r.doc).filter(Boolean) : [];
+      } else {
+        const resp = await dbPatients.query("patients/byCreatedAt", {
+          startkey: [key, lo],
+          endkey: [key, hi],
+          include_docs: true,
+          reduce: false,
+          // Bounded: a very wide window (or a mass import that landed on one day) must not drag tens of
+          // thousands of docs into memory. The capped flag below tells the UI to narrow the range.
+          limit: SCAN_CAP,
+        });
+        candidatesCapped = resp.rows.length >= SCAN_CAP;
+        dateDocs = resp.rows.map((r) => r.doc).filter(Boolean);
+      }
+      patients = dateDocs.filter((p) => {
         const at = p?.createdAt ? new Date(p.createdAt) : null;
         if (!at || isNaN(at.getTime())) return false;
         const pd = (x) => `${x}`.padStart(2, "0");
@@ -403,6 +440,7 @@ const getAllPatients = async (req, res) => {
     });
 
   } catch (err) {
+    if (err.code === "SEARCH_INDEX_BUILDING") return res.status(503).json({ message: err.message, code: err.code, progress: err.progress });
     console.error("Error fetching patients:", err.message);
     if ((err.reason && err.reason === "missing") || err.reason === "deleted") {
       return res.status(404).json({ message: "Not found" });
@@ -467,6 +505,14 @@ const getPatientsByPhone = async (req, res) => {
     const digits = `${req.params.phone || ""}`.replace(/\D/g, "");
     if (!digits) return res.status(200).json({ patients: [] });
 
+    const pIdx = patientSearchIndex.get();
+    if (pIdx) {
+      // The "same phone?" prompt is a courtesy: while the search list is still being built, registration goes on without it.
+      if (!pIdx.isReady()) return res.status(200).json({ patients: [], patientsCount: 0, searchPending: true });
+      const ids = await pIdx.byPhoneAsync(key, digits);
+      const found = ids.length ? (await dbPatients.allDocs({ keys: ids, include_docs: true })).rows.map((r) => r.doc).filter(Boolean) : [];
+      return res.status(200).json({ patients: found, patientsCount: found.length });
+    }
     const result = await dbPatients.query("patients/byPhoneDigits", {
       key: [key, digits],
       include_docs: true,
@@ -483,6 +529,8 @@ const updatePatient = async (req, res) => {
   try {
     const { id, patientName, patientPhone, fatherHusbandName, gender, age, dob, location, patientType, cardNumber, cardHolderName, cardHolderRelation, cnic,
       lastPaymentMethod, lastPaymentRef, cardStatus, employerDepartment, employeeDesignation } = req.body;
+    const newEmail = req.body.email === undefined ? undefined : parseEmail(req.body.email);
+    if (newEmail === null) return res.status(400).json({ message: "The e-mail address is not valid.", field: "email" });
 
     if (!id) {
       return res.status(400).json({ message: "Patient ID is required" });
@@ -545,6 +593,7 @@ const updatePatient = async (req, res) => {
       name: patientName || patient.name,
       cnic: cnic !== undefined ? cnic : patient.cnic || "",
       phone: patientPhone || patient.phone,
+      email: newEmail !== undefined ? newEmail : patient.email || "",
       fatherHusbandName:
         fatherHusbandName !== undefined ? fatherHusbandName : patient.fatherHusbandName || "",
       gender: gender !== undefined ? gender : patient.gender || "",

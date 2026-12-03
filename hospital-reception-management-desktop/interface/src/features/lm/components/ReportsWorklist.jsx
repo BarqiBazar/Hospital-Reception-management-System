@@ -8,7 +8,6 @@ import { Dialog } from "primereact/dialog";
 import { InputText } from "primereact/inputtext";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
-import { SearchInput } from "./SearchInput";
 import { IconAction, LabTableHeader, LabTabs, RefreshButton, TABLE_PROPS, withSerial } from "./LabPage";
 import { Tag } from "primereact/tag";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
@@ -19,6 +18,9 @@ import { PdfViewerDialog } from "./PdfViewerDialog";
 import { fmtTime } from "../utils/resultHelpers";
 import { designName, rowKey } from "../utils/reportDesignHelpers";
 import { ReportDesignDialog } from "./ReportDesignDialog";
+import { PortalStatus } from "./PortalStatus";
+import { DebouncedSearch } from "@/components/DebouncedSearch";
+import { classifyQuery } from "../utils/lmSearch";
 
 /**
  * Laboratory reports: the worklist between "result submitted" and "report delivered".
@@ -33,8 +35,8 @@ export const ReportsWorklist = ({ can }) => {
   const [params] = useSearchParams();                   // the Dashboard links open the page on the right tab (?tab=approved)
   const [tab, setTab] = useState(params.get("tab") === "approved" ? "approved" : "waiting");   // "waiting" | "approved": the two tabs of this page
   const [counts, setCounts] = useState(null);           // { waiting, approved } (not shown while a search is active)
-  const [orderNumber, setOrderNumber] = useState("");
-  const [patientRef, setPatientRef] = useState("");
+  const [search, setSearch] = useState("");           // one search box: an order number or a patient ID
+
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState("");
   const [approving, setApproving] = useState(null);     // { row, note }
@@ -45,18 +47,30 @@ export const ReportsWorklist = ({ can }) => {
   const [choosing, setChoosing] = useState(null);       // the row whose design is being chosen
   const [viewer, setViewer] = useState(null);           // { blob, row, reportNo }: the report shown in the app
 
-  const searching = !!(orderNumber.trim() || patientRef.trim());
+  // Paging as in Patients: the server returns only the rows of the page on screen. `skip` = result heads already passed (the Approved/Waiting
+  // lists share one result list, so the next page starts after what this one read); `prev` = the skips of the earlier pages (for Previous).
+  const [pg, setPg] = useState({ first: 0, rows: 10, skip: 0, prev: [] });
+  const [meta, setMeta] = useState({ scanned: 0, more: false, total: undefined });   // paging facts of the page on screen
+
+  const found = classifyQuery(search);
+  const searching = !!found;
   const load = useCallback(async () => {
     try {
-      if (searching) { setRows(await lmApi.reports.worklist({ stage: "all", orderNumber: orderNumber.trim(), patientRef: patientRef.trim() })); setCounts(null); return; }
-      // Both tabs are fetched so the tab labels carry live counts; the page shows the active one.
-      const [waiting, approved] = await Promise.all(WORK_TABS.map((t) => lmApi.reports.worklist({ stage: t.stage })));
-      setCounts({ waiting: waiting.length, approved: approved.length });
-      setRows(tab === "waiting" ? waiting : approved);
+      if (found) { const shown = await lmApi.reports.worklist({ stage: "all", limit: pg.rows, skip: pg.skip, ...(found.kind === "patient" ? { patientRef: found.value } : { orderNumber: found.value }) }); setRows(shown); setCounts(null); setMeta({ scanned: shown.scanned || 0, more: !!shown.more, total: undefined }); return; }
+      // Both tabs are fetched so the tab labels carry live counts; the page shows the active one (at the chosen page).
+      const [waiting, approved] = await Promise.all(WORK_TABS.map((t) => lmApi.reports.worklist({ stage: t.stage, limit: pg.rows, skip: t.value === tab ? pg.skip : 0 })));
+      setCounts({ waiting: waiting.total ?? waiting.length, approved: approved.total ?? approved.length });
+      const shown = tab === "waiting" ? waiting : approved;
+      setRows(shown); setMeta({ scanned: shown.scanned || 0, more: !!shown.more, total: shown.total });
     } catch (e) { setRows([]); showGlobalToast({ severity: "warn", summary: "Reports", detail: errorText(e), life: 6000 }); }
-  }, [tab, searching, orderNumber, patientRef, showGlobalToast]);
-  useEffect(() => { load(); }, [tab]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useLiveRefresh("lm-reports", () => load());
+  }, [tab, search, pg.skip, pg.rows, showGlobalToast]);
+  useEffect(() => { load(); }, [tab, search, pg.skip, pg.rows]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const onPage = (e) => setPg((c) => {
+    if (e.rows !== c.rows || e.first === 0) return { first: e.first, rows: e.rows, skip: 0, prev: [] };
+    if (e.first === c.first + c.rows) return { first: e.first, rows: c.rows, skip: c.skip + meta.scanned, prev: [...c.prev, c.skip] };
+    if (e.first === c.first - c.rows && c.prev.length) return { first: e.first, rows: c.rows, skip: c.prev[c.prev.length - 1], prev: c.prev.slice(0, -1) };
+    return { first: e.first, rows: c.rows, skip: e.first, prev: [] };       // "Last page" or a jump: start from that position
+  });  useLiveRefresh("lm-reports", () => load());
   useEffect(() => { (async () => { try { setDesigns(await lmApi.reports.designs()); } catch (e) { setDesigns(null); } })(); }, []);
 
   const act = async (key, row, fn, okMsg) => {
@@ -109,19 +123,17 @@ export const ReportsWorklist = ({ can }) => {
   };
   const openDetail = async (row) => { try { setDetail({ row, data: await lmApi.reports.get(row.transactionId, row.lineNo) }); } catch (e) { showGlobalToast({ severity: "error", summary: "Report", detail: errorText(e), life: 6000 }); } };
 
-  const tableRows = useMemo(() => withSerial(rows), [rows]);
+  const tableRows = useMemo(() => (rows || []).map((r, i) => ({ ...r, _sn: pg.first + i + 1 })), [rows, pg.first]);
   const header = (
     <LabTableHeader title="Laboratory Reports" subtitle="One click after the manual approval: it is recorded, the PDF is made and published to reception. Approval itself happens outside this software."
-      count={rows ? rows.length : 0} countLabel="Reports"
+      count={meta.total ?? (rows ? rows.length : 0)} countLabel="Reports"
       actions={<>
         <RefreshButton onClick={load} />
-        <SearchInput value={orderNumber} onChange={(v) => { setOrderNumber(v); setPatientRef(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="HMS order number" width="14rem" className="font-mono" />
-        <SearchInput value={patientRef} onChange={(v) => { setPatientRef(v); setOrderNumber(""); }} onKeyDown={(e) => e.key === "Enter" && load()} placeholder="Patient ID" width="12rem" className="font-mono" />
-        <Button label="Search" icon="pi pi-search" size="small" onClick={load} disabled={!orderNumber.trim() && !patientRef.trim()} />
+        <DebouncedSearch onSearch={(v) => { setPg((c) => ({ first: 0, rows: c.rows, skip: 0, prev: [] })); setSearch(v); }} placeholder="Search by order number or patient ID" minWidth="19rem" />
       </>}
       filters={<LabTabs label="Report tabs" testId="report-tabs" value={searching ? null : tab}
         tabs={WORK_TABS.map((t) => ({ value: t.value, label: t.label, count: counts ? counts[t.value] : undefined }))}
-        onChange={(v) => { setOrderNumber(""); setPatientRef(""); setTab(v); if (tab === v) load(); }}>
+        onChange={(v) => { setPg((c) => ({ first: 0, rows: c.rows, skip: 0, prev: [] })); setTab(v); if (tab === v) load(); }}>
         {searching && <span className="self-center text-xs text-gray-500">Search results from both tabs</span>}
       </LabTabs>} />
   );
@@ -129,10 +141,12 @@ export const ReportsWorklist = ({ can }) => {
   return (
     <>
       <div className="card">
-        <DataTable value={tableRows} header={header} emptyMessage={searching ? "Nothing found." : tab === "waiting" ? "Nothing is waiting for approval." : "No approved reports yet."} {...TABLE_PROPS}>
+        <DataTable value={tableRows} header={header} emptyMessage={searching ? "Nothing found." : tab === "waiting" ? "Nothing is waiting for approval." : "No approved reports yet."} {...TABLE_PROPS}
+          lazy first={pg.first} rows={pg.rows} totalRecords={meta.total ?? (pg.first + tableRows.length + (meta.more ? 1 : 0))} onPage={onPage}>
           <Column field="_sn" header="S. No" />
           <Column header="Order No." body={(r) => <div><span className="font-mono whitespace-nowrap">{r.orderNumber}</span><div className="text-xs text-gray-500">Token {r.token ?? "-"}</div></div>} />
-          <Column header="Patient" style={{ minWidth: "11rem" }} body={(r) => <div><div className="font-medium">{r.patient?.name || "Walk-in"}</div><div className="text-xs text-gray-500">{r.patient?.patientRef || ""}</div></div>} />
+          <Column header="Patient" style={{ minWidth: "10rem" }} body={(r) => <span className="font-medium">{r.patient?.name || "Walk-in"}</span>} />
+          <Column header="Patient ID" body={(r) => <span className="font-mono whitespace-nowrap">{r.patient?.patientRef || "-"}</span>} />
           <Column header="Ordered by" body={(r) => <span title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</span>} />
           <Column header="Referred by" body={(r) => <span className="whitespace-nowrap" title={referredByTitle(r.referredBy)}>{referredByText(r.referredBy)}</span>} />
           <Column header="Test" body={(r) => r.testName} />
@@ -145,6 +159,7 @@ export const ReportsWorklist = ({ can }) => {
                 {r.outdated && <div className="text-xs text-amber-700 mt-1">The earlier report was replaced; this corrected result needs a new approval.</div>}
                 {r.orderStatus === "cancelled" && <div className="text-xs text-red-700 mt-1">Order cancelled in HMS</div>}
                 {r.approval && <div className="text-xs text-gray-500 mt-1">{approvalText(r.approval)} {fmtTime(r.approval.at)}</div>}
+                {!r.outdated && ["published", "viewed", "confirmed"].includes(r.stage) && <PortalStatus portal={r.portal} published canResend={!!can.approveReports} resend={(email) => lmApi.reports.portalResend(r.transactionId, r.lineNo, email)} onChanged={load} />}
               </div>
             );
           }} />

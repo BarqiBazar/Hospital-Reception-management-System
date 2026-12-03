@@ -17,7 +17,7 @@
  * `fieldCodesFor`, so an order line placed before the change still opens its result form.
  */
 const { LmError } = require("../common/errors");
-const { normalizeCode, bad, isObj, touch } = require("./common");
+const { normalizeCode, bad, isObj, touch, isCommentField, withoutCommentPrices } = require("./common");
 const { fieldsOf } = require("./templates");
 const { parsePercent, percentOf, testPrices } = require("../../utils/labCharge");
 
@@ -36,12 +36,13 @@ const createAttributeService = ({ store, audit, tests, templates, now = () => ne
 
   /** The orderable fields of ONE test (its priced fields, in template order). [] = the test is priced as a whole. */
   const deriveFor = async (hospitalId, test) => {
-    const prices = test && isObj(test.fieldPrices) ? test.fieldPrices : null;
+    const prices = test && isObj(test.fieldPrices) ? withoutCommentPrices(test.fieldPrices) : null;   // Comments is never orderable
     if (!prices || !Object.keys(prices).length) return [];
     const fields = await templateFieldsOf(hospitalId, test);
     const cfg = test.fieldConfig || {};
     const out = [];
     for (const f of fields) {
+      if (isCommentField(f.code, f.label)) continue;
       if (!Object.prototype.hasOwnProperty.call(prices, f.code)) continue;
       out.push({
         id: attributeIdOf(test.code, f.code), testCode: test.code, code: f.code,
@@ -63,7 +64,7 @@ const createAttributeService = ({ store, audit, tests, templates, now = () => ne
    * laboratory test is active. A test missing from the map is priced as a whole. `minPercent` is read fresh on every order.
    */
   const pricingByHmsTest = async (hospitalId) => {
-    const defs = (await tests.list(hospitalId)).filter((d) => d.active && isObj(d.fieldPrices) && Object.keys(d.fieldPrices).length);
+    const defs = (await tests.list(hospitalId)).filter((d) => d.active && isObj(d.fieldPrices) && Object.keys(withoutCommentPrices(d.fieldPrices)).length);
     const out = new Map();
     for (const t of defs) {
       const attributes = await deriveFor(hospitalId, t);
@@ -122,7 +123,8 @@ const createAttributeService = ({ store, audit, tests, templates, now = () => ne
       const old = await legacyGet(hospitalId, testCode, c);
       if (old) for (const f of old.fieldCodes || []) union.add(f);
     }
-    return templateFieldCodes.filter((c) => union.has(c));
+    // The Comments field is not an attribute but is always on the result form (optional for the technician).
+    return templateFieldCodes.filter((c) => union.has(c) || isCommentField(c));
   };
 
   return { pricingByHmsTest, pricingSummary, setMinPercent, fieldCodesFor, deriveFor, templateFieldsOf };

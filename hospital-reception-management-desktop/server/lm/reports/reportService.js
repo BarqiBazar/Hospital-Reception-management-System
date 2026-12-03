@@ -40,7 +40,7 @@ const { referralOf, TYPES: REFERRAL_TYPES } = require("../../utils/referral");
 const PUBLISHED = ["published", "viewed", "confirmed"];
 const MAX_ROWS = 200;
 
-const createReportService = ({ store, audit, orders, results, tests, categories, templates, files, settings, onGenerated = () => {}, recovery = NOOP, now = () => new Date() }) => {
+const createReportService = ({ store, audit, orders, results, tests, categories, templates, files, settings, onGenerated = () => {}, onPublished = null, recovery = NOOP, now = () => new Date() }) => {
   const headId = (txId, lineNo) => `lms:report:${txId}:${lineNo}`;
   const verId = (txId, lineNo, n) => `lms:reportver:${txId}:${lineNo}:${n}`;
   const resultHeadId = (txId, lineNo) => results.headId(txId, lineNo);
@@ -198,6 +198,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       reportNo: report && !d.outdated ? report.currentReport : 0,
       approval: report && !d.outdated && report.status !== "revoked" ? report.approval : null,
       publishedAt: report && !d.outdated ? report.publishedAt || null : null,
+      portal: report && !d.outdated && report.reportPortal ? report.reportPortal : null,
       viewedAt: report && !d.outdated ? report.viewedAt || null : null,
       confirmedAt: report && !d.outdated ? report.confirmedAt || null : null,
     };
@@ -214,24 +215,34 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     return { report: row(order, line, result, report), versions, history: report ? report.history || [] : [], revocations: report ? report.revocations || [] : [] };
   };
 
+  /** Attach the paging facts (scanned / more / total) to a result list WITHOUT making them part of its contents (non-enumerable). */
+  const pagingFacts = (list, facts) => { for (const [k, v] of Object.entries(facts)) Object.defineProperty(list, k, { value: v, enumerable: false, writable: true, configurable: true }); return list; };
+
   /** Technician worklist: by stage, or for one order / patient. */
-  const worklist = async ({ hospitalId, stage, orderNumber, patientRef, limit = 100 }) => {
+  const worklist = async ({ hospitalId, stage, orderNumber, patientRef, limit = 100, skip = 0 }) => {
     const lim = Math.min(Math.max(1, Number(limit) || 100), MAX_ROWS);
+    const sk = Math.max(0, Number(skip) || 0);       // how many result heads to pass over (paging through every report)
     const STAGES = ["awaiting_approval", "approved", "generated", "published", "viewed", "confirmed"];
     // "approved_all" = every report whose manual approval has been recorded, whatever its later step (the screen's "Approved" tab).
     const APPROVED_ALL = ["approved", "generated", "published", "viewed", "confirmed"];
     if (stage !== undefined && stage !== "" && stage !== "all" && stage !== "approved_all" && !STAGES.includes(stage)) throw new LmError("LMS_BAD_QUERY", "Unknown report stage.", 400);
     const heads = [];
+    let readFull = false;                                 // the "submitted" read returned a full block, so there may be more behind it
+    let searchOrders = 0; let searchMore = false;         // searching: how many orders this page used, and whether more orders match
     if (orderNumber || patientRef) {
-      const found = await orders.list({ hospitalId, orderNumber: orderNumber || undefined, patientRef: patientRef ? String(patientRef).toUpperCase() : undefined, limit: 50 });
+      // Searching pages through the matching ORDERS (a patient ID may be typed in part); each order brings all of its reports.
+      const found = await orders.list({ hospitalId, orderNumber: orderNumber || undefined, patientRef: patientRef ? String(patientRef).toUpperCase() : undefined, limit: lim, skip: sk });
+      searchOrders = found.length; searchMore = found.total !== undefined ? sk + found.length < found.total : false;
       for (const o of found) {
         const rows = await store.query("resultsByOrder", { startkey: [hospitalId, o._id], endkey: [hospitalId, o._id, {}], include_docs: true });
         for (const r of rows) if (r.doc) heads.push({ order: o, result: r.doc });
       }
     } else {
-      for (const status of ["submitted", "correcting"]) {
-        const rows = await store.query("resultsByStatus", { startkey: [hospitalId, status, {}], endkey: [hospitalId, status], descending: true, include_docs: true, limit: lim });
-        for (const r of rows) if (r.doc) heads.push({ result: r.doc });
+      // "submitted" is paged with `skip`; the (few) results being corrected are listed on the first block only.
+      for (const status of sk > 0 ? ["submitted"] : ["submitted", "correcting"]) {
+        const rows = await store.query("resultsByStatus", { startkey: [hospitalId, status, {}], endkey: [hospitalId, status], descending: true, include_docs: true, limit: lim, ...(status === "submitted" && sk > 0 ? { skip: sk } : {}) });
+        if (status === "submitted" && rows.length >= lim) readFull = true;
+        for (const r of rows) if (r.doc) heads.push({ result: r.doc, paged: status === "submitted" });
       }
     }
     const orderCache = new Map();
@@ -241,7 +252,9 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       return orderCache.get(id);
     };
     const out = [];
+    let scanned = 0;                                       // result heads read for this block (the next block skips this many more)
     for (const h of heads) {
+      scanned += 1;
       const order = await orderOf(h.result.orderId, h.order);
       if (!order || order.hospitalId !== hospitalId) continue;
       const line = order.tests.find((t) => t.lineNo === h.result.lineNo);
@@ -252,10 +265,15 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       if (stage === "approved_all") { if (!APPROVED_ALL.includes(r.stage)) continue; }
       else if (stage && stage !== "all" && r.stage !== stage) continue;
       out.push(r);
-      if (out.length >= lim) break;
+      if (!(orderNumber || patientRef) && out.length >= lim) break;
     }
-    return out;
+    // Paging facts for the screen. `scanned` counts only the paged ("submitted") heads, so the next block can pass over them.
+    const searching = !!(orderNumber || patientRef);
+    return pagingFacts(out, { scanned: searching ? searchOrders : heads.slice(0, scanned).filter((h) => h.paged).length, more: searching ? searchMore : (scanned < heads.length || readFull) });
   };
+
+  /** How many reports exist in all (for the unfiltered "Approved" tab). */
+  const worklistTotal = () => store.viewTotal("reportsByTime");
 
   // ---- approval ---------------------------------------------------------------------------------------------
   const assertOpen = (order) => { if (order.status === STATUS.CANCELLED) throw new LmError("LMS_ORDER_CANCELLED", "This order was cancelled in HMS. No report can be produced.", 409); };
@@ -466,7 +484,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       const nowIso = now().toISOString(); const by = actorOf(user);
       const auditEntry = entry("report.publish", order, lineNo, txId, { reportNo: report.currentReport, resultVersion: report.resultVersion });
       const replay = { txId, lineNo, reportNo: report.currentReport, resultVersion: report.resultVersion };
-      return recovery.run(meta(hospitalId, user, "report.publish", `report.publish:${txId}:${lineNo}:n${report.currentReport}`, txId, lineNo, { replay }), async (op) => {
+      const published = await recovery.run(meta(hospitalId, user, "report.publish", `report.publish:${txId}:${lineNo}:n${report.currentReport}`, txId, lineNo, { replay }), async (op) => {
         await op.intent({ ...replay, at: nowIso });
         const { doc } = await store.update(headId(txId, lineNo), (x) => {
           if (x._rev !== report._rev) throw new LmError("LMS_CONFLICT", "The report changed. Reload it.", 409);
@@ -478,7 +496,29 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
         op.step("audit");
         return { report: row(order, line, result, doc) };
       });
+      // Hand the published report to the patient portal outbox (background; a problem there never undoes the publication).
+      if (onPublished) { try { Promise.resolve(onPublished({ hospitalId, txId, lineNo })).catch(() => {}); } catch (e) { /* best effort */ } }
+      return published;
     });
+  };
+
+  // ---- the patient portal (e-mail delivery of the published report) ----
+  /** What the portal needs to know about the CURRENT report of one test line. `user` (optional) enforces the creating-account rule of reception. */
+  const portalInfo = async ({ hospitalId, user, txId, lineNo: raw }) => {
+    const lineNo = parseLine(raw);
+    const { order, line, result, report } = await load(hospitalId, txId, lineNo);
+    if (user) assertOwner(user, order);
+    const d = describe(order, result, report);
+    if (!report || !PUBLISHED.includes(d.stage) || !report.currentReport) throw new LmError("LMS_NOT_PUBLISHED", "Only a published report can be sent to the patient.", 409);
+    const v = await store.get(verId(txId, lineNo, report.currentReport));
+    if (!v || v.hospitalId !== hospitalId) throw new LmError("LMS_NOT_FOUND", "Report not found.", 404);
+    return { reportId: v.reportRef, reportNo: v.reportRef, title: line.name, patient: { name: (order.patient && order.patient.name) || "", patientRef: (order.patient && order.patient.patientRef) || "", email: (order.patient && order.patient.email) || "" }, file: { id: v.file.id }, portal: report.reportPortal || null, orderNumber: order.hmsOrderNumber };
+  };
+  /** Merge delivery facts into the report document (`reportPortal`); a conflicting write is re-read and retried. */
+  const setPortal = async ({ txId, lineNo: raw, patch }) => {
+    const lineNo = parseLine(raw);
+    const { doc } = await store.update(headId(txId, lineNo), (x) => { x.reportPortal = { ...(x.reportPortal || {}), ...patch }; return x; }, { retries: 6 });
+    return doc.reportPortal;
   };
 
   // ---- the PDF file ---------------------------------------------------------------------------------------------
@@ -744,8 +784,9 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
   /** The attributes ordered on a test line ([{code,name}], never a price); null for a whole-test line. */
   const attributesOf = (line) => (Array.isArray(line.attributes) && line.attributes.length ? line.attributes.map((a) => ({ code: a.code, name: a.name })) : null);
 
-  const deskSearch = async ({ hospitalId, user, orderNumber, patientRef, patientName, token, test, from, to, status, referredBy, referralType, limit = 100 }) => {
-    const lim = Math.min(Math.max(1, Number(limit) || 100), MAX_ROWS);
+  const deskSearch = async ({ hospitalId, user, orderNumber, patientRef, patientName, token, test, from, to, status, referredBy, referralType, limit = 100, skip = 0, q }) => {
+    const lim = Math.min(Math.max(1, Number(limit) || 100), MAX_ROWS);       // how many ORDERS one page reads (each brings all its test lines)
+    const sk = Math.max(0, Number(skip) || 0);
     // Referral filters: a kind (internal / external / self / none = no referral recorded) and/or text that appears in the doctor name, hospital name or referral ID.
     const refType = referralType ? String(referralType).trim().toLowerCase() : "";
     if (refType && refType !== "all" && ![...REFERRAL_TYPES, "none"].includes(refType)) throw new LmError("LMS_BAD_QUERY", "Unknown referral type.", 400);
@@ -753,7 +794,19 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     if (status !== undefined && status !== "" && status !== "all" && !DESK_STATUSES.includes(status)) throw new LmError("LMS_BAD_QUERY", "Unknown report status.", 400);
     const fromMs = from ? Date.parse(from) : null; const toMs = to ? Date.parse(to) + 86400000 : null;   // `to` is a whole day, inclusive
     if ((from && Number.isNaN(fromMs)) || (to && Number.isNaN(toMs))) throw new LmError("LMS_BAD_QUERY", "Invalid date.", 400);
-    const found = await orders.list({ hospitalId, orderNumber: orderNumber || undefined, patientRef: patientRef ? String(patientRef).toUpperCase() : undefined, orderedBy: scopeOf(user), limit: 200 });
+    // `q` is the one search box: an order number, a token, or a patient ID (or its part). Digits alone may be an order number OR a token.
+    const qv = q ? String(q).trim().slice(0, 60) : "";
+    let found;
+    if (qv) {
+      const scope = scopeOf(user);
+      if (/^\d+$/.test(qv)) {
+        const [byOrder, byTok] = await Promise.all([orders.list({ hospitalId, orderNumber: qv, orderedBy: scope, limit: 200 }), orders.byToken({ hospitalId, token: qv, by: scope })]);
+        const merged = new Map(); for (const o of [...byOrder, ...byTok]) merged.set(o._id, o);
+        const all = [...merged.values()].sort((a, b) => String(b.orderedAt || "").localeCompare(String(a.orderedAt || "")));
+        found = all.slice(sk, sk + lim); found.total = all.length;
+      } else if (/^(?:[TB]-?)?\d+(?:-\d{4})?$/i.test(qv)) found = await orders.list({ hospitalId, orderNumber: qv, orderedBy: scope, limit: lim, skip: sk });
+      else found = await orders.list({ hospitalId, patientRef: qv.toUpperCase(), orderedBy: scope, limit: lim, skip: sk });
+    } else found = await orders.list({ hospitalId, orderNumber: orderNumber || undefined, patientRef: patientRef ? String(patientRef).toUpperCase() : undefined, orderedBy: scopeOf(user), limit: lim, skip: sk });
     const [testRows, cats] = await Promise.all([tests.list(hospitalId), categories ? categories.list(hospitalId) : []]);
     const byHms = new Map(testRows.map((t) => [t.hmsTestId, t]));
     const catMap = new Map(cats.map((c) => [c.code, c]));
@@ -805,11 +858,18 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
           design, designName: design ? designName.get(design) || design : null,
           viewedAt: st.source === "report" ? report.viewedAt || null : null, confirmedAt: st.source === "report" ? report.confirmedAt || null : null,
           stage: st.source === "report" ? describe(order, result, report).stage : null,
+          portal: st.source === "report" && report.reportPortal ? report.reportPortal : null,
         });
-        if (out.length >= lim) return out;
       }
     }
-    return out;
+    // Paging facts: `scanned` = orders this page read (the next page skips them), `total` = all orders when nothing narrows the list.
+    const more = found.total !== undefined ? sk + found.length < found.total : found.more !== undefined ? found.more : found.length >= lim;
+    const narrowed = !!(qv || orderNumber || patientRef || nameQ || testQ || token || status || fromMs !== null || toMs !== null || refType || refQ);
+    const scope = scopeOf(user);
+    const total = narrowed ? undefined
+      : scope ? (typeof orders.totalFor === "function" ? await Promise.resolve(orders.totalFor(hospitalId, scope)).catch(() => undefined) : undefined)
+        : typeof orders.total === "function" ? await Promise.resolve(orders.total()).catch(() => undefined) : undefined;
+    return pagingFacts(out, { scanned: found.length, more, total });
   };
 
   // ---- administrator view: everything about one report, without changing anything -------------------------------------------
@@ -847,7 +907,8 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       line: { lineNo: line.lineNo, testName: line.name, group: chain[0] ? chain[0].name : "", subgroup: chain.length > 1 ? chain.slice(1).map((c) => c.name).join(" > ") : "", attributes: attributesOf(line) },
       status: { key: st.key, label: DESK_LABELS[st.key], approval: st.approval, final: st.final, canDownload: st.canDownload, stage: d.stage },
       approval: report && !d.outdated && report.status !== "revoked" ? report.approval || null : null,
-      publishedAt: report && !d.outdated ? report.publishedAt || null : null, confirmedAt: report && !d.outdated ? report.confirmedAt || null : null,
+      publishedAt: report && !d.outdated ? report.publishedAt || null : null,
+      portal: report && !d.outdated && report.reportPortal ? report.reportPortal : null, confirmedAt: report && !d.outdated ? report.confirmedAt || null : null,
       reportNo: report && !d.outdated ? report.currentReport || 0 : 0,
       result: entered,
     };
@@ -870,7 +931,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     return preview({ hospitalId, user, txId, lineNo });
   };
 
-  return { releasedBundle, adminDetail, downloadForAdmin, deskSearch, getReport, designs, orderDesign, setOrderDesign, sample, preview, worklist, approve, revoke, generate, publish, downloadForLab, downloadForReception, confirm, deskList, headId, verId, describe, recoverGeneration, recoverPublish, recoverMarker, auditFor };
+  return { releasedBundle, adminDetail, downloadForAdmin, deskSearch, getReport, designs, orderDesign, setOrderDesign, sample, preview, worklist, worklistTotal, approve, revoke, generate, publish, portalInfo, setPortal, downloadForLab, downloadForReception, confirm, deskList, headId, verId, describe, recoverGeneration, recoverPublish, recoverMarker, auditFor };
 };
 
 module.exports = { createReportService, PUBLISHED };

@@ -161,6 +161,11 @@ const dbLabTests = openLocal("labtests");
 // reasons, report/label settings. Contains NO patient data, so unlike `labtests` it IS replicated with the central HMS
 // CouchDB (`hrms_labconfig`): every installation of the hospital loads the same catalogue instead of re-entering it.
 const dbLabConfig = openLocal("labconfig");
+// Laboratory report PDFs, mirrored from the private lms-files folder: one doc per file (lmsfile:<id>) with the PDF as an
+// attachment. Replicated to CouchDB (hrms_labfiles) so reports can later be served online (patient email / link access).
+const dbLabFiles = openLocal("labfiles");
+// OUTBOX of laboratory reports waiting to be delivered to patients through the hospital's report service. LOCAL ONLY: never replicated.
+const dbReportOutbox = openLocal("report_outbox");
 // Procedure / surgery catalog (name + fee) — reception picks one or types a custom on a procedure visit.
 const dbProcedures = openLocal("procedures");
 // Location hierarchy reference data (Phase 4): District -> Tehsil -> Union Council -> Village.
@@ -255,11 +260,11 @@ syncDatabase(dbRefundRef, "refundRef");
 syncDatabase(dbDoctors, "doctor")
 syncDatabase(dbOpds, "opds");
 syncDatabase(dbVisitCategories, "visitcategories");
-// `labtests` is deliberately NOT synced. The retired HMS catalogue no longer uses it, and it now holds the
-// Laboratory module's patient data (documents `lms:*`), which must stay on the Server PC and never replicate to
-// CouchDB or to other HMS computers. The LM has its own backup (server/lm/backup). Every other database
-// above and below keeps syncing exactly as before.
-// syncDatabase(dbLabTests, "labtests");
+// `labtests` holds the Laboratory module's patient data (documents `lms:*`). It is now replicated to the
+// central CouchDB (`hrms_labtests`) as an off-site copy. Make sure the CouchDB URL uses a trusted, preferably
+// HTTPS, endpoint. The LM keeps its own file backup (server/lm/backup), and report PDFs are NOT part of this sync.
+syncDatabase(dbLabTests, "labtests");
+syncDatabase(dbLabFiles, "labfiles");
 // The laboratory CONFIGURATION (no patient data) is the opposite: it is shared. See dbLabConfig above.
 syncDatabase(dbLabConfig, "labconfig");
 syncDatabase(dbProcedures, "procedures");
@@ -286,6 +291,7 @@ module.exports = {
   closeDatabases,
   // Environment + resolved sync target (read-only reporting for the System screens).
   HMS_ENV,
+  DB_DIR: appDataPath,          // folder holding the local databases (the patient search snapshot is kept beside them)
   COUCH_DB_URI,
   SYNC_ENABLED,
   dbAdmin,
@@ -308,6 +314,8 @@ module.exports = {
   dbVisitCategories,
   dbLabTests,
   dbLabConfig,
+  dbLabFiles,
+  dbReportOutbox,
   dbProcedures,
   dbLocations,
   dbClosings,

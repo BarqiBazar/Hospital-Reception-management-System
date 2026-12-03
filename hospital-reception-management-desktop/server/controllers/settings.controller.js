@@ -260,7 +260,8 @@ const updatePrintSettings = async (req, res) => {
     if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
       return res.status(403).json({ message: "Not allowed to edit print settings." });
     }
-    const { receiptFooter, receiptHeaderLine, slipLogos, invoiceFooter, slipFooter, emergencyText, signatureLabel, printPolicy, reportBaseUrl, labReceiptQr } = req.body;
+    const { receiptFooter, receiptHeaderLine, slipLogos, invoiceFooter, slipFooter, emergencyText, signatureLabel, printPolicy, reportBaseUrl, labReceiptQr, allowPayLater } = req.body;
+    if (allowPayLater !== undefined && typeof allowPayLater !== "boolean") return res.status(400).json({ message: "Pay later must be on or off." });
     const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
 
     // The laboratory receipt's QR: which code it holds, and the web address inside the report code. Patients' private
@@ -294,6 +295,7 @@ const updatePrintSettings = async (req, res) => {
       if (signatureLabel !== undefined) doc.signatureLabel = clip(signatureLabel);
       if (reportAddress !== undefined) doc.reportBaseUrl = reportAddress;
       if (labQr !== undefined) doc.labReceiptQr = labQr;
+      if (allowPayLater !== undefined) doc.allowPayLater = allowPayLater;
       // Central per-desk SLIP FORMAT policy: which output every desk type prints its slip on —
       // "thermal" (80mm raw/HTML, the default), "a5" or "a4" (silent page print). Values are clamped
       // to the whitelist so a bad client can never write an unprintable format; an absent policy

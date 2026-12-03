@@ -30,6 +30,7 @@ export const PatientForm = ({
   const [formData, setFormData] = useState({
     patientName: initialData?.name || "",
     patientPhone: initialData?.phone || null,
+    email: initialData?.email || "",
     fatherHusbandName: initialData?.fatherHusbandName || "",
     gender: initialData?.gender || "",
     age: initialData?.age ?? null,
@@ -79,6 +80,7 @@ export const PatientForm = ({
         setFormData({
           patientName: "",
           patientPhone: null,
+          email: "",
           fatherHusbandName: "",
           gender: "",
           age: null,
@@ -166,6 +168,23 @@ export const PatientForm = ({
               onChange={(e) => set({ patientPhone: e.target.value })}
               placeholder="e.g. 0300-1234567"
               required
+              className="w-full"
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <label htmlFor="newPatientEmail" className="font-semibold">
+              Email <span className="text-xs font-normal text-gray-500">(optional - the laboratory report link is sent here)</span>
+            </label>
+            <InputText
+              id="newPatientEmail"
+              name="email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              maxLength={120}
+              value={formData.email || ""}
+              onChange={(e) => set({ email: e.target.value })}
+              placeholder="e.g. name@example.com"
               className="w-full"
             />
           </div>

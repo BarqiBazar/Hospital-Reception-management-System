@@ -19,7 +19,7 @@ const code = (req) => {
   return req.params.code;
 };
 
-const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests, attributes, label, reportSettings, catalogue, audit, shared, defaults }) => {
+const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests, attributes, label, reportSettings, catalogue, audit, shared, defaults, portal, portalSettings }) => {
   const router = express.Router();
   const view = requirePermission("lms.config.view");
   const manage = requirePermission("lms.config.manage");
@@ -104,6 +104,21 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
   // Label settings
   router.get("/label", view, asyncHandler(async (req, res) => res.status(200).json({ label: await label.get(req.lm.hospitalId) })));
   router.put("/label", manage, asyncHandler(async (req, res) => res.status(200).json({ label: await label.save({ ...ctx(req), body: bodyOf(req) }) })));
+
+  // Patient report e-mail (report service address, key, mailbox) and the outbox state. The key is never sent back: only whether one exists and its last 4 characters.
+  if (portalSettings) {
+    const portalAdmin = requirePermission("lms.config.portal");
+    const portalView = async () => ({ settings: portalSettings.view(), outbox: portal ? await portal.overview() : { queued: 0, uploading: 0, failed: [] } });
+    router.get("/portal", portalAdmin, asyncHandler(async (req, res) => res.status(200).json(await portalView())));
+    router.put("/portal", portalAdmin, asyncHandler(async (req, res) => {
+      const b = bodyOf(req);
+      portalSettings.save({ apiBase: b.apiBase, mailbox: b.mailbox, apiKey: b.apiKey });
+      if (audit) { try { await audit.record({ hospitalId: req.lm.hospitalId, user: req.user, action: "portalSettings.update", detail: { apiBase: portalSettings.view().apiBase, mailbox: portalSettings.view().mailbox, keyChanged: typeof b.apiKey === "string" && !!b.apiKey.trim() } }); } catch (e) { /* the audit trail must not block */ } }
+      if (portal) await portal.retryFailed();                                           // a corrected key / address gives failed deliveries another chance
+      res.status(200).json(await portalView());
+    }));
+    router.post("/portal/retry-failed", portalAdmin, asyncHandler(async (req, res) => { const n = portal ? await portal.retryFailed() : 0; res.status(200).json({ retried: n, ...(await portalView()) }); }));
+  }
 
   // Report header/footer text (printed on report PDFs; empty until the Super Admin enters it)
   if (reportSettings) {

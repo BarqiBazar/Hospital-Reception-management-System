@@ -111,7 +111,7 @@ test("the report layout shows patient, test, parameters, units, ranges and the n
   });
   validate(out.buffer);
   const t = pdfText(out.buffer).join("\n");
-  for (const want of ["Test Hospital", "Test Lab", "Test Street", "LABORATORY REPORT", "Pat Ient", "P-000001", "40 years", "Male", "Lab TA", "Decimal", "9.00", "Negative", "x, y", "u", "male, 18-up y: 3 - 4", "H", "below the reference range", "not a diagnosis", "Test footer", "RPT-R-1001-1-1"]) assert.ok(t.includes(want), `missing: ${want}`);
+  for (const want of ["Test Hospital", "Test Lab", "Test Street", "LABORATORY REPORT", "Pat Ient", "P-000001", "40 years", "Male", "Lab TA", "Decimal", "9.00", "Negative", "x, y", "u", "male, 18-up y: 3 - 4", "H", "below the reference range", "not a diagnosis", "Powered by DoonKhav Technologies - 0316-9284259 - doonkhav.com", "RPT-R-1001-1-1"]) assert.ok(t.includes(want), `missing: ${want}`);
   // The "Order and sample" block and the approval / entry footer details are no longer printed (they stay in the database).
   for (const gone of ["Order and sample", "Order no", "Token", "7 (Laboratory)", "L-261112-0001", "Sample", "Collected", "Received", "Manual approval completed", "Result entered", "Tech One", "not a signature", "2026-11-12", "UTC"]) assert.ok(!t.includes(gone), `must not be printed: ${gone}`);
   assert.ok(!t.split("RPT-R-1001-1-1").join("").includes("R-1001"), "the order number is only inside the report number");

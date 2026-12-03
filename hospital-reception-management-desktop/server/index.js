@@ -196,13 +196,12 @@ async function warmViews() {
       db.dbTransactions.query('transactions/byPatientTypeDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/byPatient', { limit: 1, reduce: false }),
       db.dbPatients.query('patients/byPatientRef', { limit: 1, reduce: false }),
-      db.dbPatients.query('patients/search', { limit: 1, reduce: false }),
-      db.dbPatients.query('patients/byPhoneDigits', { limit: 1, reduce: false }),
+      // patients/search, patients/byPhoneDigits and patients/byCreatedAt are NOT warmed any more: name / phone /
+      // card / date lookups run on the in-memory patient search list (utils/patientSearchIndex.js). Building
+      // those three views at 80 lakh patients took hours and starved the whole server while it did.
       // Fee creation resolves the patient snapshot through THIS view on every single registration —
       // measured cold at 30k patients: ~50 SECONDS to build. A desk must never be the one to pay it.
       db.dbPatients.query('patients/byUserIdAndId', { limit: 1, reduce: false }),
-      // Date-filtered patient lists ("today", ranges) — built here, not on the first filter click.
-      db.dbPatients.query('patients/byCreatedAt', { limit: 1, reduce: false }),
       // Refund headroom + refund reporting; queried on every refund and by the financial reports.
       db.dbRefund && db.dbRefund.query('refunds/byAdminAndDate', { limit: 1, reduce: false }),
       db.dbRefund && db.dbRefund.query('refunds/byAdminAndTransaction', { limit: 1, reduce: false }),
@@ -210,10 +209,21 @@ async function warmViews() {
       db.dbClaims && db.dbClaims.query('claims/byTransaction', { limit: 1, reduce: false }),
       db.dbAudit && db.dbAudit.query('audit/byAdminAndDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/facets', { limit: 1, reduce: false }),
+      // Saving a visit looks the patient's recent visits up first (duplicate guard); the lists reception and the lab open use these too.
+      db.dbTransactions.query('transactions/byPatient', { limit: 1, reduce: false }),
+      db.dbTransactions.query('transactions/listByDate', { limit: 1, reduce: false }),
+      db.dbTransactions.query('transactions/byCategoryDate', { limit: 1, reduce: false }),
       db.dbLedger && db.dbLedger.query('ledger/byStaff', { limit: 1 }),
       db.dbStaff.query('staff/byAdminId', { limit: 1, reduce: false }),
+      // Laboratory lists and their searches (Orders, Samples, Reports): the first search of the day must not be the one that builds them.
+      ...(db.dbLabTests ? ['ordersByTime', 'ordersByPatientRef', 'ordersByOrderNumber', 'samplesByTime', 'samplesByPatientRef', 'samplesByStatus', 'resultsByStatus', 'reportsByTime', 'auditByTime', 'configByType']
+        .map((v) => db.dbLabTests.query(`lms/${v}`, { limit: 0 })) : []),
+      // The patient-ID lists behind the Orders / Samples ID search (built once, then kept up to date).
+      (() => { try { return require('./lm').getServices()?.store?.warmPatientRefs?.(); } catch (e) { return null; } })(),
     ].filter(Boolean));
     console.log(`[Warm] heavy views warmed in ${((Date.now() - t) / 1000).toFixed(1)}s`);
+    // The laboratory dashboard's first figures (cached until the next laboratory write), so the first screen load is not the slow one.
+    try { const lm = require('./lm').getServices(); if (lm && lm.dashboard) for (const h of await lm.hospitalIds()) await lm.dashboard.overview({ hospitalId: h, admin: false }); console.log('[Warm] laboratory dashboard ready'); } catch (e) { console.error('[Warm] dashboard warm-up failed (non-fatal):', e && e.message); }
   } catch (e) {
     console.error('[Warm] view warm-up failed (non-fatal):', e.message);
   }
@@ -298,6 +308,14 @@ async function startServer() {
         console.log(`Server is running on http://localhost:${PORT}`);
         // Post-start hardening/ops: warn about default credentials.
         try { security.runStartupAudit(); } catch (e) { console.error('Startup audit failed:', e.message); }
+        // Patient search list: built once in the background (small pages, the server keeps answering), saved to disk,
+        // and kept current from the change feed. Until it is ready, searches answer "being prepared" (HTTP 503).
+        try {
+          const db = requireFromBase('./db/config');
+          const { PatientSearchIndex, enable } = requireFromBase('./utils/patientSearchIndex');
+          const idx = enable(new PatientSearchIndex({ db: db.dbPatients, file: path.join(db.DB_DIR, 'patient-search.idx') }));
+          setImmediate(() => { idx.start(); });
+        } catch (e) { console.error('[PatientIndex] could not start (non-fatal):', e.message); }
         // Warm the heavy indexes in the background so the first dashboard/list/report is instant.
         setImmediate(() => { warmViews(); });
         // Automatic scheduled local backups are DISABLED — the admin downloads a backup on demand

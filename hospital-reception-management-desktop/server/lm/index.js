@@ -26,6 +26,10 @@ const { createRegistrationCatalogue, buildTokenStatus, pathOf, findInactive } = 
 const { createResultService } = require("./results/resultService");
 const { createReportConfigService } = require("./config/reportConfig");
 const { createReportService } = require("./reports/reportService");
+const { createPortalSettings } = require("./portal/portalSettings");
+const { createOutbox } = require("./portal/outbox");
+const { createPortalWorker } = require("./portal/worker");
+const { createPortalService } = require("./portal/portalService");
 const { createReportLinks } = require("./reports/reportLinks");
 const { createDashboardService } = require("./dashboard/dashboardService");
 const { createRecoveryService } = require("./recovery/recoveryService");
@@ -58,7 +62,9 @@ const build = (injected) => {
   // The creating account (receptionist / Super Admin) is read from the HMS transaction itself (createdBy, createdByUser): the
   // LM module never opens the staff database.
   const orders = createOrderService({ store, recovery });
-  const fileStore = createFileStore({ dir: path.join(appDataBase, "lms-files") });
+  const fileStore = createFileStore({ dir: path.join(appDataBase, "lms-files"), mirrorDb: config.dbLabFiles, onError: logError });
+  // Copy report PDFs that are not in the synced `labfiles` database yet (existing reports, or an earlier failed copy). Background, best effort.
+  if (config.dbLabFiles) setTimeout(() => { fileStore.mirrorAll().then((r) => { if (r.copied) logInfo(`[LM Files] mirrored ${r.copied} of ${r.total} report file(s) to labfiles`); }).catch((e) => logError("[LM Files] backfill failed", e)); }, 15000).unref();
 
   // ---- laboratory configuration and samples (Phase 3) ----
   /** The HMS lab catalogue from Hospital Setup (settings.labTests): READ ONLY. Prices stay in HMS and are never stored by LM. */
@@ -171,16 +177,31 @@ const build = (injected) => {
     store, audit,
     hospitalNameOf: async (hospitalId) => { const r = await config.dbSettings.query("settings/byUserId", { key: hospitalId, include_docs: true }); return r.rows.length ? r.rows[0].doc.clinicName : ""; },
   });
+  // Patient report e-mail (report service): the outbox is a LOCAL database that is never replicated; the key lives in a private file.
+  const portalSettings = createPortalSettings({ file: path.join(appDataBase, "portal-settings.json") });
+  const outbox = config.dbReportOutbox ? createOutbox({ db: config.dbReportOutbox }) : null;
+  let portalRef = null;
+  const portalWorker = outbox ? createPortalWorker({
+    outbox, settings: portalSettings, logError,
+    readPdf: (job) => portalRef.readPdf(job), onResult: (job, data) => portalRef.onResult(job, data), onFailed: (job, msg) => portalRef.onFailed(job, msg),
+  }) : null;
   let backupRef;   // set below: a backup is requested (debounced) after each report is generated
   let backupTimer;
   const reports = createReportService({
     store, audit, orders, results, tests: testSvc, categories, templates, files: fileStore, settings: reportSettings, recovery,
+    onPublished: (a) => (portalRef ? portalRef.enqueuePublished(a) : null),
     onGenerated: () => {
       if (backupTimer) return;
       backupTimer = setTimeout(() => { backupTimer = null; Promise.resolve(backupRef && backupRef.runBackup()).catch((e) => logError("[LM] backup after report failed: ", e && e.message)); }, 15000);
       if (backupTimer.unref) backupTimer.unref();
     },
   });
+  if (outbox) {
+    portalRef = createPortalService({
+      outbox, worker: portalWorker, settings: portalSettings, reports, files: fileStore, audit, logError,
+    });      // the patient's e-mail address comes with the order (copied from the HMS transaction, like the father's name): this module never opens the patients database
+  }
+  const portal = portalRef;
   const reportLinks = createReportLinks({ store });       // the token in the QR code on a laboratory receipt
   const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, attributes, label, reportSettings, catalogue };
 
@@ -273,7 +294,7 @@ const build = (injected) => {
     return r;
   };
   configServices.shared = { status: sharedConfigStatus, migrate: migrateConfig };
-  return { sharedConfigStatus, migrateConfig, defaults, rawDatabases: { patient: config.dbLabTests, config: config.dbLabConfig }, notify, fetchTransaction, fetchPayment, inactiveBilledTests, attributePricing: (hospitalId) => attributes.pricingByHmsTest(hospitalId), registrationCatalogue, tokenStatus, store, audit, recovery, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, reportLinks, dashboard };
+  return { sharedConfigStatus, migrateConfig, defaults, rawDatabases: { patient: config.dbLabTests, config: config.dbLabConfig }, notify, fetchTransaction, fetchPayment, inactiveBilledTests, attributePricing: (hospitalId) => attributes.pricingByHmsTest(hospitalId), registrationCatalogue, tokenStatus, store, audit, recovery, orders, fileStore, backup, getSettings, fetchTransactions, hospitalIds, config: configServices, samples, results, reports, reportLinks, dashboard, portal, portalWorker, portalSettings };
 };
 
 const getServices = () => {
@@ -435,6 +456,8 @@ const startLm = () => {
   for (const t of [recFirst, recEvery, pruneEvery]) { if (t.unref) t.unref(); timers.push(t); }
   const scheduler = startBackupScheduler({ service: s.backup, getSettings: s.getSettings, logInfo, logError });
   timers.push({ unref() {}, stop: scheduler.stop });
+  // Patient report e-mail: the outbox worker (every 60 s, and right after a report is published). Does nothing until the service is set up.
+  if (s.portalWorker) { s.portalWorker.start().catch((e) => logError("[LM] report outbox could not start: ", e && e.message)); timers.push({ unref() {}, stop: () => s.portalWorker.stop() }); }
   logInfo("[LM] module started (order catch-up every 10 minutes; LM backups scheduled).");
 };
 

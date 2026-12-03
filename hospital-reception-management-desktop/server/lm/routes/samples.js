@@ -39,11 +39,15 @@ const addSampleRoutes = (router, { samples }) => {
   router.get("/samples", requirePermission("lms.samples.view"), asyncHandler(async (req, res) => {
     const { status, patientRef, orderNumber } = req.query;
     if (status !== undefined && status !== "" && status !== "all" && !["collected", "received", "processing", "completed", "rejected"].includes(String(status))) throw new LmError("LMS_BAD_QUERY", "Unknown status filter", 400);
-    res.status(200).json({ samples: await samples.list({
+    const unfiltered = !patientRef && !orderNumber && !(status && status !== "all");
+    const rows = await samples.list({
       hospitalId: req.lm.hospitalId, status: status && status !== "all" ? String(status) : undefined,
       patientRef: typeof patientRef === "string" ? patientRef.slice(0, 60) : undefined, orderNumber: typeof orderNumber === "string" ? orderNumber.slice(0, 60) : undefined,
-      limit: intIn(req.query.limit, 1, 200, 50), skip: intIn(req.query.skip, 0, 100000, 0),
-    }) });
+      limit: intIn(req.query.limit, 1, 200, 50), skip: intIn(req.query.skip, 0, 5000000, 0),
+    });
+    // `total`: all samples when nothing is filtered, or how many samples match a patient ID search.
+    const total = rows.total !== undefined ? rows.total : unfiltered && typeof samples.total === "function" ? await Promise.resolve(samples.total()).catch(() => undefined) : undefined;
+    res.status(200).json({ ...(total !== undefined ? { total } : {}), samples: rows });
   }));
 
   // Scan box: the barcode value is the sample id. (Before "/samples/:id" so "by-barcode" is not read as an id.)

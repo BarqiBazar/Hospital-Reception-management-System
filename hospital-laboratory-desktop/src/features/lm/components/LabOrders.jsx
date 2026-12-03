@@ -10,6 +10,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { lmApi, errorText } from "../api/lmApi";
 import { OrderDetailDialog } from "./OrderDetailDialog";
+import { classifyQuery, knownTotal } from "../utils/lmSearch";
 import { PaymentTag } from "./PaymentSummary";
 import { pkr } from "../utils/priceListHelpers";
 import { orderedByName, orderedByRole, accountCodeOf, orderedByTitle } from "../utils/orderedBy";
@@ -37,6 +38,9 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
   const [search, setSearch] = useState(params.get("q") || "");
   const [status, setStatus] = useState(STATUS_OPTIONS.some((o) => o.value !== "all" && o.value === params.get("status")) ? params.get("status") : "all");
   const [error, setError] = useState("");
+  const [total, setTotal] = useState(undefined);        // all orders (only known for the unfiltered list)
+  const [first, setFirst] = useState(0);                 // paging as in Patients: the server returns only the rows of the page on screen
+  const [rowsPerPage, setRowsPerPage] = useState(10);
   const [openTx, setOpenTx] = useState(null);
 
   const load = useCallback(async () => {
@@ -45,16 +49,18 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
     try {
       const q = search.trim();
       // "P-000123" is a patient id; anything else is treated as an HMS order (receipt) number.
-      const filters = { status: ["received", "in_progress", "cancelled"].includes(status) ? status : undefined, limit: 100 };
-      if (q) { if (/^P-/i.test(q)) filters.patientRef = q.toUpperCase(); else filters.orderNumber = q; }
-      setOrders(await lmApi.listOrders(filters));
+      const filters = { status: ["received", "in_progress", "cancelled"].includes(status) ? status : undefined, limit: rowsPerPage, skip: first };
+      const found = classifyQuery(q);                // an order number, or else a patient ID
+      if (found) { if (found.kind === "patient") filters.patientRef = found.value; else filters.orderNumber = found.value; }
+      const rows = await lmApi.listOrders(filters);
+      setOrders(rows); setTotal(rows.total);
     } catch (e) {
       setOrders([]);
       setError(errorText(e, "Could not load laboratory orders."));
     } finally {
       setLoading(false);
     }
-  }, [search, status]);
+  }, [search, status, first, rowsPerPage]);
 
   useEffect(() => { load(); }, [load]);
   useLiveRefresh(["lm-reports", "transactions"], load);      // a new bill from reception, or any sample / result / report change, shows by itself
@@ -100,21 +106,22 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
     );
   };
 
-  const rows = useMemo(() => withSerial(orders), [orders]);
+  const rows = useMemo(() => orders.map((o, i) => ({ ...o, _sn: first + i + 1 })), [orders, first]);
   const header = (
-    <LabTableHeader title="Laboratory Orders" subtitle="Orders billed in HMS and received by the laboratory. Click an order to see its tests and register samples." count={orders.length} countLabel="Orders"
+    <LabTableHeader title="Laboratory Orders" subtitle="Orders billed in HMS and received by the laboratory. Click an order to see its tests and register samples." count={total ?? (first + orders.length)} countLabel="Orders"
       actions={<>
         {canSync && <Button icon="pi pi-sync" label="Sync from HMS" size="small" severity="secondary" outlined onClick={sync} loading={loading} tooltip="Re-check the last 7 days of laboratory fees" />}
         <RefreshButton onClick={load} loading={loading} />
-        <DebouncedSearch onSearch={setSearch} initialValue={search} placeholder="Search order number or patient ID (P-…)" minWidth="19rem" />
+        <DebouncedSearch onSearch={(v) => { setFirst(0); setSearch(v); }} initialValue={search} placeholder="Search by order number or patient ID" minWidth="19rem" />
       </>}
-      filters={<Dropdown value={status} options={STATUS_OPTIONS} onChange={(e) => setStatus(e.value ?? "")} placeholder="All orders" aria-label="Filter by status" style={{ minWidth: "12rem" }} />} />
+      filters={<Dropdown value={status} options={STATUS_OPTIONS} onChange={(e) => { setFirst(0); setStatus(e.value ?? ""); }} placeholder="All orders" aria-label="Filter by status" style={{ minWidth: "12rem" }} />} />
   );
 
   return (
     <div className="card">
       {error && <div className="p-3 m-3 rounded bg-red-50 text-red-700 text-sm">{error}</div>}
-      <DataTable value={rows} header={header} loading={loading} emptyMessage="No laboratory orders yet." dataKey="_id" selectionMode="single" onRowClick={(e) => setOpenTx(e.data.hmsTransactionId)} {...TABLE_PROPS}>
+      <DataTable value={rows} header={header} loading={loading} emptyMessage="No laboratory orders found." dataKey="_id" selectionMode="single" onRowClick={(e) => setOpenTx(e.data.hmsTransactionId)} {...TABLE_PROPS}
+        lazy first={first} rows={rowsPerPage} totalRecords={knownTotal(total, first, orders.length, rowsPerPage)} onPage={(e) => { setFirst(e.first); setRowsPerPage(e.rows); }}>
         <Column field="_sn" header="S. No" />
         <Column header="Order No." body={(o) => <span className="font-mono whitespace-nowrap">{o.hmsOrderNumber || "-"}</span>} />
         <Column header="Token" body={(o) => o.hmsTokenNumber ?? "-"} />

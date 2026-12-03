@@ -8,9 +8,10 @@
 /** @param {(hospitalId:string)=>Promise<Array<{id:string,name:string,price:number}>>} fetchCatalogue */
 const { LmError } = require("../common/errors");
 const { sumPrices } = require("./fieldPriceSplit");
+const { withoutCommentPrices } = require("./common");
 
 const MAX_PRICE = 10000000;
-const hasFieldPrices = (t) => !!t.fieldPrices && typeof t.fieldPrices === "object" && Object.keys(t.fieldPrices).length > 0;
+const hasFieldPrices = (t) => !!t.fieldPrices && typeof t.fieldPrices === "object" && Object.keys(withoutCommentPrices(t.fieldPrices)).length > 0;
 
 /** Shared price check. A price of exactly 0 needs the caller to say so explicitly (`confirmZero: true`). */
 const checkPrice = (price, confirmZero) => {

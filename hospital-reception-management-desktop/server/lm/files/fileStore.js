@@ -14,9 +14,40 @@ const ID_RE = /^[a-f0-9]{32}$/;
 
 const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 
-const createFileStore = ({ dir }) => {
+const MIRROR_PREFIX = "lmsfile:";
+
+/**
+ * @param {object} opts
+ * @param {string} opts.dir        private folder (the authoritative copy).
+ * @param {object} [opts.mirrorDb] optional PouchDB (`labfiles`, replicated to CouchDB). Every stored file is also written there
+ *                                 as one document `lmsfile:<id>` with the bytes as an attachment, so the report PDFs can later be
+ *                                 served online. Mirroring is best effort and never blocks or fails the local write.
+ * @param {function} [opts.onError] called with (message, error) when a mirror write fails.
+ */
+const createFileStore = ({ dir, mirrorDb, onError }) => {
   if (!dir) throw new Error("fileStore needs a directory");
   const ensure = () => fs.mkdirSync(dir, { recursive: true });
+
+  /** Idempotent: writes the mirror document only when it does not exist yet. Never throws. */
+  const mirror = async (id, buffer) => {
+    if (!mirrorDb) return false;
+    try {
+      try { await mirrorDb.get(MIRROR_PREFIX + id, { _id: 1 }); return false; } catch (e) { if (!e || e.status !== 404) throw e; }
+      await mirrorDb.put({
+        _id: MIRROR_PREFIX + id,
+        type: "lms_file",
+        sha256: sha256(buffer),
+        bytes: buffer.length,
+        createdAt: new Date().toISOString(),
+        _attachments: { "file.pdf": { content_type: "application/pdf", data: buffer } },
+      });
+      return true;
+    } catch (e) {
+      if (e && e.status === 409) return false;        // another run wrote it first
+      if (onError) onError(`[LM Files] could not mirror ${id} to the database`, e);
+      return false;
+    }
+  };
 
   const absolutePath = (id) => {
     if (typeof id !== "string" || !ID_RE.test(id)) throw new LmError("LMS_FILE_ID", "Invalid file id", 400);
@@ -31,6 +62,7 @@ const createFileStore = ({ dir }) => {
     const tmp = `${target}.tmp`;
     fs.writeFileSync(tmp, buffer, { flag: "wx" });
     fs.renameSync(tmp, target);
+    mirror(id, buffer);                               // fire and forget; failures are logged and picked up by the next backfill
     return { id, sha256: sha256(buffer), bytes: buffer.length };
   };
 
@@ -60,13 +92,26 @@ const createFileStore = ({ dir }) => {
     const tmp = `${target}.tmp`;
     fs.writeFileSync(tmp, buffer);
     fs.renameSync(tmp, target);
+    mirror(id, buffer);
     return true;
+  };
+
+  /** Copies every local file that has no mirror document yet (existing reports, or earlier failed mirrors). Returns { copied, total }. */
+  const mirrorAll = async () => {
+    const files = list();
+    let copied = 0;
+    if (!mirrorDb) return { copied, total: files.length };
+    for (const f of files) {
+      let buf; try { buf = fs.readFileSync(absolutePath(f.id)); } catch (e) { continue; }
+      if (await mirror(f.id, buf)) copied += 1;
+    }
+    return { copied, total: files.length };
   };
 
   /** Compensation only: remove a file THIS operation just wrote and that no document references. */
   const discard = (id) => { try { fs.unlinkSync(absolutePath(id)); return true; } catch (e) { if (e.code === "ENOENT") return false; throw e; } };
 
-  return { dir, put, read, has, list, restore, discard, absolutePath };
+  return { dir, put, read, has, list, restore, discard, absolutePath, mirrorAll };
 };
 
-module.exports = { createFileStore, sha256, ID_RE };
+module.exports = { createFileStore, sha256, ID_RE, MIRROR_PREFIX };

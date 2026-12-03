@@ -65,6 +65,7 @@ const snapshotOf = (tx) => ({
   fatherHusbandName: String(tx.patient_father || "").slice(0, 200),
   age: tx.patient_age === undefined ? null : tx.patient_age,
   gender: String(tx.patient_gender || "").slice(0, 20),
+  ...(tx.patient_email ? { email: String(tx.patient_email).slice(0, 120) } : {}),      // optional: where the report link is e-mailed
 });
 
 /** Everything that matters to the laboratory, hashed, so "did anything change?" is one comparison. */
@@ -316,9 +317,14 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date(), lo
       rows = await store.query("ordersByCreator", {
         startkey: [hospitalId, String(orderedBy), {}], endkey: [hospitalId, String(orderedBy)], descending: true, include_docs: true, limit: lim, skip: sk,
       });
+    } else if (patientRef && typeof store.searchByPatientRef === "function" && !status) {
+      // The patient ID may be typed in part ("BEU-0800" finds THQ-KH-BEU-0800): every order whose patient ID contains it.
+      const found = await store.searchByPatientRef("ordersByPatientRef", hospitalId, patientRef, { limit: lim, skip: sk, filter: orderedBy ? (d) => !!(d.orderedBy && d.orderedBy.accountId === String(orderedBy)) : null });
+      const out = found.docs; out.total = found.total; out.more = found.more;
+      return out;
     } else if (patientRef) {
       rows = await store.query("ordersByPatientRef", {
-        startkey: [hospitalId, String(patientRef), {}], endkey: [hospitalId, String(patientRef)], descending: true, include_docs: true, limit: lim, skip: sk,
+        startkey: [hospitalId, `${String(patientRef)}￰`, {}], endkey: [hospitalId, String(patientRef)], descending: true, include_docs: true, limit: lim, skip: sk,
       });
     } else {
       rows = await store.query("ordersByTime", {
@@ -336,7 +342,26 @@ const createOrderService = ({ store, recovery = NOOP, now = () => new Date(), lo
     return doc;
   };
 
-  return { syncFromTransaction, syncSafe, reconcile, list, get, backfillOrderedBy };
+  /** Orders that carry this token number (any desk, any month), newest first; `by` limits them to one account's own orders. */
+  const byToken = async ({ hospitalId, token, by }) => {
+    if (typeof store.searchByPatientRef !== "function") return [];
+    const found = await store.searchByPatientRef("ordersByToken", hospitalId, String(token), { limit: 500, skip: 0, exact: true, filter: by ? (d) => !!(d.orderedBy && d.orderedBy.accountId === String(by)) : null });
+    return found.docs.slice().sort((a, b) => String(b.orderedAt || "").localeCompare(String(a.orderedAt || "")));
+  };
+
+  /** How many orders one account created (a receptionist's own list), from the index keys; kept for a few seconds. */
+  const ownCounts = new Map();
+  const totalFor = async (hospitalId, accountId) => {
+    if (typeof store.countByRef === "function") return store.countByRef("ordersByCreator", hospitalId, String(accountId));     // in-memory list, always up to date
+    const k = `${hospitalId}|${accountId}`; const hit = ownCounts.get(k);
+    if (hit && Date.now() - hit.at < 15000) return hit.n;
+    const rows = await store.query("ordersByCreator", { startkey: [hospitalId, String(accountId)], endkey: [hospitalId, String(accountId), {}] });
+    ownCounts.set(k, { at: Date.now(), n: rows.length }); return rows.length;
+  };
+
+  /** All orders in the laboratory (for the unfiltered list's "N of TOTAL"). */
+  const total = () => store.viewTotal("ordersByTime");
+  return { syncFromTransaction, syncSafe, reconcile, list, byToken, total, totalFor, get, backfillOrderedBy };
 };
 
 module.exports = { createOrderService, isLabTransaction, orderIdFor, fingerprintOf, buildOrder, deskIdOf, orderedByOf, accountCodeOf, STATUS, ORDER_PREFIX };

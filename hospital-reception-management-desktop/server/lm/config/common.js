@@ -46,6 +46,14 @@ const num = (value, field) => {
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+/**
+ * The free-text "Comments" template field is never priced and never ordered: it belongs to every test, the technician may fill it in at
+ * result time, and it is always part of the result form. Matched by field code (or label) so a renamed label still counts.
+ */
+const isCommentField = (code, label) => /^comments?$/i.test(String(code || "").trim()) || /^comments?$/i.test(String(label || "").trim());
+/** A { code: PKR } price map without the Comments field. */
+const withoutCommentPrices = (prices) => Object.fromEntries(Object.entries(prices || {}).filter(([k]) => !isCommentField(k)));
+
 const MAX_PRICE = 10000000;
 /** A price entered by the Super Admin (PKR): a number from 0 to 10,000,000, rounded to two decimals. */
 const money = (value, field) => {
@@ -69,4 +77,4 @@ const touch = (doc, { nowIso, user }) => {
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-module.exports = { CODE_RE, MAX_PRICE, bad, normalizeCode, str, bool, int, num, money, isObj, head, touch, sameJson };
+module.exports = { isCommentField, withoutCommentPrices, CODE_RE, MAX_PRICE, bad, normalizeCode, str, bool, int, num, money, isObj, head, touch, sameJson };

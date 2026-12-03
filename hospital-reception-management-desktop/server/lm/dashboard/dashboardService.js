@@ -37,7 +37,75 @@ const dayKey = (d) => {
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
 };
 
+const HEAVY_CACHE_MS = 10 * 60 * 1000;   // a laboratory change clears the cache at once (below); this only bounds how long an unchanged figure is reused
+
 const createDashboardService = ({ store, reports, backup, recovery, results, now = () => new Date() }) => {
+  // Cache of the two big reads (shared by concurrent callers), keyed by hospital and range. A failure is never cached.
+  const heavy = new Map();
+  // Any real laboratory write (order, sample, result, report...) or an audit entry the figures count makes the cache stale; a login does not.
+  let stamp = 0;
+  // After a change, rebuild the figures in the background a few seconds later, so the next person to open the dashboard does not wait.
+  const seen = new Set(); let timer = null; let refreshing = false;
+  const refreshSoon = () => {
+    if (timer || !seen.size) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      if (refreshing) return;
+      refreshing = true;
+      try { for (const h of [...seen]) await overviewRef({ hospitalId: h, admin: false }); } catch (e) { /* best effort */ } finally { refreshing = false; }
+    }, 4000);
+    if (timer.unref) timer.unref();
+  };
+  let overviewRef = async () => null;
+
+  // ---- the audit trail and the order times, read ONCE and then kept current from the writes themselves ----
+  // (Re-reading ~20,000 documents on every load was the slow part.) State per hospital: everything since `from`.
+  const live = { audit: new Map(), orders: new Map() };
+  const lightAudit = (d) => ({ id: d._id, at: d.at, action: d.action, actor: d.actor ? { id: d.actor.id, name: d.actor.name, role: d.actor.role } : null });
+  const lightOrder = (d) => ({ id: d._id, orderedAt: d.orderedAt || d.lmsCreatedAt || "", cancelled: d.status === "cancelled" });
+  if (store && typeof store.onWrite === "function") {
+    store.onWrite((d) => {
+      if (!d || !d.hospitalId) return;
+      if (d.type === "lms_audit" && ACTIVITY[d.action] && d.at) {
+        const st = live.audit.get(d.hospitalId);
+        if (st) { if (st.loading) st.pending.push(d); else st.map.set(d._id, lightAudit(d)); }
+      } else if (d.type === "lms_order") {
+        const st = live.orders.get(d.hospitalId);
+        if (st) { if (st.loading) st.pending.push(d); else st.map.set(d._id, lightOrder(d)); }
+      }
+    });
+  }
+  /** Make sure the state covers `since`; returns it. Loads from the database only the first time (or when a longer range is asked). */
+  const ensureLive = async (kind, hospitalId, since, loader) => {
+    let st = live[kind].get(hospitalId);
+    if (st && st.loading) await st.loading;
+    st = live[kind].get(hospitalId);
+    if (st && st.from <= since.toISOString()) return st;
+    const next = { from: since.toISOString(), map: new Map(), pending: [], truncated: false, loading: null };
+    live[kind].set(hospitalId, next);
+    next.loading = (async () => {
+      const r = await loader(since, new Date(now().getTime() + 1000));
+      next.truncated = r.truncated;
+      for (const x of r.items) next.map.set(x.id, x);
+      for (const d of next.pending) next.map.set(d._id, kind === "audit" ? (ACTIVITY[d.action] ? lightAudit(d) : null) : lightOrder(d));
+      for (const [k, v] of [...next.map]) if (!v) next.map.delete(k);
+      next.pending = [];
+    })();
+    try { await next.loading; } catch (e) { live[kind].delete(hospitalId); throw e; } finally { next.loading = null; }
+    return next;
+  };
+  const prune = (st, since) => { if (st.map.size > 60000) for (const [k, v] of st.map) if ((v.at || v.orderedAt || "") < since) st.map.delete(k); };
+  if (store && typeof store.onWrite === "function") store.onWrite((d) => { if (d && (d.type === "lms_audit" ? ACTIVITY[d.action] : d.type !== "lms_event")) { stamp += 1; refreshSoon(); } });
+  const cached = (key, load) => {
+    const ver = typeof store.onWrite === "function" ? stamp : Math.random();
+    const hit = heavy.get(key);
+    if (hit && hit.ver === ver && Date.now() - hit.at < HEAVY_CACHE_MS) return hit.p;
+    const p = load();
+    heavy.set(key, { at: Date.now(), ver, p });
+    p.catch(() => { if (heavy.get(key) && heavy.get(key).p === p) heavy.delete(key); });
+    if (heavy.size > 50) for (const k of heavy.keys()) { if (Date.now() - heavy.get(k).at >= HEAVY_CACHE_MS) heavy.delete(k); }
+    return p;
+  };
   const countRange = async (view, hospitalId, status) => {
     const rows = await store.query(view, { startkey: [hospitalId, status], endkey: [hospitalId, status, {}], limit: MAX_QUEUE_ROWS });
     return rows.length;
@@ -110,6 +178,19 @@ const createDashboardService = ({ store, reports, backup, recovery, results, now
     return rows.map((r) => r.doc).filter((d) => d && d.status !== "cancelled");
   };
 
+  const liveActivity = async (hospitalId, since, until) => {
+    const st = await ensureLive("audit", hospitalId, since, async (s, u) => { const r = await activity(hospitalId, s, u); return { truncated: r.truncated, items: r.docs.filter((d) => ACTIVITY[d.action]).map(lightAudit) }; });
+    prune(st, since.toISOString());
+    const a = since.toISOString(); const z = until.toISOString();
+    return { docs: [...st.map.values()].filter((e) => e.at >= a && e.at <= z), truncated: st.truncated };
+  };
+  const liveOrders = async (hospitalId, since, until) => {
+    const st = await ensureLive("orders", hospitalId, since, async (s, u) => { const r = await ordersSince(hospitalId, s, u); return { truncated: false, items: r.map(lightOrder) }; });
+    prune(st, since.toISOString());
+    const a = since.toISOString(); const z = until.toISOString();
+    return [...st.map.values()].filter((o) => !o.cancelled && o.orderedAt >= a && o.orderedAt <= z);
+  };
+
   const configHealth = async (hospitalId) => {
     const out = {};
     for (const [type, key] of [["lms_test", "tests"], ["lms_category", "categories"], ["lms_template", "templates"], ["lms_sample_type", "sampleTypes"]]) {
@@ -125,6 +206,7 @@ const createDashboardService = ({ store, reports, backup, recovery, results, now
    * @param {{hospitalId:string, admin?:boolean}} p  `admin: true` adds the Super Admin sections.
    */
   const overview = async ({ hospitalId, admin = false }) => {
+    seen.add(hospitalId);
     const at = now();
     const todayStart = startOfDay(at);
     const weekStart = new Date(todayStart.getTime() - 6 * DAY_MS);
@@ -133,8 +215,8 @@ const createDashboardService = ({ store, reports, backup, recovery, results, now
     const farthest = admin ? new Date(Math.min(monthStart.getTime(), seriesStart.getTime())) : weekStart;
     const upper = new Date(at.getTime() + 1000);
 
-    const [q, act, orders, latest] = await Promise.all([queues(hospitalId), activity(hospitalId, farthest, upper), ordersSince(hospitalId, farthest, upper), latestOrders(hospitalId)]);
-    q.work = await work(hospitalId, latest);
+    const [q, act, orders, latest] = await Promise.all([cached(`q|${hospitalId}`, () => queues(hospitalId)), liveActivity(hospitalId, farthest, upper), liveOrders(hospitalId, farthest, upper), latestOrders(hospitalId)]);
+    q.work = await cached(`w|${hospitalId}`, () => work(hospitalId, latest));
 
     const periods = { today: zero(), last7Days: zero(), last30Days: zero() };
     const series = new Map();
@@ -202,6 +284,7 @@ const createDashboardService = ({ store, reports, backup, recovery, results, now
     };
   };
 
+  overviewRef = overview;
   return { overview };
 };
 

@@ -234,6 +234,7 @@ const createTransaction = async (req, res) => {
       patientSnapshot = {
         patient_name: p?.name || "Unknown",
         patient_phone: p?.phone || "",
+        patient_email: p?.email || "",                       // optional; the laboratory reads it to send the report link
         patient_ref: p?.patient_id || "",
         patient_cnic: p?.cnic || "",
         patient_father: p?.fatherHusbandName || "",
@@ -299,6 +300,10 @@ const createTransaction = async (req, res) => {
     if (category?.code === "laboratory") {
       received = balance.parseAmountPaid(amountPaid, settlement.collected);
       if (received.error) return res.status(400).json({ message: received.error, code: "INVALID_AMOUNT_PAID" });
+      // The administrator can switch "Pay later" off for the desks (default: on). Then the full amount must be received.
+      if (received.partial && (sResp.rows.length ? sResp.rows[0].doc : {}).allowPayLater === false) {
+        return res.status(400).json({ message: "Pay later is switched off. The full amount must be received.", code: "PAY_LATER_DISABLED" });
+      }
       // The claim ledger refunds an inactive-card patient on the understanding that they paid.
       if (received.partial && recovery > 0) {
         return res.status(400).json({ message: "An inactive Health Card visit must be paid in full.", code: "PART_PAYMENT_NOT_ALLOWED" });
@@ -627,15 +632,25 @@ const searchTransactions = async (adminId, filter) => {
   // this turns "find every visit by Ahmed" into a handful of tiny key-range reads.
   const terms = q.split(/\s+/).filter(Boolean);
   const seek = [...terms].sort((a, b) => b.length - a.length)[0];
-  const pResp = await dbPatients.query("patients/search", {
-    startkey: [adminId, seek],
-    endkey: [adminId, seek + "￿"],
-    reduce: false,
-    limit: 400,
-    include_docs: true,
-  });
+  let patientDocs;
+  const sIdx = require("../utils/patientSearchIndex").get();
+  if (sIdx) {
+    // In-memory search list. While it is still being built, only the receipt/order/token hits above are returned.
+    if (!sIdx.isReady()) return [...out.values()];
+    const ids = sIdx.search(adminId, terms.map((t) => t.toLowerCase()), 400).ids;
+    patientDocs = ids.length ? (await dbPatients.allDocs({ keys: ids, include_docs: true })).rows.map((r) => r.doc).filter(Boolean) : [];
+  } else {
+    const pResp = await dbPatients.query("patients/search", {
+      startkey: [adminId, seek],
+      endkey: [adminId, seek + "￿"],
+      reduce: false,
+      limit: 400,
+      include_docs: true,
+    });
+    patientDocs = pResp.rows.map((r) => r.doc).filter(Boolean);
+  }
   const refs = [...new Set(
-    pResp.rows.map((r) => r.doc).filter(Boolean)
+    patientDocs
       .filter((p) => {
         if (terms.length < 2) return true;
         const hay = [p.name, p.fatherHusbandName, p.patient_id, p.phone, p.cnic]

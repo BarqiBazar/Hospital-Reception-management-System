@@ -19,7 +19,7 @@ const ID_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 const bodyOf = (req) => (req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {});
 const str = (v, max = 100) => (typeof v === "string" ? v.slice(0, max) : undefined);
 
-const addReportRoutes = (router, { reports }) => {
+const addReportRoutes = (router, { reports, portal }) => {
   const worklist = requirePermission("lms.reports.worklist");
   const approve = requirePermission("lms.reports.approve");
   const enter = requirePermission("lms.results.enter");
@@ -48,7 +48,10 @@ const addReportRoutes = (router, { reports }) => {
   router.get("/reports/designs", worklist, asyncHandler(async (req, res) => res.status(200).json(await reports.designs(req.lm.hospitalId))));
   router.get("/reports/worklist", worklist, asyncHandler(async (req, res) => {
     const q = req.query;
-    res.status(200).json({ rows: await reports.worklist({ hospitalId: req.lm.hospitalId, stage: str(q.stage, 30), orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60) }) });
+    const rows = await reports.worklist({ hospitalId: req.lm.hospitalId, stage: str(q.stage, 30), orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), limit: Number(q.limit) || undefined, skip: Math.min(5000000, Math.max(0, Number(q.skip) || 0)) });
+    // `total` (all reports) only for the unfiltered Approved list; `scanned` / `more` let the screen page to the next block.
+    const total = str(q.stage, 30) === "approved_all" && !q.orderNumber && !q.patientRef && typeof reports.worklistTotal === "function" ? await Promise.resolve(reports.worklistTotal()).catch(() => undefined) : undefined;
+    res.status(200).json({ rows, scanned: rows.scanned, more: rows.more, ...(total !== undefined ? { total } : {}) });
   }));
 
   const R = "/orders/:id/lines/:lineNo/report";
@@ -59,15 +62,22 @@ const addReportRoutes = (router, { reports }) => {
   router.get(`${R}/preview`, worklist, asyncHandler(async (req, res) => sendPdf(res, await reports.preview({ ...base(req), design: str(req.query.design, 40) }), disposition(req))));
   router.post(`${R}/generate`, approve, asyncHandler(async (req, res) => res.status(200).json(await reports.generate({ ...base(req), design: str(bodyOf(req).design, 40) }))));
   router.post(`${R}/publish`, approve, asyncHandler(async (req, res) => res.status(200).json(await reports.publish(base(req)))));
+  // Send / resend the published report to the patient (link + e-mail). `email` is the patient's address, optional (the saved one is used).
+  if (portal) {
+    router.post(`${R}/portal/resend`, approve, asyncHandler(async (req, res) => res.status(200).json(await portal.resend({ ...base(req), email: str(bodyOf(req).email, 120) }))));
+    router.post("/reports/desk/:id/:lineNo/portal/resend", deskConfirm, asyncHandler(async (req, res) => res.status(200).json(await portal.resend({ ...base(req), ownerOnly: true, email: str(bodyOf(req).email, 120) }))));
+  }
 
   // ---- administrator: the Laboratory Reports page (Super Admin only; same filters as reception, all orders, plus the entered results) ----
   const adminView = requirePermission("lms.reports.admin");
   router.get("/reports/admin/search", adminView, asyncHandler(async (req, res) => {
     const q = req.query;
-    res.status(200).json({ rows: await reports.deskSearch({
+    const rows = await reports.deskSearch({
       hospitalId: req.lm.hospitalId, user: req.user, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), patientName: str(q.patientName, 100),
       token: str(q.token, 30), test: str(q.test, 100), from: str(q.from, 10), to: str(q.to, 10), status: str(q.status, 30), referredBy: str(q.referredBy, 150), referralType: str(q.referralType, 20), limit: Number(q.limit) || undefined,
-    }) });
+      q: str(q.q, 60), skip: Math.min(5000000, Math.max(0, Number(q.skip) || 0)),
+    });
+    res.status(200).json({ rows, scanned: rows.scanned, more: rows.more, ...(rows.total !== undefined ? { total: rows.total } : {}) });
   }));
   router.get("/reports/admin/:id/:lineNo", adminView, asyncHandler(async (req, res) => res.status(200).json(await reports.adminDetail(base(req)))));
   router.get("/reports/admin/:id/:lineNo/file", adminView, asyncHandler(async (req, res) => sendPdf(res, await reports.downloadForAdmin(base(req)), disposition(req))));
@@ -81,10 +91,12 @@ const addReportRoutes = (router, { reports }) => {
   // Only released reports can be opened; unfinished ones show their status and never a PDF or a result value.
   router.get("/reports/desk/search", deskView, asyncHandler(async (req, res) => {
     const q = req.query;
-    res.status(200).json({ rows: await reports.deskSearch({
+    const rows = await reports.deskSearch({
       hospitalId: req.lm.hospitalId, user: req.user, orderNumber: str(q.orderNumber, 60), patientRef: str(q.patientRef, 60), patientName: str(q.patientName, 100),
       token: str(q.token, 30), test: str(q.test, 100), from: str(q.from, 10), to: str(q.to, 10), status: str(q.status, 30), referredBy: str(q.referredBy, 150), referralType: str(q.referralType, 20), limit: Number(q.limit) || undefined,
-    }) });
+      q: str(q.q, 60), skip: Math.min(5000000, Math.max(0, Number(q.skip) || 0)),
+    });
+    res.status(200).json({ rows, scanned: rows.scanned, more: rows.more, ...(rows.total !== undefined ? { total: rows.total } : {}) });
   }));
   router.get("/reports/desk/:id/:lineNo/file", deskView, asyncHandler(async (req, res) => sendPdf(res, await reports.downloadForReception(base(req)), disposition(req))));
   router.post("/reports/desk/:id/:lineNo/confirm", deskConfirm, asyncHandler(async (req, res) => res.status(200).json(await reports.confirm(base(req)))));

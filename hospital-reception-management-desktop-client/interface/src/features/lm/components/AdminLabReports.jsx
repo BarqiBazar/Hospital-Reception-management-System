@@ -14,10 +14,12 @@ import { lmApi, errorText } from "../api/lmApi";
 import { ADMIN_STATUS_LABEL, ADMIN_STATUS_OPTIONS, countByStatus, downloadBlob, pdfName } from "../utils/reportHelpers";
 import { PdfViewerDialog } from "./PdfViewerDialog";
 import { fmtTime } from "../utils/resultHelpers";
-import { AttributeChips, IconAction, LabTableHeader, TABLE_PROPS, withSerial } from "./LabPage";
+import { AttributeChips, IconAction, LabTableHeader, TABLE_PROPS } from "./LabPage";
+import { DebouncedSearch } from "@/components/DebouncedSearch";
+import { useSkipPaging } from "../utils/useSkipPaging";
 
 const SEVERITY = { pending: "secondary", processing: "info", pending_approval: "warning", approved: "success", delivered: "success", cancelled: "danger" };
-const EMPTY = { patientName: "", patientRef: "", token: "", orderNumber: "", test: "", from: "", to: "", status: "", referredBy: "", referralType: "" };
+const EMPTY = { patientName: "", token: "", test: "", from: "", to: "", status: "", referredBy: "", referralType: "" };
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString("en-PK", { day: "2-digit", month: "2-digit", year: "numeric" }) : "-");
 
 /**
@@ -29,20 +31,25 @@ const day = (iso) => (iso ? new Date(iso).toLocaleDateString("en-PK", { day: "2-
 export const AdminLabReports = () => {
   const { showGlobalToast } = useContext(GlobalToastContext);
   const [f, setF] = useState(EMPTY);
+  const [search, setSearch] = useState("");                // one box: an order number or a patient ID (typed in part is fine)
   const [rows, setRows] = useState(null);
+  const [meta, setMeta] = useState({ scanned: 0, more: false, total: undefined });
+  const { pg, onPage, reset: resetPaging } = useSkipPaging(meta);
   const [busy, setBusy] = useState("");
   const [detail, setDetail] = useState(null);          // { row, data } | { row, loading: true }
   const [viewer, setViewer] = useState(null);          // { blob, row, autoPrint } : the PDF shown in the app
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target ? e.target.value : e.value }));
 
-  const load = useCallback(async (q) => {
-    try { setRows(await lmApi.reports.adminSearch(q)); }
-    catch (e) { setRows([]); showGlobalToast({ severity: "warn", summary: "Laboratory reports", detail: errorText(e), life: 6000 }); }
-  }, [showGlobalToast]);
-  useEffect(() => { load(EMPTY); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
-  useLiveRefresh("lm-reports", () => load(f));
-  const search = () => load(f);
-  const reset = () => { setF(EMPTY); load(EMPTY); };
+  const load = useCallback(async (q = f) => {
+    try {
+      const shown = await lmApi.reports.adminSearch({ ...q, ...(search.trim() ? { q: search.trim() } : {}), limit: pg.rows, skip: pg.skip });
+      setRows(shown); setMeta({ scanned: shown.scanned || 0, more: !!shown.more, total: shown.total });
+    } catch (e) { setRows([]); showGlobalToast({ severity: "warn", summary: "Laboratory reports", detail: errorText(e), life: 6000 }); }
+  }, [f, search, pg.rows, pg.skip, showGlobalToast]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [search, pg.rows, pg.skip]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useLiveRefresh("lm-reports", () => load());
+  const runSearch = () => { if (pg.skip) resetPaging(); else load(); };
+  const reset = () => { setF(EMPTY); setSearch(""); resetPaging(); };
   const counts = useMemo(() => countByStatus(rows || []), [rows]);
 
   const fetchBlob = async (row) => {
@@ -68,17 +75,16 @@ export const AdminLabReports = () => {
     </>)
     : <span className="text-xs text-gray-400">No result yet</span>);
 
-  const tableRows = useMemo(() => withSerial(rows), [rows]);
+  const tableRows = useMemo(() => (rows || []).map((r, i) => ({ ...r, _sn: pg.first + i + 1 })), [rows, pg.first]);
   const header = (
-    <LabTableHeader title="Laboratory Reports" count={rows ? rows.length : 0} countLabel="Reports"
+    <LabTableHeader title="Laboratory Reports" count={meta.total ?? (rows ? rows.length : 0)} countLabel="Reports"
       subtitle="Every laboratory report with its ordered attributes, results, units and reference ranges. Monitor progress and approval, and open, print or download the report. Results are changed only by the laboratory."
       filters={
         <div className="flex flex-col gap-2 w-full">
-          <div className="flex flex-wrap gap-2 items-center" onKeyDown={(e) => e.key === "Enter" && search()}>
+          <div className="flex flex-wrap gap-2 items-center" onKeyDown={(e) => e.key === "Enter" && runSearch()}>
+            <DebouncedSearch onSearch={(v) => { resetPaging(); setSearch(v); }} placeholder="Search by order no., token or patient ID" minWidth="19rem" />
             <InputText value={f.patientName} onChange={set("patientName")} placeholder="Patient name" className="w-44" aria-label="Patient name" />
-            <InputText value={f.patientRef} onChange={set("patientRef")} placeholder="Patient ID" className="w-36 font-mono" aria-label="Patient ID" />
-            <InputText value={f.token} onChange={set("token")} placeholder="Token" className="w-24 font-mono" aria-label="Token" />
-            <InputText value={f.orderNumber} onChange={set("orderNumber")} placeholder="Lab order number" className="w-44 font-mono" aria-label="Lab order number" />
+            
             <InputText value={f.test} onChange={set("test")} placeholder="Test name" className="w-40" aria-label="Test name" />
             <InputText value={f.referredBy} onChange={set("referredBy")} placeholder="Referred by (doctor, hospital or ID)" className="w-72" aria-label="Referred by doctor name, hospital name or referral ID" />
           </div>
@@ -87,14 +93,14 @@ export const AdminLabReports = () => {
             <label className="text-xs text-gray-500" htmlFor="alr-to">To</label><input id="alr-to" type="date" value={f.to} onChange={set("to")} className="p-inputtext p-component" />
             <Dropdown value={f.status} options={ADMIN_STATUS_OPTIONS} onChange={set("status")} placeholder={ADMIN_STATUS_OPTIONS[0].label} style={{ minWidth: "16rem" }} aria-label="Report status" />
             <Dropdown value={f.referralType} options={REFERRAL_FILTER_TYPES} optionLabel="label" optionValue="value" onChange={set("referralType")} style={{ minWidth: "12rem" }} aria-label="Referral source" />
-            <Button label="Search" icon="pi pi-search" onClick={search} />
+            <Button label="Search" icon="pi pi-search" onClick={runSearch} />
             <Button label="Clear" icon="pi pi-times" severity="secondary" outlined onClick={reset} />
           </div>
           {rows && rows.length > 0 && (
             <div className="flex flex-wrap gap-2" aria-label="Progress of the reports shown" data-testid="status-counts">
               <span className="text-xs text-gray-500 self-center">Progress:</span>
               {ADMIN_STATUS_OPTIONS.filter((o) => o.value && counts[o.value]).map((o) => (
-                <button key={o.value} type="button" onClick={() => { const next = { ...f, status: f.status === o.value ? "" : o.value }; setF(next); load(next); }}
+                <button key={o.value} type="button" onClick={() => { const next = { ...f, status: f.status === o.value ? "" : o.value }; setF(next); resetPaging(); load(next); }}
                   className={`text-xs px-2 py-1 rounded-full border ${f.status === o.value ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-700 border-gray-300"}`} title={`Show only: ${ADMIN_STATUS_LABEL[o.value]}`}>
                   {ADMIN_STATUS_LABEL[o.value]} <b>{counts[o.value]}</b>
                 </button>
@@ -108,10 +114,13 @@ export const AdminLabReports = () => {
     <>
       <div className="card" data-testid="admin-lab-reports">
         <div data-testid="admin-reports-table">
-          <DataTable value={tableRows} header={header} loading={rows === null} emptyMessage="No reports match." pt={{ bodyRow: { "data-testid": "admin-report-row" } }} {...TABLE_PROPS}>
+          <DataTable value={tableRows} header={header} loading={rows === null} emptyMessage="No reports match." pt={{ bodyRow: { "data-testid": "admin-report-row" } }} {...TABLE_PROPS}
+            lazy first={pg.first} rows={pg.rows} totalRecords={meta.total ?? (pg.first + tableRows.length + (meta.more ? 1 : 0))} onPage={onPage}>
             <Column field="_sn" header="S. No" />
-            <Column header="Patient" style={{ minWidth: "10rem" }} body={(r) => <div><div className="font-medium">{r.patient?.name || "Walk-in"}</div><div className="text-xs text-gray-500 font-mono">{r.patient?.patientRef || ""}</div></div>} />
-            <Column header="Order / Token" body={(r) => <div><span className="font-mono whitespace-nowrap">{r.orderNumber}</span><div className="text-xs text-gray-500">Token {r.token ?? "-"}</div></div>} />
+            <Column header="Patient" style={{ minWidth: "10rem" }} body={(r) => <span className="font-medium">{r.patient?.name || "Walk-in"}</span>} />
+<Column header="Patient ID" body={(r) => <span className="font-mono whitespace-nowrap">{r.patient?.patientRef || "-"}</span>} />
+            <Column header="Order No." body={(r) => <span className="font-mono whitespace-nowrap">{r.orderNumber}</span>} />
+<Column header="Token" body={(r) => <span className="font-mono">{r.token ?? "-"}</span>} />
             <Column header="Ordered" body={(r) => day(r.orderedAt)} />
             <Column header="Ordered by" body={(r) => <span title={orderedByTitle(r.orderedBy)}>{orderedByName(r.orderedBy)}</span>} />
             <Column header="Referred by" body={(r) => <span className="whitespace-nowrap" title={referredByTitle(r.referredBy)} data-testid="row-referred-by">{referredByText(r.referredBy)}</span>} />

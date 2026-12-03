@@ -31,7 +31,7 @@ All LM data is in the existing **`labtests`** database (retired in HMS, so nothi
 
 Design document `_design/lms` (views: `byTypeAndTime`, `ordersByTime`, `ordersByOrderNumber`, `ordersByPatientRef`, `auditByTime`, `eventsByTime`) in `server/designDocs/lm.design.js`.
 
-**Replication: `labtests` is no longer synced** (`db/config.js`). LM data stays on the Server PC and is never replicated to CouchDB or other computers. All other databases sync as before.
+**Replication: `labtests` is synced again** (`db/config.js`), and report PDFs are mirrored into a new synced `labfiles` database (`lm/files/fileStore.js`). The manual cloud push still skips lab documents.
 
 ## HMS -> LM order flow (in-process)
 

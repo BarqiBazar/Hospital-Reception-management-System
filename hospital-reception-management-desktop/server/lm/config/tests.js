@@ -18,7 +18,7 @@
  * test may be incomplete.
  */
 const { LmError } = require("../common/errors");
-const { normalizeCode, str, bool, int, num, money, isObj, head, touch, bad, sameJson } = require("./common");
+const { normalizeCode, str, bool, int, num, money, isObj, head, touch, bad, sameJson, isCommentField, withoutCommentPrices } = require("./common");
 const { validateReferenceRanges } = require("./referenceRanges");
 const { fieldsOf } = require("./templates");
 const { parsePercent } = require("../../utils/labCharge");
@@ -133,11 +133,12 @@ const cleanPricing = (body, stored, tplFields) => {
     if (!isObj(raw)) throw bad("fieldPrices", "Field prices must be an object keyed by field code.");
     fieldPrices = {};
     for (const [code, v] of Object.entries(raw)) {
+      if (isCommentField(code)) continue;                                        // Comments is never priced
       if (v === undefined || v === null || v === "") continue;                    // a blank price = the field is not orderable
       fieldPrices[code] = money(v, `fieldPrices.${code}`);
     }
   }
-  const inForce = fieldPrices !== undefined ? fieldPrices : (isObj(stored.fieldPrices) ? stored.fieldPrices : {});
+  const inForce = fieldPrices !== undefined ? fieldPrices : (isObj(stored.fieldPrices) ? withoutCommentPrices(stored.fieldPrices) : {});
   for (const code of Object.keys(inForce)) {
     if (!known.has(code)) throw bad(`fieldPrices.${code}`, tplFields.length ? `Field ${code} has a price but is not in the chosen template version. Remove its price first.` : "Choose a result template before pricing its fields (or remove the field prices first).");
   }
@@ -341,7 +342,7 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
     const priceOf = new Map((items || []).map((i) => [i.id, Number(i.price)]));
     const plan = []; const skipped = [];
     for (const t of all) {
-      if (isObj(t.fieldPrices) && Object.keys(t.fieldPrices).length) { skipped.push({ code: t.code, reason: "already priced by field" }); continue; }
+      if (isObj(t.fieldPrices) && Object.keys(withoutCommentPrices(t.fieldPrices)).length) { skipped.push({ code: t.code, reason: "already priced by field" }); continue; }
       if (!t.templateCode || !t.templateVersion) { skipped.push({ code: t.code, reason: "no result template" }); continue; }
       const whole = priceOf.get(t.hmsTestId);
       if (!(whole > 0)) { skipped.push({ code: t.code, reason: "no Hospital Setup price" }); continue; }

@@ -18,7 +18,10 @@ export const lmApi = {
         if (status) params.status = status;
         if (limit) params.limit = limit;
         if (skip) params.skip = skip;
-        return (await apiClient.get("lms/orders", { params })).data.orders || [];
+        const data = (await apiClient.get("lms/orders", { params })).data;
+        const rows = data.orders || [];
+        if (data.total != null) rows.total = data.total;       // set only when nothing is filtered: how many orders exist in all
+        return rows;
     },
     getOrder: async (transactionId) => (await apiClient.get(`lms/orders/${enc(transactionId)}`)).data.order,
     /** What the patient was charged and paid (read from the HMS transaction; the laboratory stores none of it). */
@@ -34,13 +37,17 @@ export const lmApi = {
     registerSample: async (transactionId, body) => (await apiClient.post(`lms/orders/${enc(transactionId)}/samples`, body)).data.sample,
     /** Register AND mark received + processing in one action (the technician registers at the bench). Returns { sample, progress, advanced, note }; `note` says what was not done. */
     registerSampleAndStart: async (transactionId, body) => (await apiClient.post(`lms/orders/${enc(transactionId)}/samples`, { ...body, startNow: true })).data,
-    listSamples: async ({ status, patientRef, orderNumber, limit } = {}) => {
+    listSamples: async ({ status, patientRef, orderNumber, limit, skip } = {}) => {
         const params = {};
         if (status) params.status = status;
         if (patientRef) params.patientRef = patientRef;
         if (orderNumber) params.orderNumber = orderNumber;
         if (limit) params.limit = limit;
-        return (await apiClient.get("lms/samples", { params })).data.samples || [];
+        if (skip) params.skip = skip;
+        const data = (await apiClient.get("lms/samples", { params })).data;
+        const rows = data.samples || [];
+        if (data.total != null) rows.total = data.total;       // set only when nothing is filtered: how many samples exist in all
+        return rows;
     },
     sampleByBarcode: async (value) => (await apiClient.get(`lms/samples/by-barcode/${enc(value)}`)).data.sample,
     sampleLabel: async (sampleId) => (await apiClient.get(`lms/samples/${enc(sampleId)}/label`)).data.label,
@@ -69,7 +76,13 @@ export const lmApi = {
 
     // ---- reports (Phase 5): manual approval, PDF, delivery to reception ----
     reports: {
-        worklist: async (q = {}) => { const params = {}; for (const k of ["stage", "orderNumber", "patientRef"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/worklist", { params })).data.rows || []; },
+        worklist: async (q = {}) => {
+            const params = {}; for (const k of ["stage", "orderNumber", "patientRef", "skip", "limit"]) if (q[k]) params[k] = q[k];
+            const data = (await apiClient.get("lms/reports/worklist", { params })).data;
+            const rows = data.rows || [];
+            rows.scanned = data.scanned; rows.more = data.more; if (data.total != null) rows.total = data.total;   // paging facts ride on the array
+            return rows;
+        },
         get: async (tx, line) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report`)).data,
         approve: async (tx, line, expectedVersion, note) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/approve`, { expectedVersion, note })).data,
         revoke: async (tx, line, reason) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/revoke`, { reason })).data,
@@ -89,11 +102,14 @@ export const lmApi = {
         // reception: only published reports
         desk: async (q = {}) => { const params = {}; for (const k of ["stage", "orderNumber", "patientRef"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk", { params })).data.reports || []; },
         /** Reception: every test line of the matching orders with its real status (status only until the laboratory releases the report). */
-        deskSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status", "referredBy", "referralType"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/desk/search", { params })).data.rows || []; },
+        deskSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status", "referredBy", "referralType", "limit", "skip", "q"]) if (q[k]) params[k] = q[k]; const data = (await apiClient.get("lms/reports/desk/search", { params })).data; const rows = data.rows || []; rows.scanned = data.scanned; rows.more = data.more; if (data.total != null) rows.total = data.total; return rows; },
         deskFile: async (tx, line) => (await apiClient.get(`lms/reports/desk/${enc(tx)}/${line}/file`, { responseType: "blob" })).data,
         confirm: async (tx, line) => (await apiClient.post(`lms/reports/desk/${enc(tx)}/${line}/confirm`, {})).data,
+        /** Send / resend the published report to the patient (link + e-mail). `email` is optional (the saved address is used). */
+        portalResend: async (tx, line, email) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/portal/resend`, email ? { email } : {})).data,
+        deskPortalResend: async (tx, line, email) => (await apiClient.post(`lms/reports/desk/${enc(tx)}/${line}/portal/resend`, email ? { email } : {})).data,
         // Administrator: the Laboratory Reports page (Super Admin only; every report, results with units and reference ranges)
-        adminSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status", "referredBy", "referralType"]) if (q[k]) params[k] = q[k]; return (await apiClient.get("lms/reports/admin/search", { params })).data.rows || []; },
+        adminSearch: async (q = {}) => { const params = {}; for (const k of ["orderNumber", "patientRef", "patientName", "token", "test", "from", "to", "status", "referredBy", "referralType", "limit", "skip", "q"]) if (q[k]) params[k] = q[k]; const data = (await apiClient.get("lms/reports/admin/search", { params })).data; const rows = data.rows || []; rows.scanned = data.scanned; rows.more = data.more; if (data.total != null) rows.total = data.total; return rows; },
         adminDetail: async (tx, line) => (await apiClient.get(`lms/reports/admin/${enc(tx)}/${line}`)).data,
         adminFile: async (tx, line) => (await apiClient.get(`lms/reports/admin/${enc(tx)}/${line}/file`, { responseType: "blob" })).data,
     },
@@ -111,6 +127,10 @@ export const lmApi = {
         saveLabel: async (body) => (await apiClient.put("lms/config/label", body)).data.label,
         reportSettings: async () => (await apiClient.get("lms/config/report")).data.report,
         saveReportSettings: async (body) => (await apiClient.put("lms/config/report", body)).data.report,
+        /** Patient report e-mail: { settings: { apiBase, mailbox, hasKey, keyHint, configured }, outbox: { queued, uploading, failedCount, failed[] } }. The key is never returned. */
+        portal: async () => (await apiClient.get("lms/config/portal")).data,
+        savePortal: async (body) => (await apiClient.put("lms/config/portal", body)).data,
+        retryPortalFailed: async () => (await apiClient.post("lms/config/portal/retry-failed", {})).data,
         reportDesigns: async () => (await apiClient.get("lms/config/report/designs")).data,
         saveReportDesigns: async (body) => (await apiClient.put("lms/config/report/designs", body)).data,
         reportDesignSample: async (id) => (await apiClient.get(`lms/config/report/designs/${enc(id)}/sample`, { responseType: "blob" })).data,

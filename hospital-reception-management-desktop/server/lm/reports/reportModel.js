@@ -18,6 +18,7 @@
 const { flagOf } = require("../results/validator");
 const { unwrapBrackets } = require("../common/text");
 const { HOSPITAL_LINE } = require("./letterhead");
+const { FOOTER_NOTE } = require("../common/brand");
 
 const utc = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : `${d.toISOString().slice(0, 10)} ${d.toISOString().slice(11, 16)} UTC`; };
 const cap = (s) => (typeof s === "string" && s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -76,7 +77,7 @@ const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fi
     },
     corrected: version.version > 1 ? `Corrected report - version ${version.version} replaces version ${version.previousVersion}.${version.reason ? ` Reason: ${version.reason}` : ""}` : "",
     // Configured header texts only: placeholder brackets are removed; clinical content is never touched.
-    hospital: { hospitalName, labName: unwrapBrackets(settings.labName), address: unwrapBrackets(settings.address), phone: unwrapBrackets(settings.phone), email: unwrapBrackets(settings.email), footerNote: unwrapBrackets(settings.footerNote) },
+    hospital: { hospitalName, labName: unwrapBrackets(settings.labName), address: unwrapBrackets(settings.address), phone: unwrapBrackets(settings.phone), email: unwrapBrackets(settings.email), footerNote: FOOTER_NOTE },
     patient: [
       ["Patient", patientName], ["Patient ID", patientId],
       ["Age", basis.age !== null && basis.age !== undefined && basis.age !== "" ? `${basis.age} years` : ""], ["Gender", cap(basis.gender || "")],

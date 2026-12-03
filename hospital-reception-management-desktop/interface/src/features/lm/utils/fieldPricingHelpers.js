@@ -7,6 +7,9 @@ import { parsePercent, percentOf, testPrices } from "./labCharge.js";
  */
 export const MAX_FIELD_PRICE = 10000000;
 
+/** The free-text Comments field is never priced or ordered: optional on every test, entered by the lab at result time. */
+export const isCommentField = (f) => /^comments?$/i.test(String((f && (f.code || f.label)) || "").trim()) || /^comments?$/i.test(String((f && f.label) || "").trim());
+
 /**
  * One price box. "" = not priced. Otherwise a number from 0 to 10,000,000 with at most two decimals (0 = free but orderable).
  * @returns {{ blank: boolean, ok: boolean, value?: number, error?: string }}
@@ -22,25 +25,25 @@ export const parseFieldPrice = (text) => {
 };
 
 /** Stored `fieldPrices` ({ CODE: 120 }) -> the text boxes ({ CODE: "120" }). */
-export const toUiPrices = (fieldPrices) => Object.fromEntries(Object.entries(fieldPrices || {}).map(([code, v]) => [code, String(v)]));
+export const toUiPrices = (fieldPrices) => Object.fromEntries(Object.entries(fieldPrices || {}).filter(([code]) => !isCommentField({ code })).map(([code, v]) => [code, String(v)]));
 
 /** Text boxes -> API `fieldPrices`: only fields of the template in use, blanks left out. Invalid boxes are skipped (see validateFieldPrices). */
 export const fromUiPrices = (fields, ui) => {
   const out = {};
-  for (const f of fields || []) { const p = parseFieldPrice((ui || {})[f.code]); if (p.ok && !p.blank) out[f.code] = p.value; }
+  for (const f of fields || []) { if (isCommentField(f)) continue; const p = parseFieldPrice((ui || {})[f.code]); if (p.ok && !p.blank) out[f.code] = p.value; }
   return out;
 };
 
 /** { CODE: message } for every price box that is not blank and not a valid price (empty object = fine). */
 export const validateFieldPrices = (fields, ui) => {
   const errs = {};
-  for (const f of fields || []) { const p = parseFieldPrice((ui || {})[f.code]); if (!p.ok) errs[f.code] = p.error; }
+  for (const f of fields || []) { if (isCommentField(f)) continue; const p = parseFieldPrice((ui || {})[f.code]); if (!p.ok) errs[f.code] = p.error; }
   return errs;
 };
 
 /** What the Administrator sees above the field list: how many fields are priced, the full price and the minimum it gives. */
 export const pricingSummary = (fields, ui, minPercentText) => {
-  const priced = (fields || []).map((f) => ({ code: f.code, p: parseFieldPrice((ui || {})[f.code]) })).filter((x) => x.p.ok && !x.p.blank);
+  const priced = (fields || []).filter((f) => !isCommentField(f)).map((f) => ({ code: f.code, p: parseFieldPrice((ui || {})[f.code]) })).filter((x) => x.p.ok && !x.p.blank);
   let typed = null; let minError = "";
   if (String(minPercentText ?? "").trim() !== "") { try { typed = parsePercent(minPercentText); } catch (e) { minError = e.message; } }
   const t = testPrices(priced.map((x) => ({ price: x.p.value })), typed === null ? 0 : typed);

@@ -194,7 +194,7 @@ export const PatientsDataTable = () => {
           <Button label="Print / PDF" icon="pi pi-print" size="small" outlined onClick={openPrint} disabled={isLoading} />
           <DebouncedSearch
             onSearch={(v) => { setFirst(0); setFilter(v); }}
-            placeholder="Search by name, phone, ID, CNIC or card"
+            placeholder="Search by name or patient ID"
           />
         </div>
       </div>

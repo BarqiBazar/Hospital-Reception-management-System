@@ -31,6 +31,8 @@ const baseDatabases = [
     'labtests',
     // Laboratory shared configuration (tests, categories, result templates; no patient data).
     'labconfig',
+    // Laboratory report PDFs (attachments), mirrored from lms-files.
+    'labfiles',
     // Location hierarchy reference data (Phase 4): District -> Tehsil -> Union Council -> Village.
     'locations',
     // Saved daily cash closings (accountant day-end reconciliation).

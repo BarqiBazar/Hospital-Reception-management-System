@@ -29,6 +29,7 @@ const RANK_NAME = ["", "collected", "received", "processing", "completed"];
 const TRANSITIONS = { receive: ["collected", "received"], start: ["received", "processing"], complete: ["processing", "completed"] };
 const REJECTABLE = ["collected", "received", "processing"];
 const MAX_LINES = 50;
+const LABEL_RE = /^[A-Z0-9][A-Z0-9._-]{0,29}$/;     // the number on a tube sticker typed by the technician (no printing needed)
 const FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 
 const two = (n) => String(n).padStart(2, "0");
@@ -106,6 +107,28 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
     }, { retries: 20 });
   };
 
+  /** The label number as typed: spaces ignored, upper case. "" = none. Throws when it is not a usable number. */
+  const cleanLabel = (value) => {
+    const v = String(value === undefined || value === null ? "" : value).replace(/\s+/g, "").toUpperCase();
+    if (!v) return "";
+    if (!LABEL_RE.test(v)) throw bad("labelNumber", "The label number may use letters, digits, dot, dash and underscore only (up to 30 characters).");
+    return v;
+  };
+
+  /**
+   * Link a label number to ONE sample (and so to one patient). A claim document with a fixed id makes a second use impossible; a claim
+   * whose sample was never created (a registration that failed half way) is taken over.
+   */
+  const claimLabel = async (hospitalId, label, sampleId, nowIso) => {
+    const id = `lms:samplelabel:${label}`;
+    try { await store.create({ _id: id, type: "lms_seq", schemaVersion: 1, hospitalId, lmsCreatedAt: nowIso, lmsUpdatedAt: nowIso, label, sampleId }); return; }
+    catch (e) { if (!(e instanceof LmError && e.code === "LMS_DUPLICATE")) throw e; }
+    const cur = await store.get(id);
+    const holder = cur && cur.sampleId ? await store.get(idFor(cur.sampleId)) : null;
+    if (holder && holder.type === "lms_sample") throw new LmError("LMS_LABEL_IN_USE", `Label ${label} is already linked to ${holder.patient.name} (sample ${holder.sampleId}).`, 409, { field: "labelNumber" });
+    await store.update(id, (d) => { d.sampleId = sampleId; d.lmsUpdatedAt = nowIso; return d; });
+  };
+
   // ---- registration -----------------------------------------------------------------------------------
   const register = async ({ hospitalId, user, txId, body }) => withLock(orderIdFor(txId), async () => {
     const orderId = orderIdFor(txId);
@@ -161,13 +184,15 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
     }
     const note = str(body.note, "note", { required: false, max: 300 });
 
-    const seq = await nextSequence(hospitalId, "all");      // one running number per hospital: L1, L2, L3 ... (older samples keep L-YYMMDD-NNNN)
+    const labelNumber = cleanLabel(body.labelNumber);   // validated before a sample number is used
+    const seq = await nextSequence(hospitalId, "all");    // one running number per hospital: L1, L2, L3 ... (older samples keep L-YYMMDD-NNNN)
     const sampleId = `L${seq}`;
     const nowIso = nowDate.toISOString();
+    if (labelNumber) await claimLabel(hospitalId, labelNumber, sampleId, nowIso);
     const by = actorOf(user);
     const sample = {
       ...head({ id: idFor(sampleId), type: "lms_sample", hospitalId, nowIso, user }),
-      sampleId, barcode: sampleId,
+      sampleId, barcode: sampleId, labelNumber: labelNumber || null,
       orderId, hmsTransactionId: order.hmsTransactionId, hmsOrderNumber: order.hmsOrderNumber,
       patient: { patientRef: order.patient.patientRef, name: order.patient.name, age: order.patient.age, gender: order.patient.gender },
       sampleTypeCode: typeCode, sampleTypeName: type.name,
@@ -338,6 +363,12 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
   const byBarcode = async (hospitalId, value) => {
     // Scanned or typed by hand: surrounding spaces and letter case do not matter (the barcode only carries the Sample ID).
     const v = String(value || "").trim().toUpperCase();
+    if (!SAMPLE_ID_RE.test(v)) {
+      // not a Sample ID: it may be a label number typed at collection
+      const lab = LABEL_RE.test(v) ? await store.get(`lms:samplelabel:${v}`) : null;
+      const linked = lab && lab.sampleId ? await own(hospitalId, lab.sampleId) : null;
+      if (linked) return linked;
+    }
     if (!SAMPLE_ID_RE.test(v)) throw new LmError("LMS_BAD_BARCODE", "That is not a laboratory Sample ID.", 400);
     const s = await own(hospitalId, v);
     if (!s) throw new LmError("LMS_NOT_FOUND", "No sample has that barcode.", 404);
@@ -352,7 +383,13 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
       return found.length ? listForOrder(hospitalId, found[0]._id) : [];
     }
     let rows;
-    if (patientRef) rows = await store.query("samplesByPatientRef", { startkey: [hospitalId, String(patientRef), {}], endkey: [hospitalId, String(patientRef)], descending: true, include_docs: true, limit: lim, skip: sk });
+    if (patientRef && !status && typeof store.searchByPatientRef === "function") {
+      // The patient ID may be typed in part ("BEU-0800" finds THQ-KH-BEU-0800): every sample whose patient ID contains it.
+      const found = await store.searchByPatientRef("samplesByPatientRef", hospitalId, patientRef, { limit: lim, skip: sk });
+      const out = found.docs; out.total = found.total;
+      return out;
+    }
+    if (patientRef) rows = await store.query("samplesByPatientRef", { startkey: [hospitalId, `${String(patientRef)}￰`, {}], endkey: [hospitalId, String(patientRef)], descending: true, include_docs: true, limit: lim, skip: sk });
     else if (status) rows = await store.query("samplesByStatus", { startkey: [hospitalId, String(status), {}], endkey: [hospitalId, String(status)], descending: true, include_docs: true, limit: lim, skip: sk });
     else rows = await store.query("samplesByTime", { startkey: [hospitalId, {}], endkey: [hospitalId], descending: true, include_docs: true, limit: lim, skip: sk });
     return rows.map((r) => r.doc).filter(Boolean);
@@ -383,13 +420,15 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
     const s = await own(hospitalId, sampleId);
     if (!s) throw new LmError("LMS_NOT_FOUND", "Sample not found.", 404);
     return {
-      barcodeValue: s.sampleId, sampleId: s.sampleId, patientName: s.patient.name, patientRef: s.patient.patientRef,
+      barcodeValue: s.sampleId, sampleId: s.sampleId, labelNumber: s.labelNumber || null, patientName: s.patient.name, patientRef: s.patient.patientRef,
       orderNumber: s.hmsOrderNumber, sampleType: s.sampleTypeName, collectedAt: s.collectedAt,
       tests: s.lines.map((l) => ({ lineNo: l.lineNo, code: l.testCode, name: l.name })), label: await labelConfig.get(hospitalId),
     };
   };
 
-  return { register, registerAndStart, receive: (a) => step({ ...a, action: "receive" }), start: (a) => step({ ...a, action: "start" }), complete: (a) => step({ ...a, action: "complete" }), reject, get, byBarcode, list, orderDetail, labelData, listForOrder, refreshOrder, computeLine, recoverRegistration, recoverTransition, auditFor, SAMPLE_ID_RE };
+  /** All samples in the laboratory (for the unfiltered list's "N of TOTAL"). */
+  const total = () => store.viewTotal("samplesByTime");
+  return { total, register, registerAndStart, receive: (a) => step({ ...a, action: "receive" }), start: (a) => step({ ...a, action: "start" }), complete: (a) => step({ ...a, action: "complete" }), reject, get, byBarcode, list, orderDetail, labelData, listForOrder, refreshOrder, computeLine, recoverRegistration, recoverTransition, auditFor, SAMPLE_ID_RE };
 };
 
 module.exports = { createSampleService, SAMPLE_ID_RE, dayKey };

@@ -66,7 +66,7 @@ const formatPkPhone = (raw) => {
 const isValidPkPhone = (p) => /^03\d{2}-?\d{7}$/.test((p || "").trim());
 
 const emptyForm = {
-  name: "", father: "", cnic: "", gender: "", age: null, dob: null, phone: "", district: "Bagh",
+  name: "", father: "", cnic: "", gender: "", age: null, dob: null, phone: "", email: "", district: "Bagh",
   patientType: "", cardNumber: "", cardHolderName: "", cardHolderRelation: "",
   // Government-employee card extras: which department employs the card holder, and their designation.
   employerDepartment: "", employeeDesignation: "",
@@ -397,7 +397,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const isProgramPaid = programme > 0;
   // ---- Laboratory balance billing: the desk may receive less than the patient's share and collect the rest later.
   // Not for an inactive card (that money is refunded to the patient from the claim, so it must have been paid).
-  const mayDefer = isLaboratory && collected > 0 && !(recovery > 0);
+  // The administrator can switch Pay later off (Receipt text screen): then there is no part payment, the full amount is received.
+  const mayDefer = isLaboratory && collected > 0 && !(recovery > 0) && settings?.allowPayLater !== false;
   const receivedNow = mayDefer && typeof form.amountPaid === "number" ? Math.min(form.amountPaid, collected) : collected;
   const partPayment = mayDefer && receivedNow < collected;
   const dueAfter = partPayment ? Math.round((collected - receivedNow) * 100) / 100 : 0;
@@ -411,6 +412,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const shownAge = ageMode === "dob" ? ageFromDob(form.dob) : form.age;
 
   const phoneOk = !form.phone.trim() || isValidPkPhone(form.phone);
+  const emailOk = !(form.email || "").trim() || /^[^\s@<>()[\],;:"\\]+@[^\s@<>()[\],;:"\\]+\.[A-Za-z]{2,}$/.test(form.email.trim());
   // What's still missing to submit — also drives the hint under the button so a disabled button is
   // never a mystery. Emergency is FREE and often for an unidentified patient, so it needs only a name
   // (or the Unknown toggle) + a triage level — NOT a patient type or card.
@@ -438,6 +440,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   if (isLaboratory && selectedTests.some((t) => pickerRows.find((r) => r.name === t.name)?.pricing === "attributes" && !(t.attributeIds || []).length)) missing.push("at least one field for each test billed by field");
   if (isEmergency && !form.level) missing.push("triage level");
   if (!phoneOk) missing.push("a valid phone (or clear it)");
+  if (!emailOk) missing.push("a valid email (or clear it)");
   if (mayDefer && form.amountPaid === "") missing.push("the amount received now (0 if nothing)");
   const canSubmit = !patientBusy && !feeBusy && missing.length === 0;
   // Tells the user exactly what's blocking submission when the button is disabled.
@@ -464,7 +467,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       ...f,
       ...EMPTY_REFERRAL,   // a referral belongs to ONE visit: a newly picked patient starts as walk-in / self
       name: p.name || "", father: p.fatherHusbandName || "", cnic: p.cnic || "", gender: p.gender || "",
-      age: p.age ?? null, dob: p.dob ? new Date(p.dob) : null, phone: p.phone || "",
+      age: p.age ?? null, dob: p.dob ? new Date(p.dob) : null, phone: p.phone || "", email: p.email || "",
       district: p.location?.district || "",
       // Auto-select the category the patient was last registered under — but only if it is still a
       // configured one (a retired category, e.g. the old "Free", falls back to the default; the retired
@@ -542,7 +545,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
     const age = ageMode === "dob" && form.dob ? ageFromDob(form.dob) : form.age;
     const dob = form.dob ? new Date(form.dob).toISOString().slice(0, 10) : "";
     return {
-      patientName: form.name.trim(), patientPhone: form.phone.trim(), fatherHusbandName: form.father.trim(),
+      patientName: form.name.trim(), patientPhone: form.phone.trim(), email: (form.email || "").trim(), fatherHusbandName: form.father.trim(),
       cnic: form.cnic.trim(),
       gender: form.gender, age, dob,
       location: form.district ? { district: form.district, tehsil: "", unionCouncil: "", village: "" } : (existing?.location || null),
@@ -1013,6 +1016,13 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                 <InputText value={form.phone} onChange={(e) => set({ phone: formatPkPhone(e.target.value) })} inputMode="numeric" placeholder="03XX-XXXXXXX" className="w-full"
                   style={{ ...bigInput, ...(form.phone.trim() && !isValidPkPhone(form.phone) ? { borderColor: "#ef4444" } : {}) }} />
                 {form.phone.trim() && !isValidPkPhone(form.phone) ? <small className="text-red-500">Enter an 11-digit mobile, e.g. 0300-1234567</small> : null}
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className={label}>Email <span className="text-gray-400 font-normal">(optional - the lab report link is sent here)</span></label>
+                <InputText value={form.email || ""} onChange={(e) => set({ email: e.target.value })} type="email" inputMode="email" maxLength={120} placeholder="name@example.com" className="w-full"
+                  style={{ ...bigInput, ...(!emailOk ? { borderColor: "#ef4444" } : {}) }} />
+                {!emailOk ? <small className="text-red-500">Enter a valid email address, or leave it empty</small> : null}
               </div>
 
               <div className={`flex flex-col gap-1.5 ${fWide}`}>

@@ -29,7 +29,7 @@ const LIVE_TOPIC = "lm-reports";
 const CHANGES_REPORT_STATUS = /^\/(orders\/[^/]+\/(samples|lines\/[^/]+\/(result|report))|samples\/|reports\/desk\/)/;
 const DRY_RUN = /\/check$/;
 
-const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samples, results, reports, dashboard, fetchPayment, registrationCatalogue, tokenStatus, notify = () => {} }) => {
+const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samples, results, reports, dashboard, portal, portalSettings, fetchPayment, registrationCatalogue, tokenStatus, notify = () => {} }) => {
   const router = express.Router();
   router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });   // patient data: never cached
 
@@ -103,11 +103,14 @@ const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samp
       patientRef: typeof patientRef === "string" ? patientRef.slice(0, 60) : undefined,
       status: status && status !== "all" ? String(status) : undefined,
       limit: intIn(req.query.limit, 1, 200, 50),
-      skip: intIn(req.query.skip, 0, 100000, 0),
+      skip: intIn(req.query.skip, 0, 5000000, 0),
     });
     // Payment is read from the HMS transaction (never stored by LM) and shown separately from the laboratory status.
     const withPay = fetchPayment ? await Promise.all(list.map(async (o) => ({ ...o, payment: await fetchPayment(o.hmsTransactionId).catch(() => null) }))) : list;
-    res.status(200).json({ orders: withPay });
+    const unfiltered = !orderNumber && !patientRef && !(status && status !== "all");
+    // `total`: all orders when nothing is filtered, or how many orders match a patient ID search.
+    const total = list.total !== undefined ? list.total : unfiltered && typeof orders.total === "function" ? await Promise.resolve(orders.total()).catch(() => undefined) : undefined;
+    res.status(200).json({ orders: withPay, ...(total !== undefined ? { total } : {}) });
   }));
 
   router.post("/orders/reconcile", requirePermission("lms.sync.run"), asyncHandler(async (req, res) => {
@@ -125,7 +128,7 @@ const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samp
   }));
 
   // ---- laboratory configuration (read: technician + Super Admin; change: Super Admin) ----
-  if (config) router.use("/config", createConfigRouter({ ...config, audit }));
+  if (config) router.use("/config", createConfigRouter({ ...config, audit, portal, portalSettings }));
 
   // ---- samples ----
   if (samples) addSampleRoutes(router, { samples });
@@ -134,7 +137,7 @@ const createLmRouter = ({ orders, audit, backup, fetchTransactions, config, samp
   if (results) addResultRoutes(router, { results });
 
   // ---- manual approval, report PDFs and delivery (Phase 5) ----
-  if (reports) addReportRoutes(router, { reports });
+  if (reports) addReportRoutes(router, { reports, portal });
 
   // ---- dashboards (Phase 6): read-only counts; the Super Admin gets the extra sections ----
   if (dashboard) {

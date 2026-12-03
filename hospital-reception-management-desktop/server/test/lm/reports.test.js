@@ -196,7 +196,7 @@ test("report settings appear on the PDF; header text is validated (Latin only)",
   await s.reports.approve({ ...s.r("tx-9", 1), expectedVersion: 1 });
   const g = await s.reports.generate(s.r("tx-9", 1));
   const t = pdfText((await s.reports.downloadForLab(s.r("tx-9", 1))).buffer).join("\n");
-  assert.ok(t.includes("Header Lab") && t.includes("Footer words"));
+  assert.ok(t.includes("Header Lab") && t.includes("Powered by DoonKhav Technologies - 0316-9284259 - doonkhav.com") && !t.includes("Footer words"));
   assert.equal(g.warnings.length, 0);
 });
 

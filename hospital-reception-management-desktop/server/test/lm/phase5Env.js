@@ -30,7 +30,7 @@ const setup = async (opts = {}) => {
   const files = createFileStore({ dir });
   const settings = createReportConfigService({ store: s.store, audit: s.audit });
   let generated = 0;
-  const reports = createReportService({ store: s.store, audit: s.audit, orders: s.orders, results: s.results, tests: s.tests, categories: s.categories, templates: s.templates, files, settings, recovery: s.recovery, onGenerated: () => { generated += 1; }, now: opts.now || (() => p4.FIXED) });
+  const reports = createReportService({ store: s.store, audit: s.audit, orders: s.orders, results: s.results, tests: s.tests, categories: s.categories, templates: s.templates, files, settings, recovery: s.recovery, onGenerated: () => { generated += 1; }, onPublished: opts.onPublished, now: opts.now || (() => p4.FIXED) });
   if (s.recovery) registerRecoveryHandlers({ handlers: s.handlers, auditBuilders: s.auditBuilders, samples: s.samples, results: s.results, reports, orders: s.orders, fetchTransaction: opts.fetchTransaction || (async () => null) });
   const cleanup = async () => { await s.cleanup(); fs.rmSync(dir, { recursive: true, force: true }); };
 

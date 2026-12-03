@@ -16,7 +16,7 @@ import { lmApi, errorText } from "../../api/lmApi";
 import { FormRenderer } from "../FormRenderer";
 import { fieldsOf, isNumericType, parseOptions, typeLabel } from "../../utils/templateHelpers";
 import { OPTION_SHORTCUTS, applyOptionShortcut, buildTestBody, fromUiFieldConfigs, toUiFieldConfig, toUiFieldConfigs } from "../../utils/testConfigHelpers";
-import { parseFieldPrice, pricingSummary, toUiMinPercent, toUiPrices, validateFieldPrices } from "../../utils/fieldPricingHelpers";
+import { isCommentField, parseFieldPrice, pricingSummary, toUiMinPercent, toUiPrices, validateFieldPrices } from "../../utils/fieldPricingHelpers";
 import { flattenTree } from "../../utils/categoryTree";
 import { SearchInput } from "../SearchInput";
 import { PriceEditDialog } from "./PriceEditDialog";
@@ -44,11 +44,11 @@ const FieldSettings = ({ field, ui, onChange, price = "", priceError = "", onPri
       </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <div className="md:col-span-2"><label className="block text-xs text-gray-500">Label shown for this test (optional)</label><InputText value={ui.label} onChange={(e) => set({ label: e.target.value })} className="w-full" /></div>
-        <div>
+        {isCommentField(field) ? <div className="md:col-span-2 text-xs text-gray-500 self-end" data-testid={`comment-note-${field.code}`}>Optional for every test. No price: the lab may add a comment when entering results.</div> : <div>
           <label className="block text-xs text-gray-500" htmlFor={`price-${field.code}`}>Price (PKR)</label>
           <InputText id={`price-${field.code}`} value={price} onChange={(e) => onPrice && onPrice(e.target.value)} className={`w-full font-mono ${priceError ? "p-invalid" : ""}`} inputMode="decimal" maxLength={12} autoComplete="off" placeholder="not priced" aria-label={`Price of ${field.label || field.code}`} aria-invalid={!!priceError} />
           {priceError && <small className="text-red-600" role="alert">{priceError}</small>}
-        </div>
+        </div>}
         {numeric && <div><label className="block text-xs text-gray-500">Unit</label><InputText value={ui.unit} onChange={(e) => set({ unit: e.target.value })} className="w-full" maxLength={20} /></div>}
         {(field.type === "decimal" || field.type === "percentage") && <div><label className="block text-xs text-gray-500">Decimal places</label><InputText value={ui.precision} onChange={(e) => set({ precision: e.target.value })} className="w-full" inputMode="numeric" /></div>}
         {field.type === "text" && <div><label className="block text-xs text-gray-500">Maximum length</label><InputText value={ui.maxLength} onChange={(e) => set({ maxLength: e.target.value })} className="w-full" inputMode="numeric" /></div>}

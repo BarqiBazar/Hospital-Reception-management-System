@@ -107,7 +107,7 @@ test("THE PACKAGE: the figures a hospital relies on are all there (units, refere
   assert.ok(PKG.catalogue.every((i) => i.price > 0));
 });
 
-test("EVERY test of the package is priced by field: equal shares that add up exactly to the test's catalogue price, on every field of its template", () => {
+test("EVERY test of the package is priced by field: equal shares that add up exactly to the test's catalogue price, on every template field except the unpriced Comments field", () => {
   const { sumPrices } = require("../../lm/config/fieldPriceSplit");
   const price = new Map(PKG.catalogue.map((c) => [c.name.trim().toLowerCase(), c.price]));
   const tpl = new Map(PKG.docs.filter((d) => d.type === "lms_template").map((t) => [t.code, t]));
@@ -115,8 +115,8 @@ test("EVERY test of the package is priced by field: equal shares that add up exa
   assert.equal(PKG.packageVersion, "3");
   assert.equal(tests.length, 141);
   for (const t of tests) {
-    const fields = tpl.get(t.templateCode).definition.sections.flatMap((s) => s.fields.map((f) => f.code));
-    assert.deepEqual(Object.keys(t.fieldPrices || {}), fields, `${t.code}: a price on every template field, in template order`);
+    const fields = tpl.get(t.templateCode).definition.sections.flatMap((s) => s.fields.map((f) => f.code)).filter((c) => !/^comments?$/i.test(c));   // Comments is never priced
+    assert.deepEqual(Object.keys(t.fieldPrices || {}), fields, `${t.code}: a price on every template field except Comments, in template order`);
     assert.equal(sumPrices(t.fieldPrices), price.get(t.hmsTestName.trim().toLowerCase()), `${t.code}: the field prices add up to the catalogue price`);
     const shares = Object.values(t.fieldPrices).map((v) => Math.round(v * 100));
     assert.ok(Math.max(...shares) - Math.min(...shares) <= 1, `${t.code}: equal shares (at most one paisa apart)`);

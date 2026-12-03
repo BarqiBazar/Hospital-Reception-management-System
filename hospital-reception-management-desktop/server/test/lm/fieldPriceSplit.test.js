@@ -27,3 +27,13 @@ test("nothing to split gives no prices", () => {
   assert.deepEqual(splitEqually(-5, ["A"]), {});
   assert.deepEqual(splitEqually("abc", ["A"]), { A: 0 });
 });
+
+test("the Comments field is never priced: it gets no share and a stored price on it is ignored", () => {
+  const { splitEqually, sumPrices } = require("../../lm/config/fieldPriceSplit");
+  const { isCommentField, withoutCommentPrices } = require("../../lm/config/common");
+  assert.deepEqual(splitEqually(800, ["ABO", "RH", "COMMENTS"]), { ABO: 400, RH: 400 });
+  assert.deepEqual(splitEqually(100, ["COMMENTS"]), {});
+  assert.equal(sumPrices({ ABO: 400, RH: 400, COMMENTS: 266.66 }), 800);
+  assert.ok(isCommentField("COMMENTS") && isCommentField("x", "Comment") && !isCommentField("RESULT", "Result"));
+  assert.deepEqual(withoutCommentPrices({ A: 1, COMMENTS: 5 }), { A: 1 });
+});

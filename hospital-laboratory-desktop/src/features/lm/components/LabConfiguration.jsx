@@ -6,6 +6,7 @@ import { NamedListTab } from "./config/NamedListTab";
 import { CatalogueTab } from "./config/CatalogueTab";
 import { LabelTab } from "./config/LabelTab";
 import { ReportTab } from "./config/ReportTab";
+import { PortalTab } from "./config/PortalTab";
 import { ReportDesignsPanel } from "./config/ReportDesignsPanel";
 import { PriceListTab } from "./config/PriceListTab";
 import { LabTabs } from "./LabPage";
@@ -23,6 +24,7 @@ const SECTIONS = [
   { value: "tree", label: "Catalogue" },
   { value: "labels", label: "Labels" },
   { value: "header", label: "Report header" },
+  { value: "portal", label: "Patient e-mail" },
 ];
 
 /**
@@ -58,6 +60,7 @@ export const LabConfiguration = ({ embedded = false }) => {
         {tab === "tree" && <LabCatalogueTree />}
         {tab === "labels" && <LabelTab />}
         {tab === "header" && <ReportTab />}
+        {tab === "portal" && <PortalTab />}
       </div>
     </div>
   );

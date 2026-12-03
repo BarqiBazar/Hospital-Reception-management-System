@@ -164,3 +164,37 @@ test("two desks registering the same card at once — only one wins", async () =
   const codes = [res1.statusCode, res2.statusCode].sort();
   assert.deepEqual(codes, [201, 409], `one create, one refusal — got ${codes.join(" and ")}`);
 });
+
+test("the optional e-mail address is stored lower-cased, kept when an update does not mention it, changed or cleared on request, and a bad one is refused", async () => {
+  const { dbPatients, controller } = load();
+  let res = mockRes();
+  await controller.createPatient({ user: admin, body: { ...basePatient, cardNumber: "", patientType: "Civil", email: "  Ali.Khan@Example.COM " } }, res);
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  const id = dbPatients.all()[0]._id;
+  assert.equal(dbPatients.docs.get(id).email, "ali.khan@example.com");
+
+  res = mockRes();                                                  // an update that does not mention the e-mail keeps it
+  await controller.updatePatient({ user: admin, body: { id, patientName: "Renamed" } }, res);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.equal(dbPatients.docs.get(id).email, "ali.khan@example.com");
+
+  res = mockRes();
+  await controller.updatePatient({ user: admin, body: { id, email: "new@mail.example.org" } }, res);
+  assert.equal(dbPatients.docs.get(id).email, "new@mail.example.org");
+
+  res = mockRes();
+  await controller.updatePatient({ user: admin, body: { id, email: "not an email" } }, res);
+  assert.equal(res.statusCode, 400); assert.equal(res.body.field, "email");
+  assert.equal(dbPatients.docs.get(id).email, "new@mail.example.org", "a refused update changes nothing");
+
+  res = mockRes();
+  await controller.updatePatient({ user: admin, body: { id, email: "" } }, res);
+  assert.equal(dbPatients.docs.get(id).email, "", "an empty value clears it");
+
+  res = mockRes();
+  await controller.createPatient({ user: admin, body: { ...basePatient, cardNumber: "", patientType: "Civil", patientName: "No Mail" } }, res);
+  assert.equal(res.statusCode, 201); assert.equal(dbPatients.all().find((p) => p.name === "No Mail").email, "", "no e-mail is fine");
+  res = mockRes();
+  await controller.createPatient({ user: admin, body: { ...basePatient, cardNumber: "", patientType: "Civil", patientName: "Bad Mail", email: "x@y" } }, res);
+  assert.equal(res.statusCode, 400);
+});

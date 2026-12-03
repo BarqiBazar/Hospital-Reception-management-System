@@ -14,6 +14,7 @@
  */
 const { createLetterhead, GOVT_LINE, HOSPITAL_LINE } = require("./letterhead");
 const { drawReportQr, SIZE: QR_SIZE } = require("./reportQr");
+const { FOOTER_NOTE } = require("../common/brand");
 
 const BLUE = [0.10, 0.32, 0.62];
 const NAVY = [0.04, 0.15, 0.35];
@@ -139,7 +140,7 @@ const signature = (b) => {
 const footerLines = (m) => {
   const h = m.hospital;
   const a = [h.hospitalName || HOSPITAL_LINE, h.labName, h.address, h.phone ? `Tel: ${h.phone}` : "", h.email ? `Email: ${h.email}` : ""].filter(Boolean).join("  |  ");
-  const bLine = [h.footerNote, `Report ${m.reportRef}`, m.approved ? "" : "NOT APPROVED"].filter(Boolean).join("  |  ");
+  const bLine = [FOOTER_NOTE, `Report ${m.reportRef}`, m.approved ? "" : "NOT APPROVED"].filter(Boolean).join("  |  ");
   return [a, bLine];
 };
 

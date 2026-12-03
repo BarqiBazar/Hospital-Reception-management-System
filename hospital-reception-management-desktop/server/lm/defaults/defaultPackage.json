@@ -1202,9 +1202,8 @@
    "_id": "lms:test:ABO-RH",
    "source": "default",
    "fieldPrices": {
-    "ABO": 266.67,
-    "RH": 266.67,
-    "COMMENTS": 266.66
+    "ABO": 400,
+    "RH": 400
    }
   },
   {
@@ -1250,8 +1249,7 @@
    "_id": "lms:test:AFB",
    "source": "default",
    "fieldPrices": {
-    "GRADE": 150,
-    "COMMENTS": 150
+    "GRADE": 300
    }
   },
   {
@@ -1302,8 +1300,7 @@
    "_id": "lms:test:AFP",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -1354,8 +1351,7 @@
    "_id": "lms:test:ALP",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 125,
-    "COMMENTS": 125
+    "VALUE": 250
    }
   },
   {
@@ -1414,8 +1410,7 @@
    "_id": "lms:test:ALT",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 125,
-    "COMMENTS": 125
+    "VALUE": 250
    }
   },
   {
@@ -1466,8 +1461,7 @@
    "_id": "lms:test:AMYLASE",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 250,
-    "COMMENTS": 250
+    "VALUE": 500
    }
   },
   {
@@ -1526,10 +1520,9 @@
    "_id": "lms:test:ANA",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 500,
-    "TITRE": 500,
-    "PATTERN": 500,
-    "COMMENTS": 500
+    "RESULT": 666.67,
+    "TITRE": 666.67,
+    "PATTERN": 666.66
    }
   },
   {
@@ -1580,8 +1573,7 @@
    "_id": "lms:test:ANTI-CCP",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 1250,
-    "COMMENTS": 1250
+    "VALUE": 2500
    }
   },
   {
@@ -1620,8 +1612,7 @@
    "_id": "lms:test:ANTI-DSDNA",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 1100,
-    "COMMENTS": 1100
+    "RESULT": 2200
    }
   },
   {
@@ -1673,9 +1664,8 @@
    "_id": "lms:test:ANTI-HBS",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 300,
-    "VALUE": 300,
-    "COMMENTS": 300
+    "RESULT": 450,
+    "VALUE": 450
    }
   },
   {
@@ -1714,8 +1704,7 @@
    "_id": "lms:test:ANTI-HCV",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 250,
-    "COMMENTS": 250
+    "RESULT": 500
    }
   },
   {
@@ -1766,8 +1755,7 @@
    "_id": "lms:test:ANTI-TPO",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 1000,
-    "COMMENTS": 1000
+    "VALUE": 2000
    }
   },
   {
@@ -1820,9 +1808,8 @@
    "_id": "lms:test:APTT",
    "source": "default",
    "fieldPrices": {
-    "APTT": 166.67,
-    "CONTROL": 166.67,
-    "COMMENTS": 166.66
+    "APTT": 250,
+    "CONTROL": 250
    }
   },
   {
@@ -1903,16 +1890,15 @@
    "_id": "lms:test:ASCITIC-RE",
    "source": "default",
    "fieldPrices": {
-    "COLOUR": 80,
-    "APPEARANCE": 80,
-    "WBC": 80,
-    "NEUT": 80,
-    "LYMPH": 80,
-    "RBC": 80,
-    "PROTEIN": 80,
-    "GLUCOSE": 80,
-    "LDH": 80,
-    "COMMENTS": 80
+    "COLOUR": 88.89,
+    "APPEARANCE": 88.89,
+    "WBC": 88.89,
+    "NEUT": 88.89,
+    "LYMPH": 88.89,
+    "RBC": 88.89,
+    "PROTEIN": 88.89,
+    "GLUCOSE": 88.89,
+    "LDH": 88.88
    }
   },
   {
@@ -1966,9 +1952,8 @@
    "_id": "lms:test:ASO",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 166.67,
-    "VALUE": 166.67,
-    "COMMENTS": 166.66
+    "RESULT": 250,
+    "VALUE": 250
    }
   },
   {
@@ -2027,8 +2012,7 @@
    "_id": "lms:test:AST",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 125,
-    "COMMENTS": 125
+    "VALUE": 250
    }
   },
   {
@@ -2079,8 +2063,7 @@
    "_id": "lms:test:B12",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -2131,8 +2114,7 @@
    "_id": "lms:test:BHCG",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 600,
-    "COMMENTS": 600
+    "VALUE": 1200
    }
   },
   {
@@ -2180,11 +2162,10 @@
    "_id": "lms:test:BIOPSY-L",
    "source": "default",
    "fieldPrices": {
-    "SPECIMEN": 1000,
-    "GROSS": 1000,
-    "MICRO": 1000,
-    "DIAGNOSIS": 1000,
-    "COMMENTS": 1000
+    "SPECIMEN": 1250,
+    "GROSS": 1250,
+    "MICRO": 1250,
+    "DIAGNOSIS": 1250
    }
   },
   {
@@ -2232,11 +2213,10 @@
    "_id": "lms:test:BIOPSY-S",
    "source": "default",
    "fieldPrices": {
-    "SPECIMEN": 500,
-    "GROSS": 500,
-    "MICRO": 500,
-    "DIAGNOSIS": 500,
-    "COMMENTS": 500
+    "SPECIMEN": 625,
+    "GROSS": 625,
+    "MICRO": 625,
+    "DIAGNOSIS": 625
    }
   },
   {
@@ -2289,11 +2269,10 @@
    "_id": "lms:test:BLOOD-CS",
    "source": "default",
    "fieldPrices": {
-    "GROWTH": 500,
-    "DAYS": 500,
-    "ORGANISM": 500,
-    "SENS": 500,
-    "COMMENTS": 500
+    "GROWTH": 625,
+    "DAYS": 625,
+    "ORGANISM": 625,
+    "SENS": 625
    }
   },
   {
@@ -2356,13 +2335,12 @@
    "_id": "lms:test:BMA",
    "source": "default",
    "fieldPrices": {
-    "CELLULARITY": 857.15,
-    "ERYTHROID": 857.15,
-    "MYELOID": 857.14,
-    "MEGA": 857.14,
-    "IRONSTORES": 857.14,
-    "IMPRESSION": 857.14,
-    "COMMENTS": 857.14
+    "CELLULARITY": 1000,
+    "ERYTHROID": 1000,
+    "MYELOID": 1000,
+    "MEGA": 1000,
+    "IRONSTORES": 1000,
+    "IMPRESSION": 1000
    }
   },
   {
@@ -2411,9 +2389,8 @@
    "_id": "lms:test:BRUCELLA",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 200,
-    "TITRE": 200,
-    "COMMENTS": 200
+    "RESULT": 300,
+    "TITRE": 300
    }
   },
   {
@@ -2464,8 +2441,7 @@
    "_id": "lms:test:C3",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 600,
-    "COMMENTS": 600
+    "VALUE": 1200
    }
   },
   {
@@ -2516,8 +2492,7 @@
    "_id": "lms:test:C4",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 600,
-    "COMMENTS": 600
+    "VALUE": 1200
    }
   },
   {
@@ -2570,8 +2545,7 @@
    "_id": "lms:test:CA",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 125,
-    "COMMENTS": 125
+    "VALUE": 250
    }
   },
   {
@@ -2622,8 +2596,7 @@
    "_id": "lms:test:CA125",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 1000,
-    "COMMENTS": 1000
+    "VALUE": 2000
    }
   },
   {
@@ -2674,8 +2647,7 @@
    "_id": "lms:test:CA153",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 1000,
-    "COMMENTS": 1000
+    "VALUE": 2000
    }
   },
   {
@@ -2726,8 +2698,7 @@
    "_id": "lms:test:CA199",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 1000,
-    "COMMENTS": 1000
+    "VALUE": 2000
    }
   },
   {
@@ -3022,21 +2993,20 @@
    "_id": "lms:test:CBC",
    "source": "default",
    "fieldPrices": {
-    "HGB": 66.67,
-    "RBC": 66.67,
-    "HCT": 66.67,
-    "MCV": 66.67,
-    "MCH": 66.67,
-    "MCHC": 66.67,
-    "RDW": 66.67,
-    "WBC": 66.67,
-    "PLT": 66.67,
-    "NEUT": 66.67,
-    "LYMPH": 66.66,
-    "MONO": 66.66,
-    "EOS": 66.66,
-    "BASO": 66.66,
-    "COMMENTS": 66.66
+    "HGB": 71.43,
+    "RBC": 71.43,
+    "HCT": 71.43,
+    "MCV": 71.43,
+    "MCH": 71.43,
+    "MCHC": 71.43,
+    "RDW": 71.43,
+    "WBC": 71.43,
+    "PLT": 71.43,
+    "NEUT": 71.43,
+    "LYMPH": 71.43,
+    "MONO": 71.43,
+    "EOS": 71.42,
+    "BASO": 71.42
    }
   },
   {
@@ -3087,8 +3057,7 @@
    "_id": "lms:test:CEA",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -3138,8 +3107,7 @@
    "_id": "lms:test:CHOL",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 125,
-    "COMMENTS": 125
+    "VALUE": 250
    }
   },
   {
@@ -3190,8 +3158,7 @@
    "_id": "lms:test:CK-MB",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 450,
-    "COMMENTS": 450
+    "VALUE": 900
    }
   },
   {
@@ -3230,8 +3197,7 @@
    "_id": "lms:test:CMV-IGM",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 750,
-    "COMMENTS": 750
+    "RESULT": 1500
    }
   },
   {
@@ -3282,8 +3248,7 @@
    "_id": "lms:test:CORT",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -3326,8 +3291,7 @@
    "_id": "lms:test:COVID-PCR",
    "source": "default",
    "fieldPrices": {
-    "DETECTION": 2500,
-    "COMMENTS": 2500
+    "DETECTION": 5000
    }
   },
   {
@@ -3386,8 +3350,7 @@
    "_id": "lms:test:CPK",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 400,
-    "COMMENTS": 400
+    "VALUE": 800
    }
   },
   {
@@ -3455,8 +3418,7 @@
    "_id": "lms:test:CREAT",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 100,
-    "COMMENTS": 100
+    "VALUE": 200
    }
   },
   {
@@ -3507,8 +3469,7 @@
    "_id": "lms:test:CRP",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 300,
-    "COMMENTS": 300
+    "VALUE": 600
    }
   },
   {
@@ -3560,11 +3521,10 @@
    "_id": "lms:test:CSF-CS",
    "source": "default",
    "fieldPrices": {
-    "GROWTH": 300,
-    "ORGANISM": 300,
-    "COUNT": 300,
-    "SENS": 300,
-    "COMMENTS": 300
+    "GROWTH": 375,
+    "ORGANISM": 375,
+    "COUNT": 375,
+    "SENS": 375
    }
   },
   {
@@ -3685,15 +3645,14 @@
    "_id": "lms:test:CSF-RE",
    "source": "default",
    "fieldPrices": {
-    "COLOUR": 100,
-    "APPEARANCE": 100,
-    "WBC": 100,
-    "POLY": 100,
-    "LYMPH": 100,
-    "RBC": 100,
-    "PROTEIN": 100,
-    "GLUCOSE": 100,
-    "COMMENTS": 100
+    "COLOUR": 112.5,
+    "APPEARANCE": 112.5,
+    "WBC": 112.5,
+    "POLY": 112.5,
+    "LYMPH": 112.5,
+    "RBC": 112.5,
+    "PROTEIN": 112.5,
+    "GLUCOSE": 112.5
    }
   },
   {
@@ -3740,9 +3699,8 @@
    "_id": "lms:test:DCT",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 166.67,
-    "GRADE": 166.67,
-    "COMMENTS": 166.66
+    "RESULT": 250,
+    "GRADE": 250
    }
   },
   {
@@ -3792,8 +3750,7 @@
    "_id": "lms:test:DDIMER",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 900,
-    "COMMENTS": 900
+    "VALUE": 1800
    }
   },
   {
@@ -3835,9 +3792,8 @@
    "_id": "lms:test:DENGUE-AB",
    "source": "default",
    "fieldPrices": {
-    "IGM": 300,
-    "IGG": 300,
-    "COMMENTS": 300
+    "IGM": 450,
+    "IGG": 450
    }
   },
   {
@@ -3876,8 +3832,7 @@
    "_id": "lms:test:DENGUE-NS1",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 300,
-    "COMMENTS": 300
+    "RESULT": 600
    }
   },
   {
@@ -3935,8 +3890,7 @@
    "_id": "lms:test:E2",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -4028,11 +3982,10 @@
    "_id": "lms:test:ELEC",
    "source": "default",
    "fieldPrices": {
-    "NA": 90,
-    "K": 90,
-    "CL": 90,
-    "HCO3": 90,
-    "COMMENTS": 90
+    "NA": 112.5,
+    "K": 112.5,
+    "CL": 112.5,
+    "HCO3": 112.5
    }
   },
   {
@@ -4117,8 +4070,7 @@
    "_id": "lms:test:ESR",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 75,
-    "COMMENTS": 75
+    "VALUE": 150
    }
   },
   {
@@ -4177,8 +4129,7 @@
    "_id": "lms:test:FERRITIN",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 600,
-    "COMMENTS": 600
+    "VALUE": 1200
    }
   },
   {
@@ -4229,8 +4180,7 @@
    "_id": "lms:test:FIBRINOGEN",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 450,
-    "COMMENTS": 450
+    "VALUE": 900
    }
   },
   {
@@ -4282,11 +4232,10 @@
    "_id": "lms:test:FLUID-CS",
    "source": "default",
    "fieldPrices": {
-    "GROWTH": 240,
-    "ORGANISM": 240,
-    "COUNT": 240,
-    "SENS": 240,
-    "COMMENTS": 240
+    "GROWTH": 300,
+    "ORGANISM": 300,
+    "COUNT": 300,
+    "SENS": 300
    }
   },
   {
@@ -4331,10 +4280,9 @@
    "_id": "lms:test:FLUID-CYTO",
    "source": "default",
    "fieldPrices": {
-    "SITE": 450,
-    "FINDINGS": 450,
-    "DIAGNOSIS": 450,
-    "COMMENTS": 450
+    "SITE": 600,
+    "FINDINGS": 600,
+    "DIAGNOSIS": 600
    }
   },
   {
@@ -4379,10 +4327,9 @@
    "_id": "lms:test:FNAC",
    "source": "default",
    "fieldPrices": {
-    "SITE": 500,
-    "FINDINGS": 500,
-    "DIAGNOSIS": 500,
-    "COMMENTS": 500
+    "SITE": 666.67,
+    "FINDINGS": 666.67,
+    "DIAGNOSIS": 666.66
    }
   },
   {
@@ -4432,8 +4379,7 @@
    "_id": "lms:test:FOLATE",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -4491,8 +4437,7 @@
    "_id": "lms:test:FSH",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 600,
-    "COMMENTS": 600
+    "VALUE": 1200
    }
   },
   {
@@ -4543,8 +4488,7 @@
    "_id": "lms:test:FT3",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 300,
-    "COMMENTS": 300
+    "VALUE": 600
    }
   },
   {
@@ -4595,8 +4539,7 @@
    "_id": "lms:test:FT4",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 300,
-    "COMMENTS": 300
+    "VALUE": 600
    }
   },
   {
@@ -4646,8 +4589,7 @@
    "_id": "lms:test:G6PD",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 600,
-    "COMMENTS": 600
+    "VALUE": 1200
    }
   },
   {
@@ -4706,8 +4648,7 @@
    "_id": "lms:test:GGT",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 175,
-    "COMMENTS": 175
+    "VALUE": 350
    }
   },
   {
@@ -4759,8 +4700,7 @@
    "_id": "lms:test:GLU-F",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 75,
-    "COMMENTS": 75
+    "VALUE": 150
    }
   },
   {
@@ -4812,8 +4752,7 @@
    "_id": "lms:test:GLU-PP",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 75,
-    "COMMENTS": 75
+    "VALUE": 150
    }
   },
   {
@@ -4865,8 +4804,7 @@
    "_id": "lms:test:GLU-R",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 75,
-    "COMMENTS": 75
+    "VALUE": 150
    }
   },
   {
@@ -4908,9 +4846,8 @@
    "_id": "lms:test:GRAM",
    "source": "default",
    "fieldPrices": {
-    "CELLS": 100,
-    "ORGANISMS": 100,
-    "COMMENTS": 100
+    "CELLS": 150,
+    "ORGANISMS": 150
    }
   },
   {
@@ -4949,8 +4886,7 @@
    "_id": "lms:test:HAV-IGM",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 450,
-    "COMMENTS": 450
+    "RESULT": 900
    }
   },
   {
@@ -5022,8 +4958,7 @@
    "_id": "lms:test:HB",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 60,
-    "COMMENTS": 60
+    "VALUE": 120
    }
   },
   {
@@ -5109,12 +5044,11 @@
    "_id": "lms:test:HB-ELEC",
    "source": "default",
    "fieldPrices": {
-    "HBA": 416.67,
-    "HBA2": 416.67,
-    "HBF": 416.67,
-    "HBS": 416.67,
-    "INTERP": 416.66,
-    "COMMENTS": 416.66
+    "HBA": 500,
+    "HBA2": 500,
+    "HBF": 500,
+    "HBS": 500,
+    "INTERP": 500
    }
   },
   {
@@ -5164,8 +5098,7 @@
    "_id": "lms:test:HBA1C",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 350,
-    "COMMENTS": 350
+    "VALUE": 700
    }
   },
   {
@@ -5204,8 +5137,7 @@
    "_id": "lms:test:HBEAG",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 400,
-    "COMMENTS": 400
+    "RESULT": 800
    }
   },
   {
@@ -5244,8 +5176,7 @@
    "_id": "lms:test:HBSAG",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 250,
-    "COMMENTS": 250
+    "RESULT": 500
    }
   },
   {
@@ -5296,10 +5227,9 @@
    "_id": "lms:test:HBV-DNA",
    "source": "default",
    "fieldPrices": {
-    "DETECTION": 2250,
-    "VALUE": 2250,
-    "LOG10": 2250,
-    "COMMENTS": 2250
+    "DETECTION": 3000,
+    "VALUE": 3000,
+    "LOG10": 3000
    }
   },
   {
@@ -5342,8 +5272,7 @@
    "_id": "lms:test:HCV-QUAL",
    "source": "default",
    "fieldPrices": {
-    "DETECTION": 3000,
-    "COMMENTS": 3000
+    "DETECTION": 6000
    }
   },
   {
@@ -5394,10 +5323,9 @@
    "_id": "lms:test:HCV-RNA",
    "source": "default",
    "fieldPrices": {
-    "DETECTION": 2250,
-    "VALUE": 2250,
-    "LOG10": 2250,
-    "COMMENTS": 2250
+    "DETECTION": 3000,
+    "VALUE": 3000,
+    "LOG10": 3000
    }
   },
   {
@@ -5436,8 +5364,7 @@
    "_id": "lms:test:HEV-IGM",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 750,
-    "COMMENTS": 750
+    "RESULT": 1500
    }
   },
   {
@@ -5476,8 +5403,7 @@
    "_id": "lms:test:HIV",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 300,
-    "COMMENTS": 300
+    "RESULT": 600
    }
   },
   {
@@ -5528,10 +5454,9 @@
    "_id": "lms:test:HIV-VL",
    "source": "default",
    "fieldPrices": {
-    "DETECTION": 225,
-    "VALUE": 225,
-    "LOG10": 225,
-    "COMMENTS": 225
+    "DETECTION": 300,
+    "VALUE": 300,
+    "LOG10": 300
    }
   },
   {
@@ -5574,8 +5499,7 @@
    "_id": "lms:test:HPV-DNA",
    "source": "default",
    "fieldPrices": {
-    "DETECTION": 4000,
-    "COMMENTS": 4000
+    "DETECTION": 8000
    }
   },
   {
@@ -5614,8 +5538,7 @@
    "_id": "lms:test:HPYLORI-AB",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 300,
-    "COMMENTS": 300
+    "RESULT": 600
    }
   },
   {
@@ -5667,11 +5590,10 @@
    "_id": "lms:test:HVS-CS",
    "source": "default",
    "fieldPrices": {
-    "GROWTH": 180,
-    "ORGANISM": 180,
-    "COUNT": 180,
-    "SENS": 180,
-    "COMMENTS": 180
+    "GROWTH": 225,
+    "ORGANISM": 225,
+    "COUNT": 225,
+    "SENS": 225
    }
   },
   {
@@ -5749,10 +5671,9 @@
    "_id": "lms:test:IG-PANEL",
    "source": "default",
    "fieldPrices": {
-    "IGG": 625,
-    "IGA": 625,
-    "IGM": 625,
-    "COMMENTS": 625
+    "IGG": 833.34,
+    "IGA": 833.33,
+    "IGM": 833.33
    }
   },
   {
@@ -5803,8 +5724,7 @@
    "_id": "lms:test:IGE",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -5855,8 +5775,7 @@
    "_id": "lms:test:INSULIN",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -5943,10 +5862,9 @@
    "_id": "lms:test:IRON",
    "source": "default",
    "fieldPrices": {
-    "IRON": 300,
-    "TIBC": 300,
-    "TSAT": 300,
-    "COMMENTS": 300
+    "IRON": 400,
+    "TIBC": 400,
+    "TSAT": 400
    }
   },
   {
@@ -5991,9 +5909,8 @@
    "_id": "lms:test:KOH",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 100,
-    "FINDINGS": 100,
-    "COMMENTS": 100
+    "RESULT": 150,
+    "FINDINGS": 150
    }
   },
   {
@@ -6044,8 +5961,7 @@
    "_id": "lms:test:LDH",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 175,
-    "COMMENTS": 175
+    "VALUE": 350
    }
   },
   {
@@ -6210,15 +6126,14 @@
    "_id": "lms:test:LFT",
    "source": "default",
    "fieldPrices": {
-    "ALT": 88.89,
-    "AST": 88.89,
-    "ALP": 88.89,
-    "TBIL": 88.89,
-    "DBIL": 88.89,
-    "IBIL": 88.89,
-    "ALB": 88.89,
-    "TP": 88.89,
-    "COMMENTS": 88.88
+    "ALT": 100,
+    "AST": 100,
+    "ALP": 100,
+    "TBIL": 100,
+    "DBIL": 100,
+    "IBIL": 100,
+    "ALB": 100,
+    "TP": 100
    }
   },
   {
@@ -6276,8 +6191,7 @@
    "_id": "lms:test:LH",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 600,
-    "COMMENTS": 600
+    "VALUE": 1200
    }
   },
   {
@@ -6328,8 +6242,7 @@
    "_id": "lms:test:LIPASE",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 350,
-    "COMMENTS": 350
+    "VALUE": 700
    }
   },
   {
@@ -6449,13 +6362,12 @@
    "_id": "lms:test:LIPID",
    "source": "default",
    "fieldPrices": {
-    "TCHOL": 128.58,
-    "TG": 128.57,
-    "HDL": 128.57,
-    "LDL": 128.57,
-    "VLDL": 128.57,
-    "RATIO": 128.57,
-    "COMMENTS": 128.57
+    "TCHOL": 150,
+    "TG": 150,
+    "HDL": 150,
+    "LDL": 150,
+    "VLDL": 150,
+    "RATIO": 150
    }
   },
   {
@@ -6497,8 +6409,7 @@
    "_id": "lms:test:MALARIA-ICT",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 150,
-    "COMMENTS": 150
+    "RESULT": 300
    }
   },
   {
@@ -6549,8 +6460,7 @@
    "_id": "lms:test:MG",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 150,
-    "COMMENTS": 150
+    "VALUE": 300
    }
   },
   {
@@ -6599,9 +6509,8 @@
    "_id": "lms:test:MP-SMEAR",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 66.67,
-    "DENSITY": 66.67,
-    "COMMENTS": 66.66
+    "RESULT": 100,
+    "DENSITY": 100
    }
   },
   {
@@ -6653,8 +6562,7 @@
    "_id": "lms:test:NTPROBNP",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 2000,
-    "COMMENTS": 2000
+    "VALUE": 4000
    }
   },
   {
@@ -6716,9 +6624,8 @@
    "_id": "lms:test:OGTT",
    "source": "default",
    "fieldPrices": {
-    "FASTING": 166.67,
-    "TWOHR": 166.67,
-    "COMMENTS": 166.66
+    "FASTING": 250,
+    "TWOHR": 250
    }
   },
   {
@@ -6770,10 +6677,9 @@
    "_id": "lms:test:PAP",
    "source": "default",
    "fieldPrices": {
-    "ADEQUACY": 450,
-    "CATEGORY": 450,
-    "FINDINGS": 450,
-    "COMMENTS": 450
+    "ADEQUACY": 600,
+    "CATEGORY": 600,
+    "FINDINGS": 600
    }
   },
   {
@@ -6833,12 +6739,11 @@
    "_id": "lms:test:PBF",
    "source": "default",
    "fieldPrices": {
-    "RBCMORPH": 58.34,
-    "WBCMORPH": 58.34,
-    "PLTEST": 58.33,
-    "PARASITES": 58.33,
-    "IMPRESSION": 58.33,
-    "COMMENTS": 58.33
+    "RBCMORPH": 70,
+    "WBCMORPH": 70,
+    "PLTEST": 70,
+    "PARASITES": 70,
+    "IMPRESSION": 70
    }
   },
   {
@@ -6889,8 +6794,7 @@
    "_id": "lms:test:PCT",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 1750,
-    "COMMENTS": 1750
+    "VALUE": 3500
    }
   },
   {
@@ -6958,8 +6862,7 @@
    "_id": "lms:test:PCV",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 60,
-    "COMMENTS": 60
+    "VALUE": 120
    }
   },
   {
@@ -7010,8 +6913,7 @@
    "_id": "lms:test:PHOS",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 125,
-    "COMMENTS": 125
+    "VALUE": 250
    }
   },
   {
@@ -7093,16 +6995,15 @@
    "_id": "lms:test:PLEURAL-RE",
    "source": "default",
    "fieldPrices": {
-    "COLOUR": 80,
-    "APPEARANCE": 80,
-    "WBC": 80,
-    "NEUT": 80,
-    "LYMPH": 80,
-    "RBC": 80,
-    "PROTEIN": 80,
-    "GLUCOSE": 80,
-    "LDH": 80,
-    "COMMENTS": 80
+    "COLOUR": 88.89,
+    "APPEARANCE": 88.89,
+    "WBC": 88.89,
+    "NEUT": 88.89,
+    "LYMPH": 88.89,
+    "RBC": 88.89,
+    "PROTEIN": 88.89,
+    "GLUCOSE": 88.89,
+    "LDH": 88.88
    }
   },
   {
@@ -7154,8 +7055,7 @@
    "_id": "lms:test:PLT",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 75,
-    "COMMENTS": 75
+    "VALUE": 150
    }
   },
   {
@@ -7194,8 +7094,7 @@
    "_id": "lms:test:PREG",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 125,
-    "COMMENTS": 125
+    "RESULT": 250
    }
   },
   {
@@ -7254,8 +7153,7 @@
    "_id": "lms:test:PRL",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 600,
-    "COMMENTS": 600
+    "VALUE": 1200
    }
   },
   {
@@ -7304,8 +7202,7 @@
    "_id": "lms:test:PROG",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -7356,8 +7253,7 @@
    "_id": "lms:test:PROT-ALB",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 150,
-    "COMMENTS": 150
+    "VALUE": 300
    }
   },
   {
@@ -7408,8 +7304,7 @@
    "_id": "lms:test:PSA",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -7475,10 +7370,9 @@
    "_id": "lms:test:PT-INR",
    "source": "default",
    "fieldPrices": {
-    "PT": 112.5,
-    "CONTROL": 112.5,
-    "INR": 112.5,
-    "COMMENTS": 112.5
+    "PT": 150,
+    "CONTROL": 150,
+    "INR": 150
    }
   },
   {
@@ -7529,8 +7423,7 @@
    "_id": "lms:test:PTH",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 1250,
-    "COMMENTS": 1250
+    "VALUE": 2500
    }
   },
   {
@@ -7581,8 +7474,7 @@
    "_id": "lms:test:RETIC",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 125,
-    "COMMENTS": 125
+    "VALUE": 250
    }
   },
   {
@@ -7636,9 +7528,8 @@
    "_id": "lms:test:RF",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 166.67,
-    "VALUE": 166.67,
-    "COMMENTS": 166.66
+    "RESULT": 250,
+    "VALUE": 250
    }
   },
   {
@@ -7784,13 +7675,12 @@
    "_id": "lms:test:RFT",
    "source": "default",
    "fieldPrices": {
-    "UREA": 114.29,
-    "CREAT": 114.29,
-    "URIC": 114.29,
-    "NA": 114.29,
-    "K": 114.28,
-    "CL": 114.28,
-    "COMMENTS": 114.28
+    "UREA": 133.34,
+    "CREAT": 133.34,
+    "URIC": 133.33,
+    "NA": 133.33,
+    "K": 133.33,
+    "CL": 133.33
    }
   },
   {
@@ -7842,9 +7732,8 @@
    "_id": "lms:test:RUBELLA-IGG",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 366.67,
-    "VALUE": 366.67,
-    "COMMENTS": 366.66
+    "RESULT": 550,
+    "VALUE": 550
    }
   },
   {
@@ -8003,20 +7892,19 @@
    "_id": "lms:test:SEMEN",
    "source": "default",
    "fieldPrices": {
-    "VOLUME": 57.15,
-    "COLOUR": 57.15,
-    "LIQUEFACTION": 57.15,
-    "VISCOSITY": 57.15,
-    "PH": 57.14,
-    "CONC": 57.14,
-    "TOTAL": 57.14,
-    "TOTMOT": 57.14,
-    "PROGMOT": 57.14,
-    "VITAL": 57.14,
-    "MORPH": 57.14,
-    "PUS": 57.14,
-    "RBCS": 57.14,
-    "COMMENTS": 57.14
+    "VOLUME": 61.54,
+    "COLOUR": 61.54,
+    "LIQUEFACTION": 61.54,
+    "VISCOSITY": 61.54,
+    "PH": 61.54,
+    "CONC": 61.54,
+    "TOTAL": 61.54,
+    "TOTMOT": 61.54,
+    "PROGMOT": 61.54,
+    "VITAL": 61.54,
+    "MORPH": 61.54,
+    "PUS": 61.53,
+    "RBCS": 61.53
    }
   },
   {
@@ -8055,8 +7943,7 @@
    "_id": "lms:test:SICKLE",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 150,
-    "COMMENTS": 150
+    "RESULT": 300
    }
   },
   {
@@ -8108,11 +7995,10 @@
    "_id": "lms:test:SPUTUM-CS",
    "source": "default",
    "fieldPrices": {
-    "GROWTH": 180,
-    "ORGANISM": 180,
-    "COUNT": 180,
-    "SENS": 180,
-    "COMMENTS": 180
+    "GROWTH": 225,
+    "ORGANISM": 225,
+    "COUNT": 225,
+    "SENS": 225
    }
   },
   {
@@ -8164,11 +8050,10 @@
    "_id": "lms:test:STOOL-CS",
    "source": "default",
    "fieldPrices": {
-    "GROWTH": 180,
-    "ORGANISM": 180,
-    "COUNT": 180,
-    "SENS": 180,
-    "COMMENTS": 180
+    "GROWTH": 225,
+    "ORGANISM": 225,
+    "COUNT": 225,
+    "SENS": 225
    }
   },
   {
@@ -8207,8 +8092,7 @@
    "_id": "lms:test:STOOL-HP",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 600,
-    "COMMENTS": 600
+    "RESULT": 1200
    }
   },
   {
@@ -8247,8 +8131,7 @@
    "_id": "lms:test:STOOL-OB",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 150,
-    "COMMENTS": 150
+    "RESULT": 300
    }
   },
   {
@@ -8341,16 +8224,15 @@
    "_id": "lms:test:STOOL-RE",
    "source": "default",
    "fieldPrices": {
-    "COLOUR": 20,
-    "CONSISTENCY": 20,
-    "MUCUS": 20,
-    "BLOOD": 20,
-    "PUS": 20,
-    "RBCS": 20,
-    "OVA": 20,
-    "FOOD": 20,
-    "OTHER": 20,
-    "COMMENTS": 20
+    "COLOUR": 22.23,
+    "CONSISTENCY": 22.23,
+    "MUCUS": 22.22,
+    "BLOOD": 22.22,
+    "PUS": 22.22,
+    "RBCS": 22.22,
+    "OVA": 22.22,
+    "FOOD": 22.22,
+    "OTHER": 22.22
    }
   },
   {
@@ -8389,8 +8271,7 @@
    "_id": "lms:test:STOOL-ROTA",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 450,
-    "COMMENTS": 450
+    "RESULT": 900
    }
   },
   {
@@ -8440,9 +8321,8 @@
    "_id": "lms:test:STOOL-RS",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 83.34,
-    "PH": 83.33,
-    "COMMENTS": 83.33
+    "RESULT": 125,
+    "PH": 125
    }
   },
   {
@@ -8501,8 +8381,7 @@
    "_id": "lms:test:TESTO",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 750,
-    "COMMENTS": 750
+    "VALUE": 1500
    }
   },
   {
@@ -8580,10 +8459,9 @@
    "_id": "lms:test:TFT",
    "source": "default",
    "fieldPrices": {
-    "T3": 300,
-    "T4": 300,
-    "TSH": 300,
-    "COMMENTS": 300
+    "T3": 400,
+    "T4": 400,
+    "TSH": 400
    }
   },
   {
@@ -8633,8 +8511,7 @@
    "_id": "lms:test:TG",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 125,
-    "COMMENTS": 125
+    "VALUE": 250
    }
   },
   {
@@ -8686,11 +8563,10 @@
    "_id": "lms:test:THROAT-CS",
    "source": "default",
    "fieldPrices": {
-    "GROWTH": 140,
-    "ORGANISM": 140,
-    "COUNT": 140,
-    "SENS": 140,
-    "COMMENTS": 140
+    "GROWTH": 175,
+    "ORGANISM": 175,
+    "COUNT": 175,
+    "SENS": 175
    }
   },
   {
@@ -8729,8 +8605,7 @@
    "_id": "lms:test:TOXO-IGM",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 750,
-    "COMMENTS": 750
+    "RESULT": 1500
    }
   },
   {
@@ -8769,8 +8644,7 @@
    "_id": "lms:test:TPHA",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 300,
-    "COMMENTS": 300
+    "RESULT": 600
    }
   },
   {
@@ -8821,8 +8695,7 @@
    "_id": "lms:test:TROP-I",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 900,
-    "COMMENTS": 900
+    "VALUE": 1800
    }
   },
   {
@@ -8873,8 +8746,7 @@
    "_id": "lms:test:TSH",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 300,
-    "COMMENTS": 300
+    "VALUE": 600
    }
   },
   {
@@ -8916,9 +8788,8 @@
    "_id": "lms:test:TYPHIDOT",
    "source": "default",
    "fieldPrices": {
-    "IGM": 233.34,
-    "IGG": 233.33,
-    "COMMENTS": 233.33
+    "IGM": 350,
+    "IGG": 350
    }
   },
   {
@@ -8969,8 +8840,7 @@
    "_id": "lms:test:UREA",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 100,
-    "COMMENTS": 100
+    "VALUE": 200
    }
   },
   {
@@ -9029,8 +8899,7 @@
    "_id": "lms:test:URIC",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 125,
-    "COMMENTS": 125
+    "VALUE": 250
    }
   },
   {
@@ -9088,10 +8957,9 @@
    "_id": "lms:test:URINE-24P",
    "source": "default",
    "fieldPrices": {
-    "VOLUME": 175,
-    "CONC": 175,
-    "TOTAL": 175,
-    "COMMENTS": 175
+    "VOLUME": 233.34,
+    "CONC": 233.33,
+    "TOTAL": 233.33
    }
   },
   {
@@ -9142,8 +9010,7 @@
    "_id": "lms:test:URINE-ACR",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 450,
-    "COMMENTS": 450
+    "VALUE": 900
    }
   },
   {
@@ -9197,11 +9064,10 @@
    "_id": "lms:test:URINE-CS",
    "source": "default",
    "fieldPrices": {
-    "GROWTH": 160,
-    "ORGANISM": 160,
-    "COUNT": 160,
-    "SENS": 160,
-    "COMMENTS": 160
+    "GROWTH": 200,
+    "ORGANISM": 200,
+    "COUNT": 200,
+    "SENS": 200
    }
   },
   {
@@ -9252,8 +9118,7 @@
    "_id": "lms:test:URINE-PCR",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 350,
-    "COMMENTS": 350
+    "VALUE": 700
    }
   },
   {
@@ -9439,25 +9304,24 @@
    "_id": "lms:test:URINE-RE",
    "source": "default",
    "fieldPrices": {
-    "COLOUR": 10.53,
-    "APPEARANCE": 10.53,
-    "SG": 10.53,
-    "PH": 10.53,
-    "PROTEIN": 10.53,
-    "GLUCOSE": 10.53,
-    "KETONES": 10.53,
-    "BLOOD": 10.53,
-    "BILIRUBIN": 10.53,
-    "UROBILINOGEN": 10.53,
-    "NITRITE": 10.53,
-    "LEUKO": 10.53,
-    "RBCS": 10.52,
-    "WBCS": 10.52,
-    "EPITHELIAL": 10.52,
-    "CRYSTALS": 10.52,
-    "CASTS": 10.52,
-    "OTHER": 10.52,
-    "COMMENTS": 10.52
+    "COLOUR": 11.12,
+    "APPEARANCE": 11.12,
+    "SG": 11.11,
+    "PH": 11.11,
+    "PROTEIN": 11.11,
+    "GLUCOSE": 11.11,
+    "KETONES": 11.11,
+    "BLOOD": 11.11,
+    "BILIRUBIN": 11.11,
+    "UROBILINOGEN": 11.11,
+    "NITRITE": 11.11,
+    "LEUKO": 11.11,
+    "RBCS": 11.11,
+    "WBCS": 11.11,
+    "EPITHELIAL": 11.11,
+    "CRYSTALS": 11.11,
+    "CASTS": 11.11,
+    "OTHER": 11.11
    }
   },
   {
@@ -9507,9 +9371,8 @@
    "_id": "lms:test:VDRL",
    "source": "default",
    "fieldPrices": {
-    "RESULT": 116.67,
-    "TITRE": 116.67,
-    "COMMENTS": 116.66
+    "RESULT": 175,
+    "TITRE": 175
    }
   },
   {
@@ -9560,8 +9423,7 @@
    "_id": "lms:test:VITD",
    "source": "default",
    "fieldPrices": {
-    "VALUE": 1250,
-    "COMMENTS": 1250
+    "VALUE": 2500
    }
   },
   {
@@ -9641,11 +9503,10 @@
    "_id": "lms:test:WIDAL",
    "source": "default",
    "fieldPrices": {
-    "TO": 70,
-    "TH": 70,
-    "AH": 70,
-    "BH": 70,
-    "COMMENTS": 70
+    "TO": 87.5,
+    "TH": 87.5,
+    "AH": 87.5,
+    "BH": 87.5
    }
   },
   {
@@ -9697,11 +9558,10 @@
    "_id": "lms:test:WOUND-CS",
    "source": "default",
    "fieldPrices": {
-    "GROWTH": 160,
-    "ORGANISM": 160,
-    "COUNT": 160,
-    "SENS": 160,
-    "COMMENTS": 160
+    "GROWTH": 200,
+    "ORGANISM": 200,
+    "COUNT": 200,
+    "SENS": 200
    }
   },
   {
@@ -9758,9 +9618,8 @@
    "_id": "lms:test:XPERT-MTB",
    "source": "default",
    "fieldPrices": {
-    "MTB": 1166.67,
-    "RIF": 1166.67,
-    "COMMENTS": 1166.66
+    "MTB": 1750,
+    "RIF": 1750
    }
   },
   {
