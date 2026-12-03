@@ -3,7 +3,8 @@ if (setupEvents.handleSquirrelEvent()) {
   return;
 }
 
-const { app, BrowserWindow, screen, ipcMain, dialog, Menu, shell } = require("electron");
+const { app, BrowserWindow, screen, ipcMain, dialog, Menu, shell, safeStorage } = require("electron");
+const sessionVault = require("./updater/sessionVault");
 const path = require("path");
 const url = require("url");
 const fs = require("fs");
@@ -88,7 +89,7 @@ function getServerUrl() {
 function saveUserData(userData) {
   try {
     if (!store) throw new Error("Store is not initialized");
-    store.set("userData", userData || null);
+    store.set("userData", sessionVault.seal(safeStorage, userData || null));   // the login token is saved encrypted, never the password
     logInfo("User data saved");
   } catch (e) {
     logError(`saveUserData failed: ${e.message}`);
@@ -98,8 +99,9 @@ function saveUserData(userData) {
 function getUserData() {
   try {
     if (!store) throw new Error("Store is not initialized");
-    const userData = store.get("userData", null);
+    const { value: userData, upgrade } = sessionVault.open(safeStorage, store.get("userData", null));
     if (!userData) logInfo("No user data found");
+    if (upgrade) store.set("userData", sessionVault.seal(safeStorage, userData));   // an older plain-text session is re-saved encrypted
     return userData;
   } catch (e) {
     logError(`getUserData failed: ${e.message}`);
@@ -627,6 +629,13 @@ Close it, or restart the computer, and open the application again.`;
   });
 });
 
+// "Stay signed in" unticked at sign-in: the session is forgotten when the app closes.
+app.on("before-quit", () => {
+  try {
+    if (store && !sessionVault.keepOnExit(getUserData())) deleteUserData();
+  } catch (e) { /* never block quitting */ }
+});
+
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
     app.quit();
@@ -695,6 +704,37 @@ ipcMain.handle("delete-user-data", async () => {
     return { success: false, error: error.message };
   }
 });
+
+// -------------------------------
+// Saved logins: "Save this login on this PC". Username + password are kept SEALED (Windows protection, this PC and
+// Windows user only). The sign-in screen asks for suggestions after two or three letters; the list holds names only,
+// and a password is handed out for the one name that was picked.
+// -------------------------------
+const cleanLogin = (v) => {
+  const username = typeof v?.username === "string" ? v.username.trim() : "";
+  const password = typeof v?.password === "string" ? v.password : "";
+  if (!username || username.length > 60 || !password || password.length > 200) return null;
+  return { username, password };
+};
+const readLogins = () => {
+  const { value } = sessionVault.open(safeStorage, store.get("savedLogins", null));
+  return Array.isArray(value) ? value : [];
+};
+const writeLogins = (list) => store.set("savedLogins", sessionVault.seal(safeStorage, list));
+ipcMain.handle("saved-logins:available", async () => { await ensureStore(); return sessionVault.canSeal(safeStorage); });
+ipcMain.handle("saved-logins:match", async (_e, text) => { try { await ensureStore(); return sessionVault.matchLogins(readLogins(), text); } catch (e) { return []; } });
+ipcMain.handle("saved-logins:password", async (_e, username) => { try { await ensureStore(); return sessionVault.passwordFor(readLogins(), username); } catch (e) { return null; } });
+ipcMain.handle("saved-logins:save", async (_e, login) => {
+  try {
+    await ensureStore();
+    const clean = cleanLogin(login);
+    if (!clean) return { success: false, error: "invalid" };
+    if (!sessionVault.canSeal(safeStorage)) return { success: false, error: "encryption-unavailable" };   // never save a password in plain text
+    writeLogins(sessionVault.upsertLogin(readLogins(), clean));
+    return { success: true };
+  } catch (e) { logError(`saved-logins:save failed: ${e.message}`); return { success: false, error: "failed" }; }
+});
+ipcMain.handle("saved-logins:forget", async (_e, username) => { try { await ensureStore(); writeLogins(sessionVault.forgetLogin(readLogins(), username)); return { success: true }; } catch (e) { return { success: false }; } });
 
 ipcMain.handle("save-server-url", async (_event, serverIp) => {
   try {

@@ -10,11 +10,12 @@
  * Sign-in data and the server address are small JSON files in the app's own user-data folder. The one runtime
  * dependency is the updater (updater/, copied from shared/updater).
  */
-const { app, BrowserWindow, screen, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, screen, ipcMain, shell, safeStorage } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const http = require("http");
 const { registerDeskUpdates } = require("./updater/desk");
+const sessionVault = require("./updater/sessionVault");
 
 const DEV_SERVER_URL = process.env.LAB_DEV_SERVER_URL || "";   // optional: the Vite dev server of the lab entry
 const SERVER_PORT = 8100;
@@ -43,8 +44,39 @@ const log = (level, message) => {
 };
 
 // ---- IPC ----------------------------------------------------------------------------------------------------------
-ipcMain.handle("save-user-data", (_e, userData) => { try { writeJson("user.json", userData || null); return { success: true }; } catch (e) { log("error", `save-user-data: ${e.message}`); return { success: false, error: e.message }; } });
-ipcMain.handle("get-user-data", () => readJson("user.json", null));
+// The login token is saved encrypted (never the password).
+ipcMain.handle("save-user-data", (_e, userData) => { try { writeJson("user.json", sessionVault.seal(safeStorage, userData || null)); return { success: true }; } catch (e) { log("error", `save-user-data: ${e.message}`); return { success: false, error: e.message }; } });
+const loadUser = () => {
+  const { value, upgrade } = sessionVault.open(safeStorage, readJson("user.json", null));
+  if (upgrade) { try { writeJson("user.json", sessionVault.seal(safeStorage, value)); } catch (e) { /* stays readable as before */ } }   // an older plain-text session is re-saved encrypted
+  return value;
+};
+ipcMain.handle("get-user-data", () => loadUser());
+// "Stay signed in" unticked at sign-in: the session is forgotten when the app closes.
+app.on("before-quit", () => { try { if (!sessionVault.keepOnExit(loadUser())) fs.rmSync(fileOf("user.json"), { force: true }); } catch (e) { /* never block quitting */ } });
+// ---- Saved logins: "Save this login on this PC" (see the reception apps). Sealed list in logins.json; the list answered to the
+// sign-in screen holds names only, and a password is handed out for the one name that was picked.
+const cleanLogin = (v) => {
+  const username = typeof v?.username === "string" ? v.username.trim() : "";
+  const password = typeof v?.password === "string" ? v.password : "";
+  if (!username || username.length > 60 || !password || password.length > 200) return null;
+  return { username, password };
+};
+const readLogins = () => { const { value } = sessionVault.open(safeStorage, readJson("logins.json", null)); return Array.isArray(value) ? value : []; };
+const writeLogins = (list) => writeJson("logins.json", sessionVault.seal(safeStorage, list));
+ipcMain.handle("saved-logins:available", () => sessionVault.canSeal(safeStorage));
+ipcMain.handle("saved-logins:match", (_e, text) => { try { return sessionVault.matchLogins(readLogins(), text); } catch (e) { return []; } });
+ipcMain.handle("saved-logins:password", (_e, username) => { try { return sessionVault.passwordFor(readLogins(), username); } catch (e) { return null; } });
+ipcMain.handle("saved-logins:save", (_e, login) => {
+  try {
+    const clean = cleanLogin(login);
+    if (!clean) return { success: false, error: "invalid" };
+    if (!sessionVault.canSeal(safeStorage)) return { success: false, error: "encryption-unavailable" };   // never save a password in plain text
+    writeLogins(sessionVault.upsertLogin(readLogins(), clean));
+    return { success: true };
+  } catch (e) { log("error", `saved-logins:save: ${e.message}`); return { success: false, error: "failed" }; }
+});
+ipcMain.handle("saved-logins:forget", (_e, username) => { try { writeLogins(sessionVault.forgetLogin(readLogins(), username)); return { success: true }; } catch (e) { return { success: false }; } });
 ipcMain.handle("delete-user-data", () => { try { fs.rmSync(fileOf("user.json"), { force: true }); return { success: true }; } catch (e) { return { success: false, error: e.message }; } });
 
 const normalizeUrl = (raw) => {

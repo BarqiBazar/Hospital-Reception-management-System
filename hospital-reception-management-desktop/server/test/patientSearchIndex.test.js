@@ -145,3 +145,50 @@ test("the sliced phone lookup gives exactly the same answer as the plain one, an
   assert.ok(ran, "a pending callback ran during the lookup");
   idx.stop();
 });
+// Each of these makes its own patient, so what earlier tests renamed or deleted cannot matter.
+const withPatient = async (over, body) => {
+  const doc = make({ _id: "dashcase", patient_id: "THQ-KH-QZX-4321", name: "Dash Case", cardNumber: "ZX-9001", phone: "0399-8887776", ...over });
+  await db.put(doc);
+  const idx = new PatientSearchIndex({ db, log: quiet }); await idx.start();
+  try { await body(idx, doc); } finally { idx.stop(); await db.remove(await db.get("dashcase")); }
+};
+
+test("dashes never matter: an ID or card is found with its dashes typed, left out, or put somewhere else", async () => {
+  await withPatient({}, async (idx, doc) => {
+    const found = (terms) => idx.search(OWNER, terms, 200).ids;
+    const flat = "thqkhqzx4321";
+    const variants = ["THQ-KH-QZX-4321", "thq-kh-qzx-4321", flat, "qzx4321", "QZX-4321", "kh-qzx4321", "thq-khqzx-4321", flat.split("").join("-"), "zx4321"];
+    for (const typed of variants) assert.ok(found([typed]).includes(doc._id), `"${typed}" should find the patient`);
+    assert.ok(found(["zx9001"]).includes(doc._id));                       // card ZX-9001 typed without the dash
+    assert.ok(found(["zx-9001"]).includes(doc._id));                      // and with it, as before
+    assert.ok(found(["03998887776"]).includes(doc._id));                  // phone 0399-8887776 without the dash
+    assert.ok(found(["0399-8887776"]).includes(doc._id));                 // and with it
+    assert.ok(found(["qzx", "4321"]).includes(doc._id));                  // several words still all have to match
+    assert.deepStrictEqual(found(["-"]), []);                             // only dashes: nothing to look for
+    assert.deepStrictEqual(found(["---"]), []);
+    assert.ok(!found(["thqkhqzx4322"]).includes(doc._id));                // a different number is still not found
+  });
+});
+
+test("the name-and-ID search ignores dashes too, but still looks at those two fields only", async () => {
+  await withPatient({}, async (idx, doc) => {
+    const { FIELD } = require("../utils/patientSearchIndex");
+    const nameOrId = (terms) => idx.search(OWNER, terms, 200, [FIELD.name, FIELD.patientId]).ids;
+    assert.ok(nameOrId(["thqkhqzx4321"]).includes(doc._id));
+    assert.ok(nameOrId(["qzx-4321"]).includes(doc._id));
+    assert.ok(nameOrId(["dashcase"]).length === 0 && nameOrId(["dash", "case"]).includes(doc._id));   // the name, as before
+    assert.ok(!nameOrId(["zx9001"]).includes(doc._id));                   // a card number is not part of this search
+    assert.ok(!nameOrId(["03998887776"]).includes(doc._id));              // nor is a phone number
+  });
+});
+
+test("a name with a dash is found with or without it", async () => {
+  await db.put(make({ _id: "dashname", name: "Gul-e-Rana", createdAt: "2026-04-01T10:00:00.000Z" }));
+  const idx = new PatientSearchIndex({ db, log: quiet }); await idx.start();
+  const names = async (terms) => (await db.allDocs({ keys: idx.search(OWNER, terms).ids, include_docs: true })).rows.map((r) => r.doc.name).sort();
+  assert.deepStrictEqual(await names(["gul-e-rana"]), ["Gul-e-Rana"]);
+  assert.deepStrictEqual(await names(["gulerana"]), ["Gul-e-Rana"]);
+  assert.deepStrictEqual(await names(["gul", "rana"]), ["Gul-e-Rana"]);
+  idx.stop();
+  await db.remove(await db.get("dashname"));
+});

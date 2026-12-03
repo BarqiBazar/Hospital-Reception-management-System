@@ -36,6 +36,32 @@ export default function Login() {
   const navigate = useNavigate();
 
   const [identifier, setIdentifier] = useState(""); // username OR email
+  // Saved logins: "Save this login on this PC" keeps the username + password (encrypted by the app, this PC only). Typing two
+  // or three letters of a saved username lists the matches; picking one fills in the username and password.
+  const [saveLogin, setSaveLogin] = useState(false);
+  const [canSaveLogin, setCanSaveLogin] = useState(false);   // false where the PC cannot encrypt: passwords are then never saved
+  const [suggestions, setSuggestions] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  useEffect(() => { (async () => { try { setCanSaveLogin(!!(await window.electronAPI?.savedLogins?.available?.())); } catch { setCanSaveLogin(false); } })(); }, []);
+  useEffect(() => {
+    let live = true;
+    const text = identifier.trim();
+    if (text.length < 2) { setSuggestions([]); return undefined; }
+    (async () => { try { const names = await window.electronAPI?.savedLogins?.match?.(text); if (live) setSuggestions(Array.isArray(names) ? names.filter((n) => n.toLowerCase() !== text.toLowerCase()) : []); } catch { if (live) setSuggestions([]); } })();
+    return () => { live = false; };
+  }, [identifier]);
+  const pickSaved = async (name) => {
+    try {
+      const saved = await window.electronAPI?.savedLogins?.password?.(name);
+      setIdentifier(name);
+      if (saved) { setPassword(saved); setSaveLogin(true); }
+    } catch { setIdentifier(name); }
+    setShowSuggestions(false);
+  };
+  const forgetSaved = async (name) => {
+    try { await window.electronAPI?.savedLogins?.forget?.(name); } catch { /* ignore */ }
+    setSuggestions((list) => list.filter((n) => n !== name));
+  };
   const [password, setPassword] = useState("");
   const [server, setServer] = useState("");
   const [detecting, setDetecting] = useState(false);
@@ -231,7 +257,10 @@ export default function Login() {
           name: d.name || "",
           email: d.email || id || "",
           token: d.token || "",
+          remember: false,   // the app opens at the sign-in screen every time
         });
+        // Only when asked: keep this login so it can be picked next time.
+        if (saveLogin && canSaveLogin) { try { await window.electronAPI?.savedLogins?.save?.({ username: id, password }); } catch { /* signing in still works */ } }
         clearAuthCache();
         // Settings (fees, patient categories) were fetched before this session existed and 401'd.
         // Tell the provider to load them now, or the registration desk opens with no patient types
@@ -271,8 +300,11 @@ export default function Login() {
         department: d.department || null,
         allowedOpds: Array.isArray(d.allowedOpds) ? d.allowedOpds : [],
         defaultCategory: d.defaultCategory || null,
+        remember: false,   // the app opens at the sign-in screen every time
       };
       await window.electronAPI?.saveUserData?.(userData);
+      // Only when asked: keep this login so it can be picked next time.
+      if (saveLogin && canSaveLogin) { try { await window.electronAPI?.savedLogins?.save?.({ username: id, password }); } catch { /* signing in still works */ } }
       // The API client caches the signed-in identity for 5 minutes. Without this the NEXT request
       // still carries the PREVIOUS session's token, the server answers 401, and the 401 handler wipes
       // the session and bounces straight back to this screen — a successful login that "doesn't stick".
@@ -390,14 +422,31 @@ export default function Login() {
         )}
 
         <div className="p-fluid flex flex-col gap-4">
-          <InputText
-            id="identifier"
-            value={identifier}
-            onChange={(e) => setIdentifier(e.target.value)}
-            placeholder="Username"
-            autoFocus
-            required
-          />
+          <div className="relative">
+            <InputText
+              id="identifier"
+              value={identifier}
+              onChange={(e) => { setIdentifier(e.target.value); setShowSuggestions(true); }}
+              onFocus={() => setShowSuggestions(true)}
+              onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+              placeholder="Username"
+              autoComplete="off"
+              autoFocus
+              required
+            />
+            {showSuggestions && suggestions.length > 0 && (
+              <ul id="saved-login-list" className="absolute left-0 right-0 z-20 m-0 p-1 list-none rounded-lg shadow-lg" style={{ top: "100%", marginTop: 4, background: "#fff", border: "1px solid #cbd5e1" }}>
+                {suggestions.map((name) => (
+                  <li key={name} className="flex items-center gap-2 px-3 py-2 rounded cursor-pointer hover:bg-slate-100" onMouseDown={(e) => { e.preventDefault(); pickSaved(name); }}>
+                    <i className="pi pi-user text-xs" style={{ color: "#64748b" }} />
+                    <span className="flex-1 text-sm">{name}</span>
+                    <span className="text-[11px]" style={{ color: "#94a3b8" }}>saved</span>
+                    <i className="pi pi-times text-xs" title="Forget this saved login" style={{ color: "#94a3b8" }} onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); forgetSaved(name); }} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           <Password
             inputId="password"
             value={password}
@@ -407,6 +456,12 @@ export default function Login() {
             placeholder="Password"
             required
           />
+          {canSaveLogin && (
+            <label htmlFor="save-login" className="flex items-center gap-2 text-sm cursor-pointer select-none" style={{ color: "#475569" }}>
+              <input id="save-login" type="checkbox" checked={saveLogin} onChange={(e) => setSaveLogin(e.target.checked)} style={{ width: 18, height: 18, minWidth: 18, minHeight: 18, flex: "0 0 18px", accentColor: "#2563eb", cursor: "pointer" }} />
+              <span className="font-medium">Remember me</span>
+            </label>
+          )}
         </div>
 
         {/* Lockout panel — after too many failed attempts. Confirm to unlock now, or wait out the timer. */}

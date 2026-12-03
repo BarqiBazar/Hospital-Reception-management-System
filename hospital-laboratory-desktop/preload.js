@@ -6,6 +6,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
   appMode: "laboratory",
   saveUserData: (userData) => ipcRenderer.invoke("save-user-data", userData),
   getUserData: () => ipcRenderer.invoke("get-user-data"),
+  savedLogins: {
+    available: () => ipcRenderer.invoke("saved-logins:available"),
+    match: (text) => ipcRenderer.invoke("saved-logins:match", text),
+    password: (username) => ipcRenderer.invoke("saved-logins:password", username),
+    save: (login) => ipcRenderer.invoke("saved-logins:save", login),
+    forget: (username) => ipcRenderer.invoke("saved-logins:forget", username),
+  },
   deleteUserData: () => ipcRenderer.invoke("delete-user-data"),
   saveServerUrl: (serverIp) => ipcRenderer.invoke("save-server-url", serverIp),
   getServerUrl: () => ipcRenderer.invoke("get-server-url"),

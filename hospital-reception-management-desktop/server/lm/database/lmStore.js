@@ -231,8 +231,11 @@ const createLmStore = ({ db, configDb } = {}) => {
   const searchByPatientRef = async (view, hospitalId, term, { limit = 50, skip = 0, filter = null, exact = false } = {}) => {
     const map = await refList(view);
     const needle = String(term).trim().toUpperCase();
+    // A part of an ID matches with or without its dashes: "BEU0800", "BEU-0800" and "THQKHBEU0800" all find THQ-KH-BEU-0800.
+    const flat = needle.replace(/-/g, "");
+    const partial = (e) => e.ref.includes(needle) || (flat.length > 0 && (e.flat === undefined ? (e.flat = e.ref.replace(/-/g, "")) : e.flat).includes(flat));
     const found = [];
-    for (const [id, e] of map) if (e.hospitalId === hospitalId && (exact ? e.ref === needle : e.ref.includes(needle))) found.push({ id, time: e.time });
+    for (const [id, e] of map) if (e.hospitalId === hospitalId && (exact ? e.ref === needle : partial(e))) found.push({ id, time: e.time });
     found.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
     if (filter) {
       // Only some documents may be shown (e.g. a receptionist sees only their own orders): read the matches in small groups until the page is full.

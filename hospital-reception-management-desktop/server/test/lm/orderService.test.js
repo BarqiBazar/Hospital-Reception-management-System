@@ -249,3 +249,16 @@ test("list: newest first, exact lookups by order number and patient id, status f
     assert.equal((await store.allLmDocs()).filter((d) => d.type === "lms_order").length, 4);
   } finally { await cleanup(); }
 });
+
+test("list: a patient ID is found by a part of it, with or without its dashes", async () => {
+  const { orders, cleanup } = await setup();
+  try {
+    await orders.syncFromTransaction(labTx({ _id: "d1", orderNumber: "R-1", patient_ref: "THQ-KH-BEU-0800", createdAt: "2026-11-10T08:00:00.000Z" }));
+    await orders.syncFromTransaction(labTx({ _id: "d2", orderNumber: "R-2", patient_ref: "THQ-KH-AAA-0003", createdAt: "2026-11-11T08:00:00.000Z" }));
+    const find = async (q) => (await orders.list({ hospitalId: "admin-1", patientRef: q })).map((o) => o.hmsOrderNumber);
+    for (const q of ["THQ-KH-BEU-0800", "BEU-0800", "BEU0800", "THQKHBEU0800", "beu0800", "B-E-U-0800"]) assert.deepEqual(await find(q), ["R-1"], q);
+    assert.deepEqual(await find("AAA0003"), ["R-2"]);
+    assert.deepEqual(await find("THQKH"), ["R-2", "R-1"]);
+    assert.deepEqual(await find("BEU0801"), []);
+  } finally { await cleanup(); }
+});

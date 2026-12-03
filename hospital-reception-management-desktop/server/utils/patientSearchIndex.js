@@ -17,9 +17,11 @@
 const fs = require("fs");
 const path = require("path");
 
+const FIELD = { name: 0, father: 1, patientId: 2, phone: 3, cnic: 4, card: 5, district: 6, phoneDigits: 7, cnicDigits: 8 };
+const UNDASHED_AT = 9;   // field 9 + n is the dash-free copy of field n (n = 0..5)
 const SEP = "\x1f";            // between fields of one patient (cannot appear in typed text)
 const EOL = "\n";              // end of one patient
-const VERSION = 1;
+const VERSION = 2;           // 2: lines carry a dash-free copy of their text, so a dash typed or missed never stops a match
 const PAGE = 2000;             // patients read per request while building
 const DELTA_LIMIT = 20000;     // merge the delta back into the big list past this many entries
 const SNAPSHOT_EVERY_MS = 10 * 60 * 1000;
@@ -29,16 +31,25 @@ const digits = (v) => `${v || ""}`.replace(/\D/g, "");
 const ownerOf = (doc) => doc.admin || doc.createdBy || "";
 
 /** One patient → [line text, createdAt ms]. Field order: name, father, patient_id, phone, cnic, card, district, phoneDigits. */
+/** The same text with every dash removed ("thq-kh-aaa-0003" -> "thqkhaaa0003"). Empty when there was no dash to remove. */
+const undashed = (text) => { const t = String(text); return t.indexOf("-") < 0 ? "" : t.replace(/-/g, ""); };
+/** A search word without dashes, so "AAA-0003", "AAA0003" and "A-AA-00-03" are all the same search. */
+const flatWord = (w) => String(w).replace(/-/g, "");
+
 const lineOf = (doc) => {
   const parts = [lower(doc.name), lower(doc.fatherHusbandName), lower(doc.patient_id), lower(doc.phone), lower(doc.cnic), lower(doc.cardNumber),
     lower(doc.location && doc.location.district), digits(doc.phone), digits(doc.cnic)];     // last two: so "03001234567" / a bare CNIC number are found too
+  // Then each of the first six fields again with its dashes taken out (empty when it has none), in the same order: a dash typed
+  // or left out never hides a patient ("aaa0003" finds "thq-kh-aaa-0003"; "hc1001" finds "hc-1001"). Kept per field so a search
+  // limited to name and patient ID still only looks at those.
+  for (let i = 0; i < 6; i += 1) parts.push(undashed(parts[i]));
   return parts.join(SEP) + SEP + EOL;
 };
 const createdMs = (doc) => { const t = doc.createdAt ? Date.parse(doc.createdAt) : NaN; return Number.isFinite(t) ? t : 0; };
 const searchable = (doc) => !!(doc && !doc._deleted && doc.patient_id && ownerOf(doc) && !`${doc._id}`.startsWith("_design/"));
 
 /**
- * Parse the numbered fields back out of a line: [name, father, patient_id, phone, cnic, card, district, phoneDigits].
+ * Parse the numbered fields back out of a line: [name, father, patient_id, phone, cnic, card, district, phoneDigits, cnicDigits, then the dash-free copy of fields 0-5].
  */
 const fieldsOf = (line) => line.split(SEP);
 
@@ -227,7 +238,8 @@ class PatientSearchIndex {
    */
   search(owner, terms, cap = 200, fields = null) {
     this._assertReady();
-    const words = terms.map((t) => lower(t)).filter(Boolean);
+    // Dashes never matter: "aaa0003" and "aaa-0003" are the same search (the line also holds a dash-free copy of its text).
+    const words = terms.map((t) => flatWord(lower(t))).filter(Boolean);
     if (!words.length) return { ids: [], capped: false };
     const longest = [...words].sort((a, b) => b.length - a.length)[0];
     const needle = Buffer.from(longest, "utf8");
@@ -235,7 +247,7 @@ class PatientSearchIndex {
     const hits = []; let capped = false;
     // `fields` (e.g. FIELD.name, FIELD.patientId) limits WHERE the words may match; null = every searchable field.
     const matches = fields
-      ? (text) => { const f = fieldsOf(text); const hay = fields.map((i) => f[i]).join(" "); return words.every((w) => hay.includes(w)); }
+      ? (text) => { const f = fieldsOf(text); const hay = fields.map((i) => f[i] + (i < 6 ? " " + (f[UNDASHED_AT + i] || "") : "")).join(" "); return words.every((w) => hay.includes(w)); }
       : (text) => words.every((w) => text.includes(w));
 
     // 1. the big list — walk matches of the longest word with a native search.
@@ -404,7 +416,7 @@ module.exports = {
   PatientSearchIndex,
   lineOf, fieldsOf, SEP,
   /** Positions of the fields in a line (for search(..., fields)). */
-  FIELD: { name: 0, father: 1, patientId: 2, phone: 3, cnic: 4, card: 5, district: 6, phoneDigits: 7, cnicDigits: 8 },
+  FIELD,
   enable: (index) => { active = index; return index; },
   disable: () => { if (active) active.stop(); active = null; },
   /** The running index, or null (tests / tools: callers then use the PouchDB views as before). */
