@@ -17,7 +17,9 @@ const http = require("http");
 const { registerDeskUpdates } = require("./updater/desk");
 const sessionVault = require("./updater/sessionVault");
 
-const DEV_SERVER_URL = process.env.LAB_DEV_SERVER_URL || "";   // optional: the Vite dev server of the lab entry
+// SECURITY: an INSTALLED app never honours it (it would load any page with web security off and the preload bridge).
+const DEV_SERVER_URL = app.isPackaged ? "" : (process.env.LAB_DEV_SERVER_URL || "");
+const DEV_TOOLS = !app.isPackaged;               // developer tools only while developing
 const SERVER_PORT = 8100;
 
 let mainWindow = null;
@@ -134,11 +136,11 @@ function createWindow() {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
   mainWindow = new BrowserWindow({
     width, height, title: "Hospital Management System", autoHideMenuBar: false, icon: path.join(__dirname, "assets", "icon.ico"),
-    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: path.join(__dirname, "preload.js"), webSecurity: !DEV_SERVER_URL },
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: path.join(__dirname, "preload.js"), webSecurity: !DEV_SERVER_URL, devTools: DEV_TOOLS },
   });
   // Only a generated report PDF (a blob: URL made by this page) may open in its own window; everything else is refused.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => (url.startsWith("blob:")
-    ? { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } } }
+    ? { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, devTools: DEV_TOOLS } } }
     : { action: "deny" }));
   mainWindow.webContents.on("will-navigate", (e, target) => {
     const ok = target.startsWith("file://") || (DEV_SERVER_URL && target.startsWith(DEV_SERVER_URL));

@@ -149,11 +149,11 @@ function createCustomMenu() {
       submenu: [
         { label: "Check for Updates", click: () => logInfo("Todo - Implement Check for updates") },
         { label: "Report an Issue", click: () => logInfo("Todo - Implement Reporting") },
-        {
+        ...(DEV_TOOLS ? [{
           label: "Toggle Developer Tools",
           accelerator: "Ctrl+Shift+I",
           click: (_menuItem, focusedWindow) => focusedWindow && focusedWindow.webContents.toggleDevTools(),
-        },
+        }] : []),
       ],
     },
   ];
@@ -164,7 +164,11 @@ function createCustomMenu() {
 // When `npm run dev` starts the Vite dev server, it exports this URL so the window loads the live
 // (hot-reloading) UI instead of the built interface/dist. Empty in packaged/prod builds → prod behaves
 // exactly as before (loads interface/dist, webSecurity stays on).
-const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "";
+// SECURITY: an INSTALLED app never honours it. Otherwise anyone able to set an environment variable on a hospital PC could make
+// the app load a page of their choice with web security off and the full preload bridge (printing, files, saved logins).
+const DEV_SERVER_URL = app.isPackaged ? "" : (process.env.VITE_DEV_SERVER_URL || "");
+// Developer tools only while developing: in an installed app they would let anyone change what the screens send to the server.
+const DEV_TOOLS = !app.isPackaged;
 
 function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -177,7 +181,7 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, "preload.js"),
-      devTools: true,
+      devTools: DEV_TOOLS,
       // Dev only: allow the :5173 renderer to reach the API on :8100 cross-origin (prod's file://
       // origin already does). Stays true (secure) in packaged builds.
       webSecurity: !DEV_SERVER_URL,
@@ -278,6 +282,13 @@ function resolveServerEntry() {
     path.join(prodRoot, "app.js"),
   ];
 
+  // An INSTALLED app always runs the complete server copy in resources/app/server (it carries the server's own
+  // node_modules). Looking inside app.asar first made an installed server start an incomplete copy and crash
+  // ("Cannot find module 'compression'").
+  if (app.isPackaged) {
+    for (const p of prodCandidates) if (fs.existsSync(p)) return { entry: p, mode: "prod" };
+    return { entry: null, mode: null };
+  }
   for (const p of devCandidates) if (fs.existsSync(p)) return { entry: p, mode: "dev" };
   for (const p of prodCandidates) if (fs.existsSync(p)) return { entry: p, mode: "prod" };
   return { entry: null, mode: null };

@@ -1,6 +1,6 @@
 {
   "name": "hospital-reception-management-system",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Hospital Reception Management System — patient registration, appointments, fee collection, receipts, doctor scheduling, and reporting.",
   "main": "main.js",
   "scripts": {
@@ -37,15 +37,11 @@
       "preload.js",
       "logger.js",
       "rawPrint.js",
-      "server/**/*",
-      "!server/undefined/**/*",
       "interface/dist/**/*",
-      "!server/.env",
-      "!server/.env.*",
-      "!server/system-config.json",
       "!interface/.env",
       "!dist/**/*",
-      "!dist-*/**/*"
+      "!dist-*/**/*",
+      "!server/**/*"
     ],
     "extraResources": [
       {
@@ -56,7 +52,10 @@
           "!undefined/**/*",
           "!**/.env",
           "!**/.env.*",
-          "!system-config.json"
+          "!system-config.json",
+          "!test/**/*",
+          "!scripts/**/*",
+          "scripts/build-base.js"
         ]
       }
     ],

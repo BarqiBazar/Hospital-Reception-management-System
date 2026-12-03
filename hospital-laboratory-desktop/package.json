@@ -1,6 +1,6 @@
 {
   "name": "hospital-laboratory-desktop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Laboratory Module (LM) desktop app. Self-contained React + Electron frontend; for now it talks over HTTP to the HMS server (same login, same database).",
   "main": "main.js",
   "private": true,
