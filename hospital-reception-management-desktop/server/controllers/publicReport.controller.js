@@ -1,8 +1,9 @@
 /**
- * PUBLIC, no login: what a patient's phone gets after scanning the QR code on a laboratory receipt.
+ * PUBLIC, no login: what a patient's phone gets after scanning the QR code on a laboratory receipt or on a report.
  *
  *   GET /r/:code            (what receipts carry: order and token written compactly, utils/reportUrl)
- *   GET /r/:txId/:token     (the long form of the same two values)
+ *   GET /r/:code-<line>     (what a report carries: the same, plus which test of the order; only that report is given)
+ *   GET /r/:txId/:token[/:line]   (the long form of the same values)
  *     link not genuine            -> "This link is not valid."
  *     nothing paid                -> payment pending
  *     part paid                   -> remaining balance
@@ -89,8 +90,12 @@ const createPublicReportController = (deps = {}) => {
     secure(res);
     if (req.method !== "GET" && req.method !== "HEAD") { res.statusCode = 405; res.setHeader("Allow", "GET, HEAD"); return res.end(); }
     try {
-      const { txId, token } = (req.params.code !== undefined ? parseReportCode(req.params.code) : req.params) || {};
+      const { txId, token, lineNo: codeLine } = (req.params.code !== undefined ? parseReportCode(req.params.code) : req.params) || {};
       if (!txId || !TX_ID_RE.test(`${txId}`)) return say(res, "invalid");
+      // ONE report of the order (the QR code printed on that report), or the whole order (the receipt's QR code).
+      const rawLine = req.params.line !== undefined ? req.params.line : codeLine;
+      if (rawLine !== undefined && !/^[1-9]\d{0,4}$/.test(`${rawLine}`)) return say(res, "invalid");
+      const lineNo = rawLine !== undefined ? Number(rawLine) : null;
       const lm = services();
       if (!lm) return say(res, "unavailable");
 
@@ -106,7 +111,9 @@ const createPublicReportController = (deps = {}) => {
       const gate = paymentGate(tx);
       if (gate.state !== "cleared") return say(res, gate.state, { hospital, amount: pkr(gate.outstanding) });
 
-      const bundle = await lm.reports.releasedBundle({ hospitalId, txId, record: req.method === "GET" });
+      const bundle = lineNo
+        ? await lm.reports.releasedReport({ hospitalId, txId, lineNo, record: req.method === "GET" })
+        : await lm.reports.releasedBundle({ hospitalId, txId, record: req.method === "GET" });
       if (!bundle.ready) return say(res, "notReady", { hospital });
 
       // Checked once more at the moment of handing over: a void or refund may have been recorded meanwhile.

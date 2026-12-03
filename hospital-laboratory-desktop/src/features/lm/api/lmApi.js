@@ -131,6 +131,7 @@ export const lmApi = {
         portal: async () => (await apiClient.get("lms/config/portal")).data,
         savePortal: async (body) => (await apiClient.put("lms/config/portal", body)).data,
         retryPortalFailed: async () => (await apiClient.post("lms/config/portal/retry-failed", {})).data,
+        unlockPortal: async (password) => (await apiClient.post("lms/config/portal/unlock", { password })).data,
         reportDesigns: async () => (await apiClient.get("lms/config/report/designs")).data,
         saveReportDesigns: async (body) => (await apiClient.put("lms/config/report/designs", body)).data,
         reportDesignSample: async (id) => (await apiClient.get(`lms/config/report/designs/${enc(id)}/sample`, { responseType: "blob" })).data,

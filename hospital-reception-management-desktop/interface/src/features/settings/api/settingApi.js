@@ -55,6 +55,12 @@ export const settingsApi = {
     return response.data;
   },
 
+  // Does that address really reach this server (QR codes on receipts and reports open)? — Super Admin + MS.
+  checkReportAddress: async () => {
+    const response = await apiClient.get('settings/report-address/check', { timeout: 30000 });
+    return response.data;
+  },
+
   // Fixed OPD fee + specialty types + patient types — Super Admin only.
   updateFeeConfig: async (payload) => {
     const response = await apiClient.post('settings/feeconfig', payload);

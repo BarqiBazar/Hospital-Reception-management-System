@@ -67,20 +67,28 @@ const fromBase32 = (text) => {
   return Buffer.from(out);
 };
 
-/** Compact form for a uuid order id; the long form (still served) for any other id. */
-const reportUrlFor = (base, txId, token) => {
-  if (!UUID_RE.test(txId) || !TOKEN_RE.test(token)) return `${base}/r/${encodeURIComponent(txId)}/${token}`;
-  return `${base.toUpperCase()}/R/${toBase32(Buffer.from(txId.replace(/-/g, ""), "hex"))}${toBase32(Buffer.from(token, "base64url"))}`;
+const LINE_RE = /^[1-9]\d{0,4}$/;
+
+/**
+ * Compact form for a uuid order id; the long form (still served) for any other id.
+ * With `lineNo` the link opens ONE report of the order (the QR code printed on that report): "-<lineNo>" after the
+ * compact code, or a third path part in the long form. Without it, the whole order (the receipt's QR code).
+ */
+const reportUrlFor = (base, txId, token, lineNo) => {
+  const line = lineNo !== undefined && lineNo !== null && LINE_RE.test(`${lineNo}`) ? `${lineNo}` : "";
+  if (!UUID_RE.test(txId) || !TOKEN_RE.test(token)) return `${base}/r/${encodeURIComponent(txId)}/${token}${line ? `/${line}` : ""}`;
+  return `${base.toUpperCase()}/R/${toBase32(Buffer.from(txId.replace(/-/g, ""), "hex"))}${toBase32(Buffer.from(token, "base64url"))}${line ? `-${line}` : ""}`;
 };
 
-/** The order id and token inside a compact code, or null. Only the exact spelling this module writes (any letter case). */
+/** The order id, token (and report line, if any) inside a compact code, or null. Only the exact spelling this module writes (any letter case). */
 const parseReportCode = (code) => {
-  const text = `${code ?? ""}`.toUpperCase();
-  if (!/^[A-Z2-7]{52}$/.test(text)) return null;
+  const m = /^([A-Z2-7]{52})(?:-([1-9]\d{0,4}))?$/.exec(`${code ?? ""}`.toUpperCase());
+  if (!m) return null;
+  const text = m[1];
   const id = fromBase32(text.slice(0, 26)); const token = fromBase32(text.slice(26));
   if (toBase32(id) + toBase32(token) !== text) return null;
   const h = id.toString("hex");
-  return { txId: `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`, token: token.toString("base64url") };
+  return { txId: `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`, token: token.toString("base64url"), ...(m[2] ? { lineNo: Number(m[2]) } : {}) };
 };
 
 module.exports = { lanAddress, normalizeBaseUrl, reportBase, reportUrlFor, parseReportCode };

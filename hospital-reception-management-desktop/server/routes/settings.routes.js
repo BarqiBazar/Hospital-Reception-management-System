@@ -9,7 +9,7 @@
  */
 
 const express = require("express");
-const { createSettings, getSettings, updateHospitalNiche, updatePrintSettings, updateFeeConfig, updateClosingConfig, getReportAddress } = require("../controllers/settings.controller");
+const { createSettings, getSettings, updateHospitalNiche, updatePrintSettings, updateFeeConfig, updateClosingConfig, getReportAddress, checkReportAddress } = require("../controllers/settings.controller");
 const router = express.Router();
 
 //
@@ -29,6 +29,8 @@ router.get("/settings", getSettings);
 
 /** @route GET /settings/report-address — the web address the report QR codes use right now (Super Admin + MS) */
 router.get("/settings/report-address", getReportAddress);
+/** @route GET /settings/report-address/check — does that address really reach this server? (Super Admin + MS) */
+router.get("/settings/report-address/check", (req, res) => checkReportAddress(req, res));
 
 /**
  * POST Routes

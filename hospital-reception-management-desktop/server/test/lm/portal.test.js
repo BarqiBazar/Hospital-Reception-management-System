@@ -8,7 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const PouchDB = require("pouchdb");
 const { makeTempDir, makeTempDb } = require("./helpers");
-const { createPortalSettings, cleanBase } = require("../../lm/portal/portalSettings");
+const { createPortalSettings, cleanBase, hashPassword } = require("../../lm/portal/portalSettings");
 const { createOutbox } = require("../../lm/portal/outbox");
 const { createPortalWorker, backoffMs, BACKOFF_SECONDS } = require("../../lm/portal/worker");
 const { createPortalService, cleanEmail } = require("../../lm/portal/portalService");
@@ -27,7 +27,7 @@ const setup = async ({ configured = true, replies = [], delivered = [] } = {}) =
   const dir = makeTempDir("portal-settings");
   const c = clock();
   const settings = createPortalSettings({ file: path.join(dir.dir, "s.json"), env: {} });
-  if (configured) settings.save({ apiBase: BASE, apiKey: KEY, mailbox: "labreport" });
+  if (configured) settings.save({ apiBase: BASE, apiKey: KEY, mailbox: "labreport", newPassword: "lock-pass-1" });
   const outbox = createOutbox({ db: tmp.db, now: c.now });
   const calls = []; const results = []; const failures = [];
   const queue = [...replies];
@@ -46,6 +46,40 @@ const setup = async ({ configured = true, replies = [], delivered = [] } = {}) =
 };
 const job = (over = {}) => ({ reportId: "R-1", mailbox: "labreport", sendEmail: true, ctx: { hospitalId: "H", txId: "tx", lineNo: 1 }, file: { id: "f1" }, payload: { patient: { name: "Ali Khan", email: "ali@example.com" }, reportTitle: "CBC", reportNo: "RPT-1" }, ...over });
 
+test("settings lock: the first save needs a lock password; afterwards nothing changes without it", () => {
+  const dir = makeTempDir("portal-lock");
+  try {
+    let t = 0;
+    const file = path.join(dir.dir, "p.json");
+    const s = createPortalSettings({ file, env: {}, now: () => t });
+    assert.equal(s.view().locked, false);
+    assert.throws(() => s.save({ apiBase: BASE, apiKey: KEY }), /lock password/);
+    assert.throws(() => s.save({ apiBase: BASE, apiKey: KEY, newPassword: "short" }), /at least 8/);
+    assert.equal(s.configured(), false, "nothing saved by a refused save");
+    s.save({ apiBase: BASE, apiKey: KEY, newPassword: "right-pass" });
+    assert.equal(s.view().locked, true);
+    const raw = fs.readFileSync(file, "utf8");
+    assert.ok(!raw.includes("right-pass") && raw.includes("scrypt$"), "only a hash of the password is stored");
+    assert.ok(!JSON.stringify(s.view()).includes("scrypt"), "the hash is never sent to a screen");
+    assert.throws(() => s.save({ apiBase: "https://other.example.org" }), (e) => e.code === "LMS_PORTAL_LOCKED" && e.status === 403);
+    assert.throws(() => s.save({ apiBase: "https://other.example.org", password: "wrong-pass" }), /Wrong lock password/);
+    assert.throws(() => s.clearKey(), (e) => e.code === "LMS_PORTAL_LOCKED");
+    assert.throws(() => s.verify("wrong-pass"), /Wrong/);
+    assert.equal(s.verify("right-pass"), true);
+    assert.equal(s.get().apiBase, BASE); assert.equal(s.get().apiKey, KEY);
+    s.save({ apiBase: BASE, password: "right-pass", newPassword: "next-pass-2" });
+    assert.throws(() => s.verify("right-pass"), /Wrong/);
+    assert.equal(s.verify("next-pass-2"), true);
+    for (let i = 0; i < 5; i += 1) assert.throws(() => s.verify("bad-guess"), /Wrong/);
+    assert.throws(() => s.verify("next-pass-2"), (e) => e.status === 429, "blocked after 5 wrong passwords, even the right one");
+    t += 15 * 60 * 1000;
+    assert.equal(s.verify("next-pass-2"), true, "open again after 15 minutes");
+    const viaEnv = createPortalSettings({ file: path.join(dir.dir, "none.json"), env: { REPORT_API_BASE: BASE, REPORT_API_KEY: KEY, REPORT_SETTINGS_LOCK_HASH: hashPassword("env-pass-1") } });
+    assert.equal(viaEnv.view().locked, true);
+    assert.throws(() => viaEnv.save({ apiBase: "https://other.example.org" }), (e) => e.code === "LMS_PORTAL_LOCKED");
+  } finally { dir.cleanup(); }
+});
+
 test("backoff: 30 s, 1, 2, 5, 10, 30 min, then hourly, with up to 20 % jitter", () => {
   assert.deepEqual(BACKOFF_SECONDS, [30, 60, 120, 300, 600, 1800]);
   const none = (n) => backoffMs(n, () => 0) / 1000;
@@ -59,15 +93,16 @@ test("settings: https only, the key is never shown, a blank key keeps the saved 
     const file = path.join(dir.dir, "p.json");
     const s = createPortalSettings({ file, env: {} });
     assert.equal(s.configured(), false);
-    assert.throws(() => s.save({ apiBase: "http://insecure.example.org", apiKey: KEY }), /https/);
-    assert.throws(() => s.save({ apiBase: "https://x.example.org/path", apiKey: KEY }), /only the address/i);
-    assert.throws(() => s.save({ apiBase: BASE, apiKey: "short" }), /key looks wrong/);
-    const v = s.save({ apiBase: `${BASE}/`, apiKey: KEY, mailbox: "labreport" });
-    assert.deepEqual(v, { apiBase: BASE, mailbox: "labreport", hasKey: true, keyHint: KEY.slice(-4), configured: true });
+    const P = "lock-pass-1";
+    assert.throws(() => s.save({ apiBase: "http://insecure.example.org", apiKey: KEY, newPassword: P }), /https/);
+    assert.throws(() => s.save({ apiBase: "https://x.example.org/path", apiKey: KEY, newPassword: P }), /only the address/i);
+    assert.throws(() => s.save({ apiBase: BASE, apiKey: "short", newPassword: P }), /key looks wrong/);
+    const v = s.save({ apiBase: `${BASE}/`, apiKey: KEY, mailbox: "labreport", newPassword: P });
+    assert.deepEqual(v, { apiBase: BASE, mailbox: "labreport", hasKey: true, keyHint: KEY.slice(-4), configured: true, locked: true, reportPrefix: "" });
     assert.ok(!JSON.stringify(s.view()).includes(KEY), "the screens never receive the key");
-    s.save({ apiBase: BASE, apiKey: "" });                                  // blank = keep
+    s.save({ apiBase: BASE, apiKey: "", password: P });                     // blank = keep
     assert.equal(s.get().apiKey, KEY);
-    assert.throws(() => s.save({ apiBase: BASE, mailbox: "Bad Box" }), /mailbox/);
+    assert.throws(() => s.save({ apiBase: BASE, mailbox: "Bad Box", password: P }), /mailbox/);
     const env = createPortalSettings({ file: path.join(dir.dir, "none.json"), env: { REPORT_API_BASE: BASE, REPORT_API_KEY: KEY, REPORT_MAILBOX: "notification" } });
     assert.equal(env.get().mailbox, "notification"); assert.equal(env.configured(), true);
     assert.equal(cleanBase(""), "");

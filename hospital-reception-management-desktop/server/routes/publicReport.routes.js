@@ -7,10 +7,16 @@
  *     tunnel or reverse proxy points there, so the rest of HMS is never exposed to the internet.
  */
 const express = require("express");
+const crypto = require("crypto");
 const { createPublicReportController } = require("../controllers/publicReport.controller");
 const { securityHeaders } = require("../utils/security");
 
 const WINDOW_MS = 60 * 1000;
+
+// Every answer of the report route carries this server's random id, so "Test address" (settings) can tell that a public
+// address really reaches THIS server, not some other site that also answers. It is random per start and identifies nothing.
+const INSTANCE_ID = crypto.randomBytes(12).toString("hex");
+const INSTANCE_HEADER = "X-Report-Link-Server";
 
 /** Fixed one-minute window per caller, plus a ceiling for everyone together. In memory; one server. */
 const createRateLimiter = ({ perClient = 30, overall = 600, now = () => Date.now() } = {}) => {
@@ -42,7 +48,8 @@ const clientOf = (req, trustForwarded) => {
 const createReportRouter = ({ trustForwarded = false, controller = createPublicReportController(), limiter = createRateLimiter() } = {}) => {
   const router = express.Router();
   // Paths are matched in any letter case: the compact link is printed in capitals (/R/...).
-  router.all(["/r/:code", "/r/:txId/:token"], (req, res) => {
+  router.all(["/r/:code", "/r/:txId/:token", "/r/:txId/:token/:line"], (req, res) => {
+    res.setHeader(INSTANCE_HEADER, INSTANCE_ID);
     if (!limiter(clientOf(req, trustForwarded))) return controller.refuse(res);
     return controller.handle(req, res);
   });
@@ -62,4 +69,4 @@ const createPublicReportApp = (options = {}) => {
   return app;
 };
 
-module.exports = { createReportRouter, createPublicReportApp, createRateLimiter, clientOf };
+module.exports = { createReportRouter, createPublicReportApp, createRateLimiter, clientOf, INSTANCE_ID, INSTANCE_HEADER };

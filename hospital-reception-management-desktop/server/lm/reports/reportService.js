@@ -39,8 +39,55 @@ const { referralOf, TYPES: REFERRAL_TYPES } = require("../../utils/referral");
 
 const PUBLISHED = ["published", "viewed", "confirmed"];
 const MAX_ROWS = 200;
+const LINK_DIGITS = 24;        // the random number at the end of an online report link: 24 digits (about 80 bits), unguessable
 
-const createReportService = ({ store, audit, orders, results, tests, categories, templates, files, settings, onGenerated = () => {}, onPublished = null, recovery = NOOP, now = () => new Date() }) => {
+/** A random number of LINK_DIGITS digits (leading zeros kept), from the operating system's secure random source. */
+const randomDigits = () => {
+  let out = "";
+  while (out.length < LINK_DIGITS) out += String(require("crypto").randomInt(0, 1e12)).padStart(12, "0");
+  return out.slice(0, LINK_DIGITS);
+};
+
+// reportLink({ hospitalId, txId, lineNo }) -> the web address printed in the report's QR code ("" = none: the QR code then holds
+// the report's facts as text). A failure to make one never stops a report.
+// publicPrefix() -> the first part of the ONLINE report link ("" = not used). See ensurePublicLink below.
+const createReportService = ({ store, audit, orders, results, tests, categories, templates, files, settings, onGenerated = () => {}, onPublished = null, recovery = NOOP, now = () => new Date(), reportLink = async () => "", publicPrefix = () => "", randomCode = randomDigits }) => {
+  const qrLinkFor = async (hospitalId, txId, lineNo) => { try { return (await reportLink({ hospitalId, txId, lineNo })) || ""; } catch (e) { return ""; } };
+
+  // ---- the ONLINE report link (prefix + random number) ------------------------------------------------------------
+  // Made by THIS server the first time a report of a test line is generated, kept on the report document (so every later
+  // version, a correction included, keeps the same printed link) and in its own document `lms:publink:<number>`. Both are in
+  // `labtests`, which synchronises with the central server: there the online service finds the link by its number, serves
+  // the RELEASED PDF (`releasedFileId`, the attachment of `lmsfile:<id>` in `labfiles`) and e-mails the patient.
+  const publicLinkId = (code) => `lms:publink:${code}`;
+  const ensurePublicLink = async ({ hospitalId, order, line, report, txId, lineNo }) => {
+    if (report && report.publicLink && report.publicLink.url) return report.publicLink;
+    let prefix = "";
+    try { prefix = String((await publicPrefix()) || "").trim(); } catch (e) { prefix = ""; }
+    if (!prefix) return null;
+    const p = order.patient || {};
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const code = randomCode();
+      const nowIso = now().toISOString();
+      try {
+        await store.create({
+          _id: publicLinkId(code), type: "lms_public_link", schemaVersion: 1, hospitalId, lmsCreatedAt: nowIso,
+          code, url: `${prefix}${code}`, txId, lineNo, orderId: order._id, orderNumber: order.hmsOrderNumber || "", testName: (line && line.name) || "",
+          patient: { name: p.name || "", patientRef: p.patientRef || "", email: p.email || "" },
+          released: false, reportNo: null, fileId: null, releasedReportNo: null, releasedFileId: null,
+        });
+        return { code, url: `${prefix}${code}`, createdAt: nowIso };
+      } catch (e) {
+        if (!(e instanceof LmError && e.code === "LMS_DUPLICATE")) throw e;          // the same number twice: draw again
+      }
+    }
+    throw new LmError("LMS_LINK", "Could not make a report link. Try again.", 500);
+  };
+  /** Best effort: a problem here never undoes a generated or published report (the next generate/publish writes it again). */
+  const notePublicLink = async (link, patch) => {
+    if (!link || !link.code) return;
+    try { await store.update(publicLinkId(link.code), (x) => ({ ...x, ...patch, lmsUpdatedAt: now().toISOString() }), { retries: 6 }); } catch (e) { /* see above */ }
+  };
   const headId = (txId, lineNo) => `lms:report:${txId}:${lineNo}`;
   const verId = (txId, lineNo, n) => `lms:reportver:${txId}:${lineNo}:${n}`;
   const resultHeadId = (txId, lineNo) => results.headId(txId, lineNo);
@@ -401,15 +448,17 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
         await op.intent({ ...replay, reportNo: n });
         const nowIso = now().toISOString(); const by = actorOf(user);
         let doc; let pages; let unsupported; let fileInfo;
+        let link = (report && report.publicLink) || null;                // the online link printed in the QR code (prefix + random number)
         if (adopted) {
           doc = adopted; n = adopted.reportNo; pages = adopted.pages; unsupported = adopted.unsupportedChars; fileInfo = adopted.file;
         } else {
           const cfg = await settings.get(hospitalId);
           const reportRef = ref(order, lineNo, n);
+          link = await ensurePublicLink({ hospitalId, order, line, report, txId, lineNo });
           const pdf = buildReportPdf({
             settings: cfg, order: { orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName, orderedAt: order.orderedAt, patient: order.patient },
             basis: ver.patientBasis || {}, test: { name: tv.name || result.lineName, code: ver.testCode }, sections, fieldConfig: tv.fieldConfig || {}, version: ver, approval: report.approval, reportRef, generatedAt: nowIso,
-            design, samples: await loadSamples(hospitalId, ver.sampleIds),
+            design, samples: await loadSamples(hospitalId, ver.sampleIds), qrUrl: link ? link.url : await qrLinkFor(hospitalId, txId, lineNo),
           });
           const file = files.put(pdf.buffer);
           doc = {
@@ -418,6 +467,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
             reportNo: n, reportRef, resultVersion: ver.version, testCode: ver.testCode, testVersion: ver.testVersion, templateVersion: ver.templateVersion,
             file: { id: file.id, sha256: file.sha256, bytes: file.bytes }, pages: pdf.pages, unsupportedChars: pdf.unsupported, design: pdf.design,
             generatedAt: nowIso, generatedBy: by, approval: report.approval, header: { hospitalName: cfg.hospitalName, labName: cfg.labName },
+            ...(link ? { publicLink: link.url } : {}),
           };
           pages = pdf.pages; unsupported = pdf.unsupported; fileInfo = doc.file;
           try { await store.create(doc); } catch (e) {
@@ -435,8 +485,11 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
         const { doc: saved } = await store.update(headId(txId, lineNo), (x) => {
           if (x._rev !== report._rev) throw new LmError("LMS_CONFLICT", "The report changed during generation. Reload it.", 409);
           x.status = "generated"; x.currentReport = n; x.reportCount = n; x.generatedAt = doc.generatedAt; x.generatedBy = doc.generatedBy;
+          if (link && !x.publicLink) x.publicLink = link;
           return touch(x, { nowIso, user });
         }, { retries: 0 });
+        // The online copy learns of the new PDF; it stays hidden there until this version is published.
+        await notePublicLink(link, { reportNo: n, fileId: fileInfo.id, reportRef: doc.reportRef });
         await audit.record({ hospitalId, user, ...auditEntry, key: op.auditKey() });
         op.step("audit");
         try { onGenerated(); } catch (e) { /* a backup trigger must never fail report generation */ }
@@ -468,6 +521,8 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       settings: cfg, order: { orderNumber: order.hmsOrderNumber, token: order.hmsTokenNumber, deskName: order.deskName, orderedAt: order.orderedAt, patient: order.patient },
       basis: ver.patientBasis || {}, test: { name: tv.name || result.lineName, code: ver.testCode }, sections, fieldConfig: tv.fieldConfig || {}, version: ver,
       approval: approved ? report.approval : null, reportRef, generatedAt: nowIso, design, samples: await loadSamples(hospitalId, ver.sampleIds),
+      // a printed copy of an approved report opens it too: its online link if it has one
+      qrUrl: approved ? ((report.publicLink && report.publicLink.url) || await qrLinkFor(hospitalId, txId, lineNo)) : "",
     });
     await log(hospitalId, user, "report.preview", order, lineNo, txId, { design, approved, resultVersion: ver.version });
     return { buffer: pdf.buffer, filename: `${reportRef}-${design}.pdf`, design, approved, pages: pdf.pages };
@@ -496,6 +551,13 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
         op.step("audit");
         return { report: row(order, line, result, doc) };
       });
+      // The online copy may now show this version (the one the printed QR code opens).
+      if (report.publicLink) {
+        try {
+          const v = await store.get(verId(txId, lineNo, report.currentReport));
+          if (v && v.file) await notePublicLink(report.publicLink, { released: true, releasedReportNo: report.currentReport, releasedFileId: v.file.id, releasedReportRef: v.reportRef, releasedAt: nowIso });
+        } catch (e) { /* best effort */ }
+      }
       // Hand the published report to the patient portal outbox (background; a problem there never undoes the publication).
       if (onPublished) { try { Promise.resolve(onPublished({ hospitalId, txId, lineNo })).catch(() => {}); } catch (e) { /* best effort */ } }
       return published;
@@ -609,6 +671,30 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       : { buffer: mergePdfs(parts.map((p) => p.buffer), { title: `Laboratory reports ${orderNo}` }).buffer, filename: `Lab-Reports-${orderNo || "order"}.pdf` };
     if (record) for (const l of before.lines) await log(hospitalId, PATIENT, "report.download", before.order, l.lineNo, txId, { reportNo: l.reportNo, audience: "patient" });
     return { ready: true, ...out, count: parts.length };
+  };
+
+  /**
+   * ONE released report of the order (the QR code printed on that report): its current stored file, so a corrected report
+   * always gives the correction. The same rules as the bundle: only a published, not outdated report of an open order.
+   */
+  const releasedReport = async ({ hospitalId, txId, lineNo, record = true }) => {
+    const stateOf = async () => {
+      const order = await orders.get({ hospitalId, orderId: orderIdFor(txId) });
+      if (!order || order.status === STATUS.CANCELLED || !order.tests.some((l) => l.lineNo === lineNo)) return null;
+      const result = await getResultHead(hospitalId, txId, lineNo);
+      const report = await getReportHead(hospitalId, txId, lineNo);
+      if (!result || !report || result.status !== "submitted") return null;
+      const d = describe(order, result, report);
+      if (d.outdated || !PUBLISHED.includes(d.stage) || !report.currentReport) return null;
+      return { order, reportNo: report.currentReport };
+    };
+    const before = await stateOf();
+    if (!before) return { ready: false };
+    const part = await readFile(hospitalId, txId, lineNo, before.reportNo);           // integrity checked
+    const after = await stateOf();
+    if (!after || after.reportNo !== before.reportNo) return { ready: false };
+    if (record) await log(hospitalId, PATIENT, "report.download", before.order, lineNo, txId, { reportNo: before.reportNo, audience: "patient", via: "report-qr" });
+    return { ready: true, buffer: part.buffer, filename: part.filename, count: 1 };
   };
 
   const confirm = async ({ hospitalId, user, txId, lineNo: raw }) => {
@@ -931,7 +1017,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     return preview({ hospitalId, user, txId, lineNo });
   };
 
-  return { releasedBundle, adminDetail, downloadForAdmin, deskSearch, getReport, designs, orderDesign, setOrderDesign, sample, preview, worklist, worklistTotal, approve, revoke, generate, publish, portalInfo, setPortal, downloadForLab, downloadForReception, confirm, deskList, headId, verId, describe, recoverGeneration, recoverPublish, recoverMarker, auditFor };
+  return { releasedBundle, releasedReport, adminDetail, downloadForAdmin, deskSearch, getReport, designs, orderDesign, setOrderDesign, sample, preview, worklist, worklistTotal, approve, revoke, generate, publish, portalInfo, setPortal, downloadForLab, downloadForReception, confirm, deskList, headId, verId, describe, recoverGeneration, recoverPublish, recoverMarker, auditFor };
 };
 
 module.exports = { createReportService, PUBLISHED };

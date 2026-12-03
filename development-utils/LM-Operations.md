@@ -55,9 +55,9 @@ The printed link is compact and in capitals, `HTTP(S)://HOST/R/<52 characters>`,
 
 **Scanning from anywhere** needs a public https address that forwards to **port 8180 on the Server PC**:
 1. The server starts a second listener on `127.0.0.1:8180` that serves ONLY the report link (`/r/...`, any letter case); every other path is 404. `REPORT_PUBLIC_PORT` and `REPORT_PUBLIC_HOST` in `server/.env` change it (`0` turns it off).
-2. Run a tunnel or TLS reverse proxy on the Server PC that forwards a hostname of yours to `http://127.0.0.1:8180`. Example with Cloudflare Tunnel: create a tunnel, then in its ingress set `hostname: reports.your-hospital.example` and `service: http://127.0.0.1:8180`, and install `cloudflared` as a Windows service.
+2. Run a tunnel or TLS reverse proxy on the Server PC that forwards a hostname of yours to `http://127.0.0.1:8180`. **Cloudflare Tunnel, done for you:** `hospital-reception-management-desktop/scripts/setup-report-tunnel.ps1 -Hostname reports.your-hospital.example` (PowerShell as administrator; needs a Cloudflare account managing that domain). It installs `cloudflared`, forwards only `/r/` paths, and runs it as a Windows service. The name must NOT be one already used by another site (for example the report e-mail service's own address): that site would have to forward `/r/` itself.
 3. **Never forward port 8100** (router port forwarding or tunnel). It is the whole HMS API, and traffic arriving through a local tunnel looks like the server itself, which the login lock-out exempts.
-4. Enter `https://reports.your-hospital.example` on the Receipt Text screen, print a test receipt and scan it with a phone on mobile data.
+4. Enter `https://reports.your-hospital.example` on the Receipt Text screen, **Save address**, then **Test address**: "Working" means the address really reaches THIS server (every report-link answer carries the server's random id in `X-Report-Link-Server`). Print a test receipt and scan it with a phone on mobile data.
 
 **For the LAN-only case**, Windows Firewall must already allow TCP 8100 (see LAN-Server-Client-Setup.md).
 
@@ -67,14 +67,29 @@ The older long form `/r/<order>/<token>` is still accepted (and used for a visit
 
 **Several server PCs.** Laboratory results and PDFs exist only on the PC where the technician works: set the web address to that PC (or its tunnel).
 
+### Online report link (prefix + random number) — what the report QR code holds
+
+Set **Configuration > Patient e-mail > Report link prefix** (Super Admin, behind the lock password), for example `https://thq-khuiratta.sehatsys.com/report/`. From then on, the FIRST time a report of a test line is generated, this server makes its link: prefix + a random 24-digit number (secure random, about 80 bits, never reused). That link is printed in the report's QR code and stays the same for every later version of that report (a correction included). Reports generated before the prefix was set keep their QR code.
+
+The link is saved in `labtests`, which synchronises to the central server (production, `COUCH_DB_URI_PROD`; a computer in `local` mode does not synchronise):
+
+| Document | Fields for the online server |
+|---|---|
+| `lms:publink:<number>` (type `lms_public_link`) | `code`, `url`, `hospitalId`, `txId`, `lineNo`, `orderNumber`, `testName`, `patient { name, patientRef, email }`, `reportNo`/`fileId` (latest generated), **`released`, `releasedReportNo`, `releasedFileId`, `releasedReportRef`, `releasedAt`** |
+| `lms:report:<txId>:<lineNo>` | `publicLink { code, url, createdAt }` |
+| `lms:reportver:<txId>:<lineNo>:<n>` | `publicLink` (the link printed in that PDF) |
+| `lmsfile:<fileId>` in `labfiles` | the PDF itself (attachment `file.pdf`, with `sha256`) |
+
+**The online server's part:** on a request for `<prefix><number>`, read `lms:publink:<number>`; if `released` is true, serve the attachment of `lmsfile:<releasedFileId>`; otherwise show "not ready yet". E-mail the patient when `released` becomes true (or `releasedReportNo` grows). A generated but unpublished version is never in `released*`. Note: while a correction is open the earlier released version stays in `released*` until the corrected one is published; the server may also check the HMS transaction (synchronised) before serving, as the local `/r/` link does for payment.
+
 ### QR code printed on the report itself
 
-Every new laboratory report PDF has a QR code at the top right of its first page, beside the title. This is **not** the receipt's download link: it holds a short text (hospital, report ID, patient ID, patient name, test, report date, status) that a phone shows **without internet**. Nothing needs setting up.
+Every new laboratory report PDF has a QR code at the top right of its first page, beside the title. It holds a **link to that one report**: the receipt's address and secret order code plus the test number (`<address>/R/<code>-<line>`). Scanning it opens the report PDF, with the same checks as the receipt link (genuine code, fee cleared, report released). A corrected report: the old code opens the correction. Another test of the same order that is not released yet does not stop it.
 
-- It is a copy of what the paper says, **not proof that a report is genuine** (anyone can make a QR code), and a printed code does not change if the report is corrected later. To check a report, look it up in the system by its report ID.
-- Reports **released before this feature keep their stored file** and have no code.
-- Phones differ in how they show plain text (some iPhones may offer only *Search* or *Copy*). **Test a printed report with the phones you expect**, in aeroplane mode.
-- The built-in PDF fonts print non-Latin names as `?`; the QR code holds them correctly.
+- It uses the same **Report link web address** as receipts, so it opens from anywhere only when that address forwards to this server (see above; use **Test address**).
+- Previews of unapproved results, sample designs, and a computer with no address keep the older **text** code (hospital, report ID, patient, test, date, status) that a phone shows without internet.
+- Reports generated **before** this change keep their stored file and its text code.
+- The built-in PDF fonts print non-Latin names as `?`; the text code holds them correctly.
 
 ## 8. Laboratory balances (unpaid and part-paid fees)
 

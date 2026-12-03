@@ -112,11 +112,17 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
     router.get("/portal", portalAdmin, asyncHandler(async (req, res) => res.status(200).json(await portalView())));
     router.put("/portal", portalAdmin, asyncHandler(async (req, res) => {
       const b = bodyOf(req);
-      portalSettings.save({ apiBase: b.apiBase, mailbox: b.mailbox, apiKey: b.apiKey });
-      if (audit) { try { await audit.record({ hospitalId: req.lm.hospitalId, user: req.user, action: "portalSettings.update", detail: { apiBase: portalSettings.view().apiBase, mailbox: portalSettings.view().mailbox, keyChanged: typeof b.apiKey === "string" && !!b.apiKey.trim() } }); } catch (e) { /* the audit trail must not block */ } }
+      const wasLocked = portalSettings.locked();
+      try { portalSettings.save({ apiBase: b.apiBase, mailbox: b.mailbox, apiKey: b.apiKey, password: b.password, newPassword: b.newPassword, reportPrefix: b.reportPrefix }); }
+      catch (e) {
+        if (audit && e && e.code === "LMS_PORTAL_LOCKED" && b.password) { try { await audit.record({ hospitalId: req.lm.hospitalId, user: req.user, action: "portalSettings.unlockFailed", detail: {} }); } catch (x) { /* the audit trail must not block */ } }
+        throw e;
+      }
+      if (audit) { try { await audit.record({ hospitalId: req.lm.hospitalId, user: req.user, action: "portalSettings.update", detail: { apiBase: portalSettings.view().apiBase, mailbox: portalSettings.view().mailbox, reportPrefix: portalSettings.view().reportPrefix, keyChanged: typeof b.apiKey === "string" && !!b.apiKey.trim(), lockedNow: !wasLocked, lockPasswordChanged: wasLocked && b.newPassword !== undefined } }); } catch (e) { /* the audit trail must not block */ } }
       if (portal) await portal.retryFailed();                                           // a corrected key / address gives failed deliveries another chance
       res.status(200).json(await portalView());
     }));
+    router.post("/portal/unlock", portalAdmin, asyncHandler(async (req, res) => res.status(200).json({ ok: portalSettings.verify(bodyOf(req).password) })));
     router.post("/portal/retry-failed", portalAdmin, asyncHandler(async (req, res) => { const n = portal ? await portal.retryFailed() : 0; res.status(200).json({ retried: n, ...(await portalView()) }); }));
   }
 

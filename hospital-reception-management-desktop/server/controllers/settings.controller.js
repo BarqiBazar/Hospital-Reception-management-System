@@ -456,8 +456,37 @@ const getReportAddress = async (req, res) => {
   }
 };
 
+/**
+ * GET /settings/report-address/check — does the report link web address really reach THIS server? (Super Admin + MS)
+ * The server asks its own address for a link that cannot exist and checks that the answer carries its own random id
+ * (routes/publicReport.routes). Only the saved address is ever asked; nothing about a patient is sent.
+ */
+const checkReportAddress = async (req, res, { fetchImpl = fetch } = {}) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) return res.status(403).json({ message: "Not allowed." });
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    const { base, source } = reportBase({ configured: result.rows[0]?.doc?.reportBaseUrl || "" });
+    if (!base) return res.status(200).json({ ok: false, base, source, reason: "This computer has no network address." });
+    const { INSTANCE_ID, INSTANCE_HEADER } = require("../routes/publicReport.routes");
+    let r;
+    try { r = await fetchImpl(`${base}/R/${"A".repeat(52)}`, { redirect: "manual", signal: AbortSignal.timeout(15000) }); }
+    catch (e) {
+      const code = e?.cause?.code || e?.name || "";
+      return res.status(200).json({ ok: false, base, source, reason: code === "TimeoutError" ? "No answer within 15 seconds." : `The address cannot be reached (${code || "network error"}).` });
+    }
+    if (r.headers.get(INSTANCE_HEADER) === INSTANCE_ID) return res.status(200).json({ ok: true, base, source, reason: source === "configured" ? "Phones can open report links through this address." : "Phones on the hospital network can open report links." });
+    if (r.headers.get(INSTANCE_HEADER)) return res.status(200).json({ ok: false, base, source, reason: "The address reaches a DIFFERENT hospital server, not this one." });
+    return res.status(200).json({ ok: false, base, source, reason: `The address answers (HTTP ${r.status}) but does not forward report links to this server. Forward /r/ on it to port ${Number(process.env.REPORT_PUBLIC_PORT ?? 8180)} of this computer.` });
+  } catch (err) {
+    console.error(err.message);
+    return res.status(500).json({ message: "Could not check the report link address." });
+  }
+};
+
 module.exports = {
   getReportAddress,
+  checkReportAddress,
   // Exported so the fee engine can price a visit against the same back-filled settings the desks read.
   withFeeDefaults,
   createSettings,

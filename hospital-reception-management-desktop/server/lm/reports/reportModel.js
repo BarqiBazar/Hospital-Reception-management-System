@@ -13,7 +13,8 @@
  * NOT PART OF THE PRINTED REPORT (by decision of the hospital): the order / token / dates block, the sample details, the manual-approval
  * notice and the "result entered by / at" lines. Those facts stay in the database (the order, the sample, the result version and the
  * approval record) and in the screens; the report simply does not draw them. The approved / NOT APPROVED status label stays.
- * (The QR code in the corner carries the report's date as data; it adds no printed text.)
+ * (The QR code in the corner holds a link that opens this report on a phone when one is given (qrUrl); otherwise the report's
+ * facts, the date included, as text. It adds no printed text.)
  */
 const { flagOf } = require("../results/validator");
 const { unwrapBrackets } = require("../common/text");
@@ -36,7 +37,7 @@ const valueText = (field, v) => {
  * @param {Array}  p.samples   accepted for compatibility; sample details are no longer drawn on the report
  * @param {object|null} p.approval   null = NOT approved (a preview of an unapproved result)
  */
-const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fieldConfig = {}, version, approval, reportRef, generatedAt, samples = [], demo = false }) => {
+const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fieldConfig = {}, version, approval, reportRef, generatedAt, samples = [], demo = false, qrUrl = "" }) => {
   const p = order.patient || {};
   const approved = !!approval;
   const evalBy = new Map((version.evaluations || []).map((e) => [e.fieldCode, e]));
@@ -74,6 +75,7 @@ const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fi
     qr: {
       hospitalName: hospitalName || HOSPITAL_LINE, reportId: reportRef, patientId, patientName, testName: test.name,
       reportDate: (approval && approval.at) || version.submittedAt || generatedAt, status: statusLabel,
+      url: demo ? "" : qrUrl,
     },
     corrected: version.version > 1 ? `Corrected report - version ${version.version} replaces version ${version.previousVersion}.${version.reason ? ` Reason: ${version.reason}` : ""}` : "",
     // Configured header texts only: placeholder brackets are removed; clinical content is never touched.

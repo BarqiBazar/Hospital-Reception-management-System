@@ -24,13 +24,14 @@ const paidTx = (over = {}) => tx({ grandTotal: 1000, paidAmount: 1000, paymentSt
 const unpaid = (paidAmount, over = {}) => paidTx({ paidAmount, fee: { ...tx().fee, programme: 0, collected: paidAmount }, balance: { patientDue: 1000, settledStatus: "paid" }, collections: [], collectedLater: 0, ...over });
 
 let s; let links; let token; let base; let publicBase; let servers = [];
+const linkCalls = [];      // what report generation asked for: the link printed in each report's QR code
 const transactions = new Map();
 let available = true;
 
 const listen = async (app) => { const server = http.createServer(app); await new Promise((r) => server.listen(0, "127.0.0.1", r)); servers.push(server); return `http://127.0.0.1:${server.address().port}`; };
 
 before(async () => {
-  s = await setup();
+  s = await setup({ reportLink: async ({ hospitalId, txId, lineNo }) => { linkCalls.push({ hospitalId, txId, lineNo }); return reportUrlFor("http://192.168.1.10:8100", txId, await links.tokenFor({ hospitalId, txId }), lineNo); } });
   links = createReportLinks({ store: s.store });
   transactions.set("tx-1", paidTx());
   token = await links.tokenFor({ hospitalId: H, txId: "tx-1" });
@@ -186,6 +187,69 @@ test("an order with one test gets the stored report file itself, byte for byte",
   assert.equal(r.headers.get("content-disposition"), 'inline; filename="RPT-R-1009-1-1.pdf"');
 });
 
+test("the QR code on a report opens THAT report: as soon as it is released, the current version, nothing else of the order", async () => {
+  const eight = tx({ _id: "tx-8", orderNumber: "R-1008" });
+  await s.orders.syncFromTransaction(eight);
+  transactions.set("tx-8", paidTx({ ...eight }));
+  const t8 = await links.tokenFor({ hospitalId: H, txId: "tx-8" });
+  const one = async (line, t = t8, init) => scan("tx-8", `${t}/${line}`, init);
+  await s.submitted("tx-8", 1);
+  await s.submitted("tx-8", 2);
+  assert.ok((await one(1)).text.includes(NOT_READY), "not released yet");
+  await release(1, "tx-8");
+  assert.deepEqual(linkCalls.filter((c) => c.txId === "tx-8"), [{ hospitalId: H, txId: "tx-8", lineNo: 1 }], "generation asked for THIS report's link, for its QR code");
+  const r = await one(1);
+  assert.equal(r.status, 200, r.text.slice(0, 300)); assert.equal(r.type, "application/pdf");
+  assert.ok(r.body.equals((await s.reports.downloadForLab(s.r("tx-8", 1))).buffer), "the stored report file itself");
+  assert.equal(r.headers.get("content-disposition"), 'inline; filename="RPT-R-1008-1-1.pdf"');
+  assert.ok((await one(2)).text.includes(NOT_READY), "the other test of the order is not released: not given");
+  assert.ok((await scan("tx-8", t8)).text.includes(NOT_READY), "the receipt's whole-order link still waits for every report");
+  const audits = (await s.store.query("auditByTime", { startkey: [H], endkey: [H, {}], include_docs: true })).map((x) => x.doc).filter((d) => d.action === "report.download" && d.detail.via === "report-qr");
+  assert.equal(audits.length, 1); assert.equal(audits[0].actor.role, "patient");
+  // The same checks as the receipt: payment, a genuine token, a real line.
+  transactions.set("tx-8", unpaid(0, { ...eight }));
+  assert.ok((await one(1)).text.includes(PENDING));
+  transactions.set("tx-8", paidTx({ ...eight }));
+  for (const bad of [[1, token], [9, t8], ["0", t8], ["01", t8], ["x", t8]]) {
+    const res = await one(bad[0], bad[1]);
+    assert.ok(res.text.includes(bad[0] === 9 ? NOT_READY : INVALID), `line ${bad[0]}`);
+  }
+  // A correction: the link printed on the first report now opens the corrected one.
+  const head = (await s.results.getResult(s.r("tx-8", 1))).result;
+  const st = (await s.results.startCorrection({ ...s.r("tx-8", 1), reason: "typing mistake", expectedRev: head.rev })).result;
+  assert.ok((await one(1)).text.includes(NOT_READY), "an open correction withholds the old report");
+  const d = (await s.results.saveDraft({ ...s.r("tx-8", 1), values: { ...GOOD, N: "6" }, expectedRev: st.rev, correction: true })).result;
+  await s.results.submitCorrection({ ...s.r("tx-8", 1), expectedRev: d.rev });
+  await release(1, "tx-8", 2);
+  assert.equal((await one(1)).headers.get("content-disposition"), 'inline; filename="RPT-R-1008-1-2.pdf"');
+});
+
+test("a generated report's QR code holds its own link; previews of unapproved results and samples keep the text", async () => {
+  const { qrText } = require("../lm/reports/reportQr");
+  // The link the server makes for a report: the receipt's order code plus "-<line>".
+  const txId = "fe7045c8-5d5a-4252-97e9-b61f0f59a705";
+  transactions.set(txId, unpaid(0, { _id: txId }));
+  const t = await links.tokenFor({ hospitalId: H, txId });
+  const url = reportUrlFor("http://192.168.1.10:8100", txId, t, 2);
+  assert.match(url, /^HTTP:\/\/192\.168\.1\.10:8100\/R\/[A-Z2-7]{52}-2$/);
+  assert.ok(/^[0-9A-Z $%*+\-./:]+$/.test(url), "only characters a QR code stores densely");
+  assert.equal(qrText({ url, hospitalName: "X" }), url, "the QR code holds the link alone");
+  assert.match(qrText({ url: "", hospitalName: "X", reportId: "R" }), /^LABORATORY REPORT\n/, "no link: the facts as text");
+  const code = url.split("/R/")[1];
+  assert.deepEqual(parseReportCode(code), { txId, token: t, lineNo: 2 });
+  assert.equal(parseReportCode(`${code.slice(0, 52)}-0`), null);
+  assert.equal(parseReportCode(`${code.slice(0, 52)}-`), null);
+  assert.equal(reportUrlFor("http://host:8100", "tx-1", token, 3), `http://host:8100/r/tx-1/${token}/3`);
+  assert.equal(reportUrlFor("http://host:8100", "tx-1", token, "x"), `http://host:8100/r/tx-1/${token}`, "a bad line is left out, never printed");
+  // Over HTTP on both listeners, compact and long forms (unpaid order: the payment message proves the link was accepted).
+  for (const base2 of [base, publicBase]) {
+    for (const p of [`/R/${code}`, `/r/${code.toLowerCase()}`, `/r/${txId}/${t}/2`]) {
+      const res = await fetch(`${base2}${p}`);
+      assert.equal(res.status, 200, p); assert.ok((await res.text()).includes(PENDING), p);
+    }
+  }
+});
+
 test("anything that cannot be checked is refused: laboratory unavailable, order missing, damaged file", async () => {
   available = false;
   await message("Please try again later.", 503);
@@ -326,5 +390,22 @@ test("staff receive the link of one order only if they handle its receipt; the s
     assert.equal(text.statusCode, 200); assert.equal(dbSettings.all()[0].labReceiptQr, "patient", "editing receipt text leaves the choice alone");
     assert.equal((await get(lab)).statusCode, 200, "report links can still be made and keep working whatever receipts carry");
     assert.equal((await choose(superAdmin, "report")).statusCode, 200);
+
+    // "Test address": working only when the address answers with THIS server's report route.
+    const checkWith = async (user, address) => {
+      dbSettings.all()[0].reportBaseUrl = address;
+      const res = mockRes(); await settings.checkReportAddress({ user }, res); return res;
+    };
+    const good = await checkWith(superAdmin, publicBase);
+    assert.equal(good.statusCode, 200); assert.equal(good.body.ok, true, JSON.stringify(good.body));
+    const other = express(); other.use((req, res) => res.status(404).send("Not found"));      // like a website that does not forward
+    const otherBase = await listen(other);
+    const notOurs = await checkWith(ms, otherBase);
+    assert.equal(notOurs.body.ok, false); assert.match(notOurs.body.reason, /does not forward report links/);
+    const down = await checkWith(superAdmin, "http://127.0.0.1:1");
+    assert.equal(down.body.ok, false); assert.match(down.body.reason, /cannot be reached/);
+    const refused = mockRes(); await settings.checkReportAddress({ user: { ...recep, role: "staff" } }, refused);
+    assert.equal(refused.statusCode, 403);
+    dbSettings.all()[0].reportBaseUrl = "https://new.example.org";
   } finally { lm.getServices = real; }
 });

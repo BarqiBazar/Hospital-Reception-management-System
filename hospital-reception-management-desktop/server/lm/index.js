@@ -185,10 +185,21 @@ const build = (injected) => {
     outbox, settings: portalSettings, logError,
     readPdf: (job) => portalRef.readPdf(job), onResult: (job, data) => portalRef.onResult(job, data), onFailed: (job, msg) => portalRef.onFailed(job, msg),
   }) : null;
+  // The link inside the QR code printed on a report: this report on a phone (the same address and secret token as the receipt's
+  // QR code, utils/reportUrl). "" when this computer has no address yet: the QR code then holds the report's facts as text.
+  const reportLinks = createReportLinks({ store });       // the token in the QR code on a laboratory receipt and on each report
+  const reportLink = async ({ hospitalId, txId, lineNo }) => {
+    const { reportBase, reportUrlFor } = require("../utils/reportUrl");
+    const r = await config.dbSettings.query("settings/byUserId", { key: hospitalId, include_docs: true });
+    const { base } = reportBase({ configured: r.rows.length ? r.rows[0].doc.reportBaseUrl : "" });
+    if (!base) return "";
+    return reportUrlFor(base, txId, await reportLinks.tokenFor({ hospitalId, txId }), lineNo);
+  };
   let backupRef;   // set below: a backup is requested (debounced) after each report is generated
   let backupTimer;
   const reports = createReportService({
-    store, audit, orders, results, tests: testSvc, categories, templates, files: fileStore, settings: reportSettings, recovery,
+    store, audit, orders, results, tests: testSvc, categories, templates, files: fileStore, settings: reportSettings, recovery, reportLink,
+    publicPrefix: () => portalSettings.get().reportPrefix,        // Configuration > Patient e-mail: the online report link prefix
     onPublished: (a) => (portalRef ? portalRef.enqueuePublished(a) : null),
     onGenerated: () => {
       if (backupTimer) return;
@@ -202,7 +213,6 @@ const build = (injected) => {
     });      // the patient's e-mail address comes with the order (copied from the HMS transaction, like the father's name): this module never opens the patients database
   }
   const portal = portalRef;
-  const reportLinks = createReportLinks({ store });       // the token in the QR code on a laboratory receipt
   const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, attributes, label, reportSettings, catalogue };
 
   // DEFAULT LABORATORY PACKAGE: a new hospital starts with our master configuration (see defaults/defaultsService.js).

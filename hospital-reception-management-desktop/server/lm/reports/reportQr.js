@@ -1,11 +1,13 @@
 /**
  * @module LM/Reports/ReportQr
  *
- * The QR code printed on every laboratory report. It holds the report's own facts as PLAIN TEXT (no web address), so a
- * phone can read it with no internet and no server.
+ * The QR code printed on every laboratory report.
  *
- * It is a convenience copy of what the paper already says, NOT proof that a report is genuine: anyone can make a QR
- * code with any text, and a printed code cannot change if the report is corrected later.
+ *   - A generated report: a LINK (facts.url) that opens this report on the phone that scans it (GET /r/<code>-<line>,
+ *     controllers/publicReport.controller). The link is unguessable; the server checks it, the payment and the release on
+ *     every scan, and always gives the current version, so a corrected report opens the correction.
+ *   - Previews, samples, or a computer with no network address: the report's own facts as PLAIN TEXT, which a phone can
+ *     read with no internet and no server. That copy is NOT proof that a report is genuine.
  *
  * Drawn as vector squares (no image), so it is sharp at any print size and survives pdfMerge unchanged.
  */
@@ -29,13 +31,16 @@ const dateText = (iso) => {
 };
 
 /** @param {object} facts  { hospitalName, reportId, patientId, patientName, testName, reportDate (ISO), status } */
-const qrText = (facts) => [
+const qrFacts = (facts) => [
   HEADING,
   ...[
     ["Hospital", facts.hospitalName], ["Report ID", facts.reportId], ["Patient ID", facts.patientId], ["Patient Name", facts.patientName],
     ["Test", facts.testName], ["Report Date", dateText(facts.reportDate)], ["Status", facts.status],
   ].map(([label, value]) => `${label}: ${oneLine(value) || "-"}`),
 ].join("\n");
+
+/** What the code holds: the report's link when there is one, otherwise its facts as text. */
+const qrText = (facts) => (facts && /^https?:\/\//i.test(`${facts.url || ""}`) ? `${facts.url}` : qrFacts(facts));
 
 /** The module grid for a text (medium error correction, low only when medium would make the squares small). */
 const modulesFor = (text) => {
@@ -65,4 +70,4 @@ const drawReportQr = (canvas, facts, { right, top }) => {
   return { x, y, side, modules: n };
 };
 
-module.exports = { drawReportQr, qrText, modulesFor, dateText, SIZE, HEADING, MAX_VALUE };
+module.exports = { drawReportQr, qrText, qrFacts, modulesFor, dateText, SIZE, HEADING, MAX_VALUE };
