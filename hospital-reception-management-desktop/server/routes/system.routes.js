@@ -14,7 +14,7 @@ const {
   getSystemInfo, getReadiness, getBackup, restoreBackup,
   getBackupConfig, updateBackupConfig, runBackupNow, listBackupFiles,
   getDevices, blockDeviceHandler, unblockDeviceHandler,
-  getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus,
+  getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus, syncNowRequest,
   getEnvConfig, setEnvConfig, getEnvHealth, resetLocalDatabase,
 } = require("../controllers/system.controller");
 
@@ -36,6 +36,8 @@ router.post("/system/devices/unblock", unblockDeviceHandler);
 
 // Live CouchDB replication status (active/paused, target, synced vs pending)
 router.get("/system/sync", getSyncStatus);
+// Start a replication round now (scheduled sync mode)
+router.post("/system/sync/now", syncNowRequest);
 
 // Environment selection (Local / Production) + target health
 router.get("/system/env", getEnvConfig);

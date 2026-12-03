@@ -309,6 +309,18 @@ const getSyncStatus = async (req, res) => {
   res.status(200).json(syncTracker.snapshot());
 };
 
+// Run a replication round right now (scheduled mode). Privileged. Returns at once: the round continues in the background and the
+// System -> Sync screen shows its progress.
+const syncNowRequest = async (req, res) => {
+  if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
+  const cfg = require("../db/config");
+  if (!cfg.SYNC_ENABLED) return res.status(409).json({ message: "Sync is off: this installation runs on the local database only." });
+  const sch = cfg.syncSchedule();
+  if (sch.mode === "live") return res.status(409).json({ message: "Sync is continuous on this installation; there is nothing to start." });
+  cfg.syncNow().catch(() => {});
+  res.status(202).json({ message: "Sync started", schedule: cfg.syncSchedule() });
+};
+
 // ---- Environment selection (Local / Production) ----
 // Current environment + what each target is configured as. `active` = the env this running server
 // booted with; `selected` = the persisted choice (differs from active until the app is restarted).
@@ -473,6 +485,6 @@ module.exports = {
   getSystemInfo, getReadiness, getBackup, restoreBackup,
   getBackupConfig, updateBackupConfig, runBackupNow, listBackupFiles,
   getDevices, blockDeviceHandler, unblockDeviceHandler,
-  getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus,
+  getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus, syncNowRequest,
   getEnvConfig, setEnvConfig, getEnvHealth, resetLocalDatabase,
 };

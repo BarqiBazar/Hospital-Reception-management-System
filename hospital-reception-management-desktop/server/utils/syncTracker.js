@@ -11,6 +11,7 @@ const state = {
   targetKind: "off",   // "production" | "local" | "custom" | "off"
   startedAt: null,
   dbs: {},            // name -> { status, written, pending, error, lastAt }
+  schedule: null,     // scheduled mode: { mode, intervalMinutes, jitterPercent, lastStartedAt, lastFinishedAt, lastOk, lastError, nextAt, rounds }
 };
 
 const maskUrl = (u) => (u || "").replace(/\/\/([^:@/]+):([^@/]+)@/, "//$1:•••@");
@@ -30,6 +31,9 @@ function setTarget(url, env) {
   state.targetKind = url ? classify(url) : "off";
   state.startedAt = url ? Date.now() : null;
 }
+
+// Scheduled replication (db/syncScheduler): when the last round ran, whether it worked, when the next one is due.
+function setSchedule(sch) { state.schedule = sch ? { ...sch } : null; }
 
 // A DB's replication produced writes (docs_written) and reports `pending` remaining (when available).
 function onChange(name, docsWritten, pending) {
@@ -73,7 +77,10 @@ function snapshot() {
     dbs,
     totals: { dbCount: dbs.length, written, pending, active, errored },
     // Idle + no errors + nothing pending = fully synced.
-    upToDate: state.enabled && dbs.length > 0 && active === 0 && errored === 0 && pending === 0,
+    // In scheduled mode the first round must also have finished successfully (the databases start as 'idle', which is not 'caught up').
+    upToDate: state.enabled && dbs.length > 0 && active === 0 && errored === 0 && pending === 0
+      && (!state.schedule || (!!state.schedule.lastFinishedAt && state.schedule.lastOk === true)),
+    schedule: state.schedule,
     lastActivityAt: lastAt || null,
   };
 }
@@ -102,4 +109,4 @@ function progress() {
   };
 }
 
-module.exports = { setTarget, onChange, setStatus, snapshot, maskUrl, progress };
+module.exports = { setTarget, setSchedule, onChange, setStatus, snapshot, maskUrl, progress };

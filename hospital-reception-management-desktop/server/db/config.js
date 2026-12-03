@@ -13,6 +13,7 @@ const fs = require("fs");
 const pouchDB = require("pouchdb");
 const { logInfo, logError } = require("../utils/logger");
 const syncTracker = require("../utils/syncTracker");
+const { createSyncScheduler, settingsFromEnv } = require("./syncScheduler");
 
 // ----------------------------------------------------------------------------------------------
 // Environment: "local" | "production". Chosen in the System screen (persisted via utils/envConfig)
@@ -187,46 +188,56 @@ const dbRollups = openLocal("rollups");
 
 
 /**
- * Function to synchronize a local database with a remote CouchDB database.
+ * Register a local database for synchronisation with its remote CouchDB database.
+ *
+ * Replication runs in scheduled ROUNDS (see ./syncScheduler): at start, then at a random moment 45-60 minutes after the previous
+ * round (SYNC_INTERVAL_MINUTES / SYNC_JITTER_PERCENT), and again at once on "Sync now". SYNC_MODE=live keeps the old behaviour (one
+ * continuous replication per database) for a LAN server that must mirror changes immediately.
  *
  * @param {Object} localDB - The local PouchDB instance
  * @param {string} remoteDBName - The name of the remote CouchDB database
  */
+const syncSettings = settingsFromEnv();
+const syncTargets = [];
+const syncScheduler = createSyncScheduler({
+  targets: () => syncTargets,
+  syncOnce: (t) => new Promise((resolve, reject) => {
+    const handle = t.local.sync(t.remote, { retry: false });
+    syncHandles.push(handle);
+    const done = () => { const i = syncHandles.indexOf(handle); if (i >= 0) syncHandles.splice(i, 1); };
+    handle
+      .on("change", (info) => { const c = info && info.change ? info.change : {}; syncTracker.onChange(t.name, c.docs_written || 0, c.pending); })
+      .on("complete", (r) => { done(); resolve(r); })
+      .on("error", (e) => { done(); reject(e); });
+  }),
+  tracker: syncTracker,
+  settings: syncSettings,
+  logError,
+});
+
 function syncDatabase(localDB, remoteDBName) {
   // Local-only mode: nothing to sync to. The app is fully functional on the local PouchDB.
   if (!SYNC_ENABLED) return;
 
   try {
-    const remoteDB = new pouchDB(`${COUCH_DB_URI}/${DB_PREFIX}${remoteDBName}`);
-    syncTracker.setStatus(remoteDBName, "active");
-
-    const handle = localDB
-      .sync(remoteDB, {
-        live: true,
-        retry: true,
-      });
-    syncHandles.push(handle);
-    handle
-      .on("change", (info) => {
-        // Feed the live tracker: docs written this batch + docs still pending (when reported).
-        const c = info && info.change ? info.change : {};
-        syncTracker.onChange(remoteDBName, c.docs_written || 0, c.pending);
-      })
-      .on("paused", (err) => {
-        // paused with no error = caught up (nothing left to sync); with error = stalled/retrying.
-        syncTracker.setStatus(remoteDBName, err ? "error" : "paused", err && (err.message || `${err}`));
-      })
-      .on("active", () => {
-        syncTracker.setStatus(remoteDBName, "active");
-      })
-      .on("denied", (err) => {
-        syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`));
-      })
-      .on("error", (err) => {
-        // A missing/unreachable CouchDB must never break the local-first app; `retry:true`
-        // keeps trying in the background, so we just record it and carry on.
-        syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`));
-      });
+    const remoteDB = new pouchDB(`${COUCH_DB_URI}/${DB_PREFIX}${remoteDBName}`, { ajax: { timeout: 60000 } });
+    if (syncSettings.mode === "live") {
+      syncTracker.setStatus(remoteDBName, "active");
+      const handle = localDB.sync(remoteDB, { live: true, retry: true });
+      syncHandles.push(handle);
+      handle
+        .on("change", (info) => {
+          const c = info && info.change ? info.change : {};
+          syncTracker.onChange(remoteDBName, c.docs_written || 0, c.pending);
+        })
+        .on("paused", (err) => { syncTracker.setStatus(remoteDBName, err ? "error" : "paused", err && (err.message || `${err}`)); })
+        .on("active", () => { syncTracker.setStatus(remoteDBName, "active"); })
+        .on("denied", (err) => { syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`)); })
+        .on("error", (err) => { syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`)); });
+      return;
+    }
+    syncTracker.setStatus(remoteDBName, "idle");
+    syncTargets.push({ name: remoteDBName, local: localDB, remote: remoteDB });
   } catch (err) {
     syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`));
     console.error(`${remoteDBName} sync could not start:`, err && err.message ? err.message : err);
@@ -274,10 +285,12 @@ syncDatabase(dbLedger, "ledger");
 syncDatabase(dbClaims, "claims");
 syncDatabase(dbRollups, "rollups");
 syncDatabase(dbAudit, "audit");
+if (SYNC_ENABLED && syncSettings.mode !== "live") syncScheduler.start();
 
 
 /** Stop the sync and close every database (shutdown). Gives up after `timeoutMs`: quitting must never hang. */
 async function closeDatabases({ timeoutMs = 8000 } = {}) {
+  try { syncScheduler.stop(); } catch (e) { /* nothing to stop */ }
   for (const handle of syncHandles.splice(0)) {
     try { handle.cancel(); } catch (e) { /* already stopped */ }
   }
@@ -289,6 +302,8 @@ async function closeDatabases({ timeoutMs = 8000 } = {}) {
 
 module.exports = {
   closeDatabases,
+  syncNow: () => syncScheduler.syncNow(),
+  syncSchedule: () => (SYNC_ENABLED ? (syncSettings.mode === "live" ? { mode: "live" } : syncScheduler.status()) : { mode: "off" }),
   // Environment + resolved sync target (read-only reporting for the System screens).
   HMS_ENV,
   DB_DIR: appDataPath,          // folder holding the local databases (the patient search snapshot is kept beside them)
