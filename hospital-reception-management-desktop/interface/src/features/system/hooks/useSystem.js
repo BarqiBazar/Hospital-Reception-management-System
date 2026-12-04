@@ -44,10 +44,11 @@ export const useSystem = () => {
   const getDevices = async () => { try { return await systemApi.getDevices(); } catch (e) { return null; } };
   const blockDevice = async (ip) => systemApi.blockDevice(ip);
   const unblockDevice = async (ip) => systemApi.unblockDevice(ip);
-  const getCloud = async () => { try { return await systemApi.getCloud(); } catch (e) { return { cloudSyncUrl: "" }; } };
-  const saveCloud = async (url) => systemApi.saveCloud(url);
+  const getCloud = async () => { try { return await systemApi.getCloud(); } catch (e) { return { configured: false, locked: false, urlHint: "" }; } };
+  const saveCloud = async (payload) => systemApi.saveCloud(payload);
+  const unlockCloud = async (password) => systemApi.unlockCloud(password);
   const testCloud = async (url) => systemApi.testCloud(url);
   const syncCloud = async () => { try { setIsLoading(true); return await systemApi.syncCloud(); } finally { setIsLoading(false); } };
 
-  return { getInfo, backup, restore, getDevices, blockDevice, unblockDevice, getCloud, saveCloud, testCloud, syncCloud, isLoading };
+  return { getInfo, backup, restore, getDevices, blockDevice, unblockDevice, getCloud, saveCloud, unlockCloud, testCloud, syncCloud, isLoading };
 };

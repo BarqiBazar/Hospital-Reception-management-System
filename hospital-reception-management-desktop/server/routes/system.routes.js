@@ -14,7 +14,7 @@ const {
   getSystemInfo, getReadiness, getBackup, restoreBackup,
   getBackupConfig, updateBackupConfig, runBackupNow, listBackupFiles,
   getDevices, blockDeviceHandler, unblockDeviceHandler,
-  getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus, syncNowRequest,
+  getCloudConfig, saveCloudConfig, unlockCloudConfig, testCloud, syncCloud, getSyncStatus, syncNowRequest,
   getEnvConfig, setEnvConfig, getEnvHealth, resetLocalDatabase,
 } = require("../controllers/system.controller");
 
@@ -48,6 +48,7 @@ router.post("/system/env/reset-local", resetLocalDatabase);
 // Cloud / VPS CouchDB sync
 router.get("/system/cloud", getCloudConfig);
 router.post("/system/cloud", saveCloudConfig);
+router.post("/system/cloud/unlock", unlockCloudConfig);
 router.post("/system/cloud/test", testCloud);
 router.post("/system/cloud/sync", syncCloud);
 

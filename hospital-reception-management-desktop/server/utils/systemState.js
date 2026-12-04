@@ -7,11 +7,12 @@
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
+const crypto = require("crypto");
 
 // In the data folder, so an update cannot remove the blocked-device list or the sync address (utils/settingsFiles).
 const CONFIG_PATH = path.join(require("./paths").appDataBase, "system-config.json");
 
-let config = { cloudSyncUrl: "", blockedDevices: [] };
+let config = { cloudSyncUrl: "", blockedDevices: [], cloudLockHash: "" };
 try {
   if (fs.existsSync(CONFIG_PATH)) config = { ...config, ...JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8")) };
 } catch (e) { /* start with defaults */ }
@@ -140,11 +141,52 @@ const unblockDevice = (rawIp) => {
 const blockedList = () => [...config.blockedDevices];
 
 // ---- Cloud sync target ----
+// The URL carries the remote CouchDB's own credentials (https://user:pass@host:port), so it is treated
+// the same as the Laboratory module's "patient e-mail" secret key (lm/portal/portalSettings.js): the
+// first save locks it with a password the Super Admin chooses (only a scrypt hash is kept); after that it
+// is write-only from the screen (a blank field keeps the saved value) and the full value is never sent
+// back - only cloudUrlHint() (scheme + host, credentials stripped). 5 wrong lock passwords in a row
+// refuse every try for 15 minutes.
+const CLOUD_LOCK_MAX_TRIES = 5;
+const CLOUD_LOCK_BLOCK_MS = 15 * 60 * 1000;
+let cloudWrongTries = 0;
+let cloudBlockedUntil = 0;
+
+/** "scrypt$<salt hex>$<hash hex>": the only form the lock password is ever stored in. */
+const hashLockPassword = (pw) => {
+  const salt = crypto.randomBytes(16);
+  return `scrypt$${salt.toString("hex")}$${crypto.scryptSync(pw, salt, 64).toString("hex")}`;
+};
+const checkLockPassword = (pw, stored) => {
+  const [kind, saltHex, hashHex] = String(stored || "").split("$");
+  if (kind !== "scrypt" || !saltHex || !hashHex || typeof pw !== "string" || !pw) return false;
+  const want = Buffer.from(hashHex, "hex");
+  const got = crypto.scryptSync(pw, Buffer.from(saltHex, "hex"), want.length);
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+};
+
 const getCloudUrl = () => config.cloudSyncUrl || "";
 const setCloudUrl = (url) => { config.cloudSyncUrl = (url || "").trim(); save(); };
+const cloudLocked = () => !!config.cloudLockHash;
+/** Safe to show on screen: scheme + host (+ port), the embedded username/password stripped. */
+const cloudUrlHint = () => {
+  const u = getCloudUrl();
+  if (!u) return "";
+  try { const parsed = new URL(u); return `${parsed.protocol}//${parsed.host}`; } catch (e) { return ""; }
+};
+/** Returns {ok:true} when not locked or `password` opens the lock; otherwise {ok:false, message, blocked?}. */
+const unlockCloud = (password) => {
+  if (!cloudLocked()) return { ok: true };
+  if (Date.now() < cloudBlockedUntil) return { ok: false, blocked: true, message: "Too many wrong passwords. Try again in 15 minutes." };
+  if (checkLockPassword(password, config.cloudLockHash)) { cloudWrongTries = 0; return { ok: true }; }
+  const given = typeof password === "string" && !!password;
+  if (given) { cloudWrongTries += 1; if (cloudWrongTries >= CLOUD_LOCK_MAX_TRIES) { cloudWrongTries = 0; cloudBlockedUntil = Date.now() + CLOUD_LOCK_BLOCK_MS; } }
+  return { ok: false, message: given ? "Wrong lock password." : "This setting is locked. Enter the lock password to change it." };
+};
+const setCloudLock = (newPassword) => { config.cloudLockHash = hashLockPassword(newPassword); save(); };
 
 module.exports = {
   recordDevice, listDevices,
   isBlocked, blockDevice, unblockDevice, blockedList, isProtectedIp,
-  getServerIps, getCloudUrl, setCloudUrl,
+  getServerIps, getCloudUrl, setCloudUrl, cloudLocked, cloudUrlHint, unlockCloud, setCloudLock,
 };

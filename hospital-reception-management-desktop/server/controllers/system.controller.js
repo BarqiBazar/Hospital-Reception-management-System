@@ -400,15 +400,42 @@ const resetLocalDatabase = async (req, res) => {
   }
 };
 
+/** What a screen may see: never the URL itself (it carries the remote CouchDB's own password) - only
+ * whether one is configured, whether it is lock-protected, and a safe host-only hint. */
+const cloudView = () => ({ configured: !!systemState.getCloudUrl(), locked: systemState.cloudLocked(), urlHint: systemState.cloudUrlHint() });
+
 const getCloudConfig = async (req, res) => {
   if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  res.status(200).json({ cloudSyncUrl: systemState.getCloudUrl() });
+  res.status(200).json(cloudView());
 };
 
+/**
+ * Not locked yet: `newPassword` is required and locks it. Locked: `password` must open the lock, and a
+ * `newPassword` with it changes the lock password. `cloudSyncUrl` left out of the body keeps the saved one;
+ * an explicit empty string clears it (turns cloud sync off).
+ */
 const saveCloudConfig = async (req, res) => {
   if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  systemState.setCloudUrl(req.body?.cloudSyncUrl || "");
-  res.status(200).json({ message: "Cloud sync URL saved" });
+  const { cloudSyncUrl, password, newPassword } = req.body || {};
+  const wasLocked = systemState.cloudLocked();
+  const unlocked = systemState.unlockCloud(password);
+  if (!unlocked.ok) return res.status(unlocked.blocked ? 429 : 403).json({ message: unlocked.message, field: "password" });
+  if (!wasLocked || newPassword !== undefined) {
+    if (typeof newPassword !== "string" || newPassword.length < 8 || newPassword.length > 200) {
+      return res.status(422).json({ message: "Choose a lock password of at least 8 characters.", field: "newPassword" });
+    }
+  }
+  if (typeof cloudSyncUrl === "string") systemState.setCloudUrl(cloudSyncUrl);
+  if (newPassword !== undefined) systemState.setCloudLock(newPassword);
+  res.status(200).json(cloudView());
+};
+
+/** Checks the lock password only (counts towards the 5 tries); changes nothing. For an "Unlock to edit" button. */
+const unlockCloudConfig = async (req, res) => {
+  if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
+  const r = systemState.unlockCloud(req.body?.password);
+  if (!r.ok) return res.status(r.blocked ? 429 : 403).json({ message: r.message, field: "password" });
+  res.status(200).json({ ok: true });
 };
 
 const testCloud = async (req, res) => {
@@ -485,6 +512,6 @@ module.exports = {
   getSystemInfo, getReadiness, getBackup, restoreBackup,
   getBackupConfig, updateBackupConfig, runBackupNow, listBackupFiles,
   getDevices, blockDeviceHandler, unblockDeviceHandler,
-  getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus, syncNowRequest,
+  getCloudConfig, saveCloudConfig, unlockCloudConfig, testCloud, syncCloud, getSyncStatus, syncNowRequest,
   getEnvConfig, setEnvConfig, getEnvHealth, resetLocalDatabase,
 };
