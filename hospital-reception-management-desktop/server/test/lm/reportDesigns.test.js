@@ -95,10 +95,13 @@ test("unapproved reports stay marked NOT APPROVED on every design and never clai
     assert.match(un, /NOT APPROVED/, d);
     assert.ok(!/Approved/.test(un), `${d} must not claim approval`);
     assert.ok(!/not a finalised report|preliminary preview/.test(un), `${d}: the footer notice is gone`);
+    assert.ok(!/Doctor's signature/.test(un), `${d}: no hand-signature line on an unapproved report either`);
+    assert.match(un, /computer-generated report/i, `${d}: the computer-generated footer note is on every page, approved or not`);
     const ok = pdfText(buildReportPdf({ ...input(6, true), design: d }).buffer).join("\n");
     assert.match(ok, /Approved/, `${d}: the approved status label stays`);
     assert.ok(!/manual approval/i.test(ok), `${d}: no "manual approval" wording on an approved report`);
-    assert.match(ok, /Doctor's signature/, `${d}: blank signature space at the bottom`);
+    assert.ok(!/Doctor's signature/.test(ok), `${d}: no hand-signature line - it is a computer-generated report`);
+    assert.match(ok, /computer-generated report/i, `${d}: the computer-generated footer note is on every page`);
     assert.ok(!/Manual approval completed/.test(ok), `${d}: the approval notice is gone`);
     assert.ok(!/NOT APPROVED/.test(ok), d);
   }
@@ -109,11 +112,14 @@ test("unapproved reports stay marked NOT APPROVED on every design and never clai
 const REMOVED_LABELS = ["Order and sample", "Sample Information", "Order no", "Token", "Ordered", "Reported", "Generated", "Sample type", "Sample ID", "Collected", "Received", "Processing", "Sample status", "Result entered", "Manual approval completed", "Manual approval has not been recorded", "Manual approval recorded by", "Approval recorded at", "preliminary preview", "not a finalised report", "This record is not a signature"];
 const REMOVED_VALUES = ["Whole blood", "L-1", "2026-11-12", "UTC", "Tech One"];
 const withoutRef = (t) => t.split("RPT-R-1001-1-1").join("");
+// The footer's "computer-generated report" note is new, on-topic, and expected on every page; strip it
+// before scanning for REMOVED_LABELS so its own "generated" does not collide with the removed timestamp label.
+const withoutFooterNote = (t) => t.replace(/computer-generated report[^\n]*/gi, "");
 
 test("REMOVED FROM EVERY DESIGN, approved or not, one page or many: order and sample details, approval notice, preliminary notice, who entered it and the timestamps", () => {
   for (const d of designIds()) for (const approved of [true, false]) for (const n of [8, 70]) {
     const out = buildReportPdf({ ...input(n, approved), design: d });
-    const items = pdfText(out.buffer); const text = withoutRef(items.join("\n")); const where = `${d} (${approved ? "approved" : "unapproved"}, ${n} rows)`;
+    const items = pdfText(out.buffer); const text = withoutFooterNote(withoutRef(items.join("\n"))); const where = `${d} (${approved ? "approved" : "unapproved"}, ${n} rows)`;
     for (const w of REMOVED_LABELS) assert.ok(!text.toLowerCase().includes(w.toLowerCase()), `${where}: "${w}" is gone`);
     for (const v of REMOVED_VALUES) assert.ok(!text.includes(v), `${where}: no "${v}" value`);
     assert.ok(!items.some((x) => x.trim() === "R-1001"), `${where}: the order number is not printed`);
