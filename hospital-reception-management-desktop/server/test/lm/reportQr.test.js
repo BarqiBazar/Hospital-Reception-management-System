@@ -103,7 +103,10 @@ test("EVERY design, approved or not, short or many pages: one code, top right of
     assert.ok(box.side <= SIZE && box.side > SIZE - 5, `${where}: size ${box.side}`);
     assert.ok(Math.abs(box.left + box.side - (A4.width - 36)) < 0.02, `${where}: at the right edge`);
     const top = box.bottom + box.side;
-    assert.ok(top > 730 && top < 742, `${where}: under the letterhead divider (top ${top})`);
+    // Beside the Patient Information block now (not under the letterhead divider): how far down that sits
+    // varies with the design's own header/title/banner height and with how many lines the hospital/lab
+    // name and the correction note wrap to, so the bound is a sanity range, not an exact figure.
+    assert.ok(top > 560 && top < 740, `${where}: below the letterhead, beside Patient Information (top ${top})`);
     // At least 3 points of clean paper above and below, 6 to the left.
     const area = { x0: box.left - 6, x1: box.left + box.side, y0: box.bottom - 3, y1: top + 3 };
     const hits = otherBoxes(pageStreams(out.buffer)[0]).filter((o) => o.x0 < area.x1 && o.x1 > area.x0 && o.y0 < area.y1 && o.y1 > area.y0);
