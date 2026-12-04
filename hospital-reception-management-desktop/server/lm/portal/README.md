@@ -48,3 +48,22 @@ The same three values can instead come from the environment variables `REPORT_AP
 ## Files
 
 `portalSettings.js` (settings + secret file), `outbox.js` (local queue), `worker.js` (upload, backoff, tracking), `portalService.js` (queue on publish, resend, write-back).
+
+
+## Second way: the online link, e-mailed after the data has synchronised (recommended)
+
+The report's QR code holds an online link (`Report link prefix` + a 24-digit random number, document `lms:publink:<code>` in `labtests`).
+When the report is **published**, that document is marked `released` and carries the PDF's file id; the PDF itself is mirrored to
+`labfiles` (`lmsfile:<id>`, attachment `file.pdf`). Both databases replicate to CouchDB. The VPS service (`report-drop/online.js`)
+watches CouchDB, and for every newly released link it e-mails the patient **once** and serves `https://<hospital>.sehatsys.com/r/<code>`.
+
+```
+publish -> local PouchDB (labtests + labfiles) -> scheduled sync round (at most ~1 hour) -> CouchDB -> VPS service -> e-mail + page
+```
+
+- The app does nothing extra: set **Configuration > Patient e-mail > Report link prefix** to `https://<hospital>.sehatsys.com/r/`.
+- Sync is no longer continuous: see `SYNC_*` in `.env.example`. Reports are available online within about an hour of publishing;
+  **Sync now** makes it immediate.
+- Use ONE of the two ways per hospital. If the upload flow above is also configured, the VPS service sees that the upload already
+  e-mailed the report and does not send a second e-mail.
+- Check the whole chain against a test CouchDB with `node scripts/e2e-report-online.js` (see the header of that file).
