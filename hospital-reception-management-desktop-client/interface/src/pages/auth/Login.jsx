@@ -1,5 +1,5 @@
 import { DOONKHAV_NAME, DOONKHAV_PHONE, DOONKHAV_URL } from "@/components/common/SlipBrandFooter";
-import { useState, useEffect, useContext, useMemo } from "react";
+import { useState, useEffect, useContext, useMemo, useRef } from "react";
 import { InputText } from "primereact/inputtext";
 import { Dropdown } from "primereact/dropdown";
 import { Password } from "primereact/password";
@@ -71,6 +71,11 @@ export default function Login() {
   const [savingServer, setSavingServer] = useState(false);
   const [discovered, setDiscovered] = useState([]); // servers found on the LAN (for the dropdown)
   const [recents, setRecents] = useState(() => { try { return JSON.parse(localStorage.getItem("hms_recent_servers") || "[]"); } catch { return []; } });
+  // Set the instant the user picks/saves a server by hand. The LAN auto-scan on mount takes ~1s and can
+  // still be in flight at that moment; without this guard its (slower) result lands AFTER the manual
+  // choice and silently overwrites it with whatever it found on the network — the save looks successful,
+  // but the desk is back on the wrong address moments later.
+  const manualServerRef = useRef(false);
   const [loading, setLoading] = useState(false);
 
   // Desk apps only: is this computer's version right for that server, and is an update waiting?
@@ -140,6 +145,7 @@ export default function Login() {
       showGlobalToast({ severity: "warn", summary: "Enter an address", detail: "Type the server IP address first." });
       return;
     }
+    manualServerRef.current = true;   // outranks any LAN auto-scan still in flight from mount
     setSavingServer(true);
     try {
       await window.electronAPI?.saveServerUrl?.(url);
@@ -164,12 +170,14 @@ export default function Login() {
       const remember = async (url) => { try { await window.electronAPI?.saveServerUrl?.(url); } catch { /* ignore */ } pushRecent(url); };
       if (window.electronAPI?.discoverServers) {
         const r = await window.electronAPI.discoverServers();
+        if (manualServerRef.current) return;   // the user picked/saved one while this scan was running
         const list = r?.servers || [];
         setDiscovered(list);
         if (list.length) { setServer(list[0]); setServerStatus("saved"); await remember(list[0]); }
         else { setServerStatus(r?.self ? "self" : "notfound"); setCustomServer(true); setShowServer(true); }
       } else {
         const res = await window.electronAPI?.discoverServer?.();
+        if (manualServerRef.current) return;   // the user picked/saved one while this scan was running
         if (res?.url) {
           setDiscovered([res.url]);
           setServer(res.url);
