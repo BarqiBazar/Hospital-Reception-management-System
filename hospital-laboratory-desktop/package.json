@@ -4,6 +4,12 @@
   "description": "Laboratory Module (LM) desktop app. Self-contained React + Electron frontend; for now it talks over HTTP to the HMS server (same login, same database).",
   "main": "main.js",
   "private": true,
+  "author": {
+    "name": "DoonKhav Technologies",
+    "email": "support@doonkhav.com",
+    "url": "https://doonkhav.com"
+  },
+  "homepage": "https://doonkhav.com",
   "scripts": {
     "sync-interface": "node ../scripts/sync-client.js --only=lab",
     "dev": "npm run sync-interface && vite",
@@ -12,11 +18,13 @@
     "start": "npm run build-interface && electron .",
     "launch": "electron .",
     "pack": "npm run build-interface && electron-builder --dir",
-    "dist": "npm run build-interface && electron-builder build --win --publish never"
+    "dist": "npm run build-interface && electron-builder build --win --publish never",
+    "dist:linux": "npm run build-interface && electron-builder build --linux --publish never"
   },
   "build": {
     "appId": "com.logicexer.hospitallaboratory",
     "productName": "Hospital Laboratory",
+    "copyright": "Copyright © 2026 DoonKhav Technologies, Islamabad",
     "directories": {
       "output": "dist"
     },
@@ -63,6 +71,15 @@
     "deb": {
       "artifactName": "HRMS-Laboratory-${version}.deb"
     }
+  },
+  "dependencies": {
+    "axios": "^1.7.7",
+    "jsbarcode": "^3.11.6",
+    "primeicons": "^7.0.0",
+    "primereact": "^10.8.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.26.2"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",

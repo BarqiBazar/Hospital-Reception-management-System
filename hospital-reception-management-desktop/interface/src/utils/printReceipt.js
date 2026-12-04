@@ -124,6 +124,11 @@ const ROLL_FEED_MM = 16;
  */
 const printViaDialog = (innerHTML, title = "Receipt", rollWMm = 80) => {
     const printWindow = window.open('', '_blank');
+    // Every app's main process denies popups it did not ask for (`setWindowOpenHandler`), so a
+    // missing/unconfigured default printer lands here with nothing to write into — without this
+    // guard the next line threw on `null` as an unhandled rejection the operator never saw, and the
+    // caller (which does not await this) had already reported the slip as printed.
+    if (!printWindow) { console.error("Print dialog blocked: the app denied opening the print window."); return; }
     const currentStylesheets = Array.from(
         document.querySelectorAll('link[rel="stylesheet"], style')
     ).map((style) => style.outerHTML);
