@@ -12,7 +12,7 @@
 const crypto = require("crypto");
 
 const PRODUCT = "hrms";
-const APPS = ["server", "client", "lab"];
+const APPS = ["server", "client", "lab", "ms"];
 const KINDS = ["nsis", "appimage", "deb"];
 const VERSION = /^\d+\.\d+\.\d+$/;
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;          // no folders, no spaces, nothing to escape in a URL

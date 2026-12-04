@@ -58,15 +58,17 @@ export default function Navbar() {
 
   const handleNavigate = (url) => navigate(url);
 
-  // Build identity from the preload: "server" (blue), "client" = Reception Desk (amber), "laboratory" = Laboratory Desk (green).
+  // Build identity from the preload: "server" (blue), "client" = Reception Desk (amber), "laboratory" = Laboratory Desk
+  // (green), "ms" = Medical Superintendent app (pink).
   const appMode = ((typeof window !== "undefined" && window.electronAPI?.appMode) || "").toLowerCase();
   const isClientApp = appMode === "client";
   const isLabApp = appMode === "laboratory";
+  const isMsApp = appMode === "ms";
 
   const handleLogout = async () => {
     clearAuthCache();
     await window.electronAPI.deleteUserData();
-    navigate(isLabApp ? "/staff/login" : "/admin/login");
+    navigate(isLabApp || isMsApp ? "/staff/login" : "/admin/login");
   };
 
   const handleSetting = () => navigate("/system");
@@ -290,18 +292,20 @@ export default function Navbar() {
     return items.filter(Boolean);
   };
 
-  // Station identity from the build (preload appMode): SERVER = blue, RECEPTION CLIENT = amber, LABORATORY = green.
-  // Makes it obvious at a glance which app this window is.
+  // Station identity from the build (preload appMode): SERVER = blue, RECEPTION CLIENT = amber, LABORATORY = green,
+  // MS APP = pink. Makes it obvious at a glance which app this window is.
   const station = isClientApp
     ? { short: "Reception", icon: "pi-desktop", bar: "#f59e0b", tint: "#fffbeb", border: "#f59e0b" }
     : isLabApp
       ? { short: "Laboratory", icon: "pi-flask", bar: "#059669", tint: "#ecfdf5", border: "#059669" }
-      : { short: "Server", icon: "pi-server", bar: "#2563eb", tint: "#eff6ff", border: "#2563eb" };
+      : isMsApp
+        ? { short: "MS", icon: "pi-user-edit", bar: "#be185d", tint: "#fdf2f8", border: "#be185d" }
+        : { short: "Server", icon: "pi-server", bar: "#2563eb", tint: "#eff6ff", border: "#2563eb" };
 
   const start = (
     <div className="flex items-center gap-2.5 pl-1 pr-3">
-      {/* Subtle station identifier: a colored ring + tiny corner dot on the logo (server = blue, client = amber). */}
-      <div className="relative shrink-0" title={isClientApp ? "Reception Desk (Client)" : isLabApp ? "Laboratory Desk" : "Server Station"}>
+      {/* Subtle station identifier: a colored ring + tiny corner dot on the logo (server = blue, client = amber, MS = pink). */}
+      <div className="relative shrink-0" title={isClientApp ? "Reception Desk (Client)" : isLabApp ? "Laboratory Desk" : isMsApp ? "Medical Superintendent App" : "Server Station"}>
         <div
           className="flex items-center justify-center h-10 w-10 rounded-xl bg-white"
           style={{ boxShadow: "0 2px 8px rgba(30,58,138,0.15)", border: `2px solid ${station.bar}` }}
@@ -377,7 +381,7 @@ export default function Navbar() {
             <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide"
               style={{ background: station.tint, color: station.bar, border: `1px solid ${station.border}33` }}>
               <i className={`pi ${station.icon}`} style={{ fontSize: "0.65rem" }} />
-              {station.short} {isClientApp || isLabApp ? "Desk" : "Station"}
+              {station.short} {isClientApp || isLabApp || isMsApp ? "Desk" : "Station"}
             </span>
           </div>
         </div>

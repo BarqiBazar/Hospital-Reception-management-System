@@ -31,11 +31,13 @@ test("new keys: encrypted private keys, public keys the apps can verify with, ne
   assert.doesNotMatch(fs.readFileSync(publicFile, "utf8"), /PRIVATE/);
 
   const installers = tempDir();
-  for (const f of expectedFiles("1.2.0")) fs.writeFileSync(path.join(installers, f.name), f.name);
+  const wanted = expectedFiles("1.2.0");
+  for (const f of wanted) fs.writeFileSync(path.join(installers, f.name), f.name);
   const text = signRelease(releasePayload(installers, "1.2.0"), {
     privateKey: fs.readFileSync(files[1], "utf8"), passphrase: "a long passphrase", keyId: "hrms-2026-b",
   });
-  assert.equal(verifyRelease(text, keys).files.length, 9);
+  // One Windows + two Linux installers per app (nsis/appimage/deb) — however many apps release.js lists.
+  assert.equal(verifyRelease(text, keys).files.length, wanted.length);
   assert.throws(() => makeKeys({ keyDir, publicFile, secret: "another passphrase" }), /already exist/);
 });
 

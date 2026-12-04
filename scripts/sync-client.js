@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /**
- * Mirror the shared source into the apps that use it: the server app's interface into the two screen-only desks, and
- * the updater (shared/updater, the only place it is edited) into all three apps.
+ * Mirror the shared source into the apps that use it: the server app's interface into the three screen-only desks, and
+ * the updater (shared/updater, the only place it is edited) into all four apps.
  *
  *   SOURCE (the only place screens are edited):  hospital-reception-management-desktop/interface/src
  *   TARGETS (generated, never edited by hand):
  *     client  hospital-reception-management-desktop-client/interface/src   Reception Desk
  *     lab     hospital-laboratory-desktop/src                               Laboratory Desk
+ *     ms      hospital-ms-desktop/interface/src                             Medical Superintendent app
  *
  * WHY THIS EXISTS
  * The apps share their React interface byte for byte, with nothing of their own. That was kept in step BY HAND, and
@@ -22,7 +23,7 @@
  *
  *   node scripts/sync-client.js                  mirror to every target, reporting what changed
  *   node scripts/sync-client.js --check          report drift and exit 1 (CI / pre-release gate)
- *   node scripts/sync-client.js --only=lab       just one target (client | lab); combine with --check
+ *   node scripts/sync-client.js --only=lab       just one target (client | lab | ms); combine with --check
  */
 const fs = require("fs");
 const path = require("path");
@@ -32,6 +33,7 @@ const SRC = path.join(ROOT, "hospital-reception-management-desktop", "interface"
 const TARGETS = {
   client: { label: "reception client", dest: path.join(ROOT, "hospital-reception-management-desktop-client", "interface", "src"), fix: "npm run sync:client" },
   lab: { label: "laboratory desk", dest: path.join(ROOT, "hospital-laboratory-desktop", "src"), fix: "npm run sync:lab" },
+  ms: { label: "MS app", dest: path.join(ROOT, "hospital-ms-desktop", "interface", "src"), fix: "npm run sync:ms" },
 };
 const app = (name) => path.join(ROOT, name, "updater");
 const UPDATER = path.join(ROOT, "shared", "updater");
@@ -39,6 +41,7 @@ const UPDATER_TARGETS = [
   { only: "", label: "server app", dest: app("hospital-reception-management-desktop") },
   { only: "client", label: "reception client", dest: app("hospital-reception-management-desktop-client") },
   { only: "lab", label: "laboratory desk", dest: app("hospital-laboratory-desktop") },
+  { only: "ms", label: "MS app", dest: app("hospital-ms-desktop") },
 ];
 const CHECK = process.argv.includes("--check");
 const onlyArg = process.argv.find((a) => a.startsWith("--only="));

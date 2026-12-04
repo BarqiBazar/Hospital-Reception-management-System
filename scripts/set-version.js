@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * One version number for the whole system: the three apps, the server, and their lock files.
+ * One version number for the whole system: the four apps, the server, and their lock files.
  * An update is only offered when the number goes up, and desks are matched to the server by it.
  *
  *   node scripts/set-version.js 1.2.0
@@ -16,6 +16,7 @@ const PACKAGES = [
   "hospital-reception-management-desktop/server",
   "hospital-reception-management-desktop-client",
   "hospital-laboratory-desktop",
+  "hospital-ms-desktop",
 ];
 const VERSION = /^\d+\.\d+\.\d+$/;
 

@@ -29,6 +29,7 @@ const APPS = [
   { app: "server", label: "Server", dir: "hospital-reception-management-desktop" },
   { app: "client", label: "Client", dir: "hospital-reception-management-desktop-client" },
   { app: "lab", label: "Laboratory", dir: "hospital-laboratory-desktop" },
+  { app: "ms", label: "MS", dir: "hospital-ms-desktop" },
 ];
 
 const expectedFiles = (version, { windows = true, linux = true } = {}) => APPS.flatMap(({ app, label }) => [

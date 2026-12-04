@@ -14,7 +14,7 @@ const path = require("path");
 const { verifyRelease, selectFile, compareVersions, MAX_ENVELOPE, APPS, KINDS } = require("./release");
 const { downloadFile, matches } = require("./download");
 
-const DESKS = ["client", "lab"];
+const DESKS = ["client", "lab", "ms"];
 
 const readText = (file) => { try { return fs.readFileSync(file, "utf8"); } catch (e) { return ""; } };
 

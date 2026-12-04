@@ -20,7 +20,7 @@ fi
 export PATH="$W/node/bin:$PATH"
 export NODE_OPTIONS="--dns-result-order=ipv4first"
 
-for P in hospital-reception-management-desktop hospital-reception-management-desktop-client hospital-laboratory-desktop; do
+for P in hospital-reception-management-desktop hospital-reception-management-desktop-client hospital-laboratory-desktop hospital-ms-desktop; do
   echo "== $P"
   rm -rf "${W:?}/$P"; mkdir -p "$W/$P"
   # No settings file ever leaves the Windows tree.

@@ -1,0 +1,124 @@
+{
+  "name": "hospital-reception-management-system-ms",
+  "version": "1.2.0",
+  "description": "Hospital Reception Management System — Medical Superintendent app (connects to the server over LAN).",
+  "main": "main.js",
+  "scripts": {
+    "sync-interface": "node scripts/sync-interface.js",
+    "build-interface": "cd interface && npm run build",
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder build --win --publish never",
+    "dist:mac": "electron-builder build --mac --publish never",
+    "dist:linux": "electron-builder build --linux --publish never",
+    "dist:signed": "powershell -ExecutionPolicy Bypass -File scripts/dist-signed.ps1"
+  },
+  "build": {
+    "appId": "com.doonkhav.hrms.ms",
+    "productName": "Hospital Reception Management System - MS",
+    "copyright": "Copyright © 2026 DoonKhav Technologies, Islamabad",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "**/*",
+      "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
+      "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}",
+      "!**/node_modules/.bin",
+      "!**/*.{iml,o,hprof,orig,pyc,pyo,rbc,swp,csproj,sln,xproj}",
+      "!.editorconfig",
+      "!**/._*",
+      "!**/{.DS_Store,.git,.hg,.svn,CVS,RCS,SCCS,.gitattributes}",
+      "!**/{__pycache__,thumbs.db,.flowconfig,.idea,.vs,.nyc_output}",
+      "main.js",
+      "preload.js",
+      "logger.js",
+      "rawPrint.js",
+      "interface/dist/**/*",
+      "!interface/.env",
+      "!dist/**/*",
+      "!dist-*/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "./assets/icon.ico",
+      "signAndEditExecutable": false,
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ],
+        "timeStampServer": "http://timestamp.digicert.com",
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+      }
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "./assets/logo.png",
+      "category": "public.app-category.medical"
+    },
+    "linux": {
+      "executableArgs": [
+        "--no-sandbox"
+      ],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "./assets/logo.png",
+      "category": "Office",
+      "maintainer": "DoonKhav Technologies <noreply@doonkhav.com>"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Hospital Reception Management System - MS",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "HRMS-MS-Setup-${version}.exe"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "http://127.0.0.1:8100/updates"
+      }
+    ],
+    "appImage": {
+      "artifactName": "HRMS-MS.AppImage"
+    },
+    "deb": {
+      "artifactName": "HRMS-MS-${version}.deb"
+    }
+  },
+  "keywords": [],
+  "author": {
+    "name": "DoonKhav Technologies",
+    "email": "support@doonkhav.com",
+    "url": "https://doonkhav.com"
+  },
+  "homepage": "https://doonkhav.com",
+  "license": "ISC",
+  "devDependencies": {
+    "electron": "^32.3.3",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "electron-is-dev": "^3.0.1",
+    "electron-store": "^10.0.0",
+    "electron-updater": "6.6.2",
+    "express": "^4.21.1",
+    "http": "^0.0.1-security",
+    "moment-timezone": "^0.5.46",
+    "papaparse": "^5.5.3",
+    "winston": "^3.15.0",
+    "winston-daily-rotate-file": "^5.0.0"
+  },
+  "allowScripts": {
+    "electron@32.3.3": true
+  }
+}
