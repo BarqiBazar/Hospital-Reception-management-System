@@ -201,12 +201,13 @@ const syncSettings = settingsFromEnv();
 const syncTargets = [];
 const syncScheduler = createSyncScheduler({
   targets: () => syncTargets,
-  syncOnce: (t) => new Promise((resolve, reject) => {
+  syncOnce: (t, ctx) => new Promise((resolve, reject) => {
     const handle = t.local.sync(t.remote, { retry: false });
     syncHandles.push(handle);
     const done = () => { const i = syncHandles.indexOf(handle); if (i >= 0) syncHandles.splice(i, 1); };
+    if (ctx) ctx.cancel = () => { done(); handle.cancel(); };      // used by the scheduler's no-progress watchdog
     handle
-      .on("change", (info) => { const c = info && info.change ? info.change : {}; syncTracker.onChange(t.name, c.docs_written || 0, c.pending); })
+      .on("change", (info) => { if (ctx) ctx.progress(); const c = info && info.change ? info.change : {}; syncTracker.onChange(t.name, c.docs_written || 0, c.pending); })
       .on("complete", (r) => { done(); resolve(r); })
       .on("error", (e) => { done(); reject(e); });
   }),

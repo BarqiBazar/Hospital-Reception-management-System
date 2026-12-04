@@ -10,6 +10,9 @@
  *     Nothing waits longer than the interval, so a published report is on CouchDB (and the patient is e-mailed) within about one hour.
  *   - when a round fails (no internet, CouchDB down) the next try is made after `retryMinutes` (default 5), not after an hour.
  *   - `syncNow()` runs a round immediately (System screen "Sync now", or after a manual action).
+ *   - a database whose replication makes NO PROGRESS for `stallMinutes` (default 10) is stopped and counted as failed (so the
+ *     next try comes after `retryMinutes`). Without this one hung connection would block the round, and every later round, forever.
+ *     It is a no-progress limit, not a total time limit: a long first sync that keeps moving is never cut off.
  *
  * One round = one two-way replication per database, a few at a time. The local-first app is never blocked by a round.
  * Everything time- and network-related is injected, so the rules are unit tested without a network or real timers.
@@ -28,6 +31,7 @@ const settingsFromEnv = (env = process.env) => ({
   intervalMinutes: clamp(env.SYNC_INTERVAL_MINUTES, 1, 24 * 60, 60),
   jitterPercent: clamp(env.SYNC_JITTER_PERCENT, 0, 50, 25),
   retryMinutes: clamp(env.SYNC_RETRY_MINUTES, 1, 60, 5),
+  stallMinutes: clamp(env.SYNC_STALL_MINUTES, 1, 120, 10),
 });
 
 /** Delay until the next round after a successful one: uniformly random in [interval*(1-jitter), interval]. Never above the interval. */
@@ -39,7 +43,8 @@ const nextDelayMs = ({ intervalMinutes, jitterPercent }, rand = Math.random) => 
 
 const createSyncScheduler = ({
   targets,                                   // () => [{ name, local, remote }]
-  syncOnce,                                  // (target) => Promise<{ pull?: {docs_written}, push?: {docs_written} }>  (one two-way replication)
+  syncOnce,                                  // (target, ctx) => Promise<{ pull?: {docs_written}, push?: {docs_written} }>  (one two-way replication)
+                                             //   ctx.progress(): call on every batch moved; ctx.cancel: set it to a function that stops the replication
   tracker = null,                            // utils/syncTracker (setStatus / onChange / setSchedule)
   settings = settingsFromEnv(),
   rand = Math.random,
@@ -54,6 +59,25 @@ const createSyncScheduler = ({
   let running = null;
   let stopped = true;
   const state = { lastStartedAt: null, lastFinishedAt: null, lastOk: null, lastError: null, nextAt: null, rounds: 0 };
+
+  /** One database, guarded by the no-progress watchdog. Rejects when it stalls (after trying to stop it). */
+  const runGuarded = (t) => new Promise((resolve, reject) => {
+    const stallMs = (Number(settings.stallMinutes) > 0 ? Number(settings.stallMinutes) : 10) * MS_MIN;
+    let finished = false; let timer = null;
+    const ctx = { cancel: null, progress: () => arm() };
+    const finish = (fn, v) => { if (finished) return; finished = true; if (timer) clearTimer(timer); fn(v); };
+    function arm() {
+      if (finished) return;
+      if (timer) clearTimer(timer);
+      timer = setTimer(() => {
+        try { if (ctx.cancel) ctx.cancel(); } catch (e) { /* already stopped */ }
+        finish(reject, new Error(`no progress for ${Math.round(stallMs / MS_MIN)} min (connection stalled); stopped, will try again`));
+      }, stallMs);
+      if (timer && timer.unref) timer.unref();
+    }
+    arm();
+    Promise.resolve().then(() => syncOnce(t, ctx)).then((r) => finish(resolve, r), (e) => finish(reject, e));
+  });
 
   const publish = () => { if (tracker && tracker.setSchedule) tracker.setSchedule({ mode: "scheduled", intervalMinutes: settings.intervalMinutes, jitterPercent: settings.jitterPercent, ...state }); };
 
@@ -81,7 +105,7 @@ const createSyncScheduler = ({
           const t = queue.shift();
           if (tracker) tracker.setStatus(t.name, "active");
           try {
-            const r = await syncOnce(t);
+            const r = await runGuarded(t);
             const w = ((r && r.pull && r.pull.docs_written) || 0) + ((r && r.push && r.push.docs_written) || 0);
             written += w; consecutive = 0;
             if (tracker) tracker.setStatus(t.name, "paused");

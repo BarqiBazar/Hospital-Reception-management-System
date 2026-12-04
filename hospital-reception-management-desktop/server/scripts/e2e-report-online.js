@@ -2,7 +2,7 @@
  * End-to-end check of the ONLINE report e-mail, against a real (test) CouchDB. Developer tool, not part of the app.
  *
  *   E2E_COUCH=http://user:pass@127.0.0.1:15990 E2E_EMAIL=someone@example.com E2E_PATIENT=Tabarak \
- *   E2E_PREFIX=https://hospital.example.org/r/ node scripts/e2e-report-online.js
+ *   E2E_PREFIX=https://hospital.example.org/r/ [E2E_SAVE_PDF=/path/report.pdf] node scripts/e2e-report-online.js
  *
  * It uses REAL PouchDB (LevelDB) databases in a throw-away folder, the real laboratory services (order -> sample -> result -> approval ->
  * PDF -> publish), the real PDF file store with its labfiles mirror, and the real scheduled-sync scheduler to push to CouchDB
@@ -72,9 +72,13 @@ const fail = (t) => { console.error(`    FAIL ${t}`); process.exitCode = 1; };
   const status = {};
   const sched = createSyncScheduler({
     targets: () => targets,
-    syncOnce: (t) => new Promise((resolve, reject) => t.local.sync(t.remote, { retry: false }).on("complete", resolve).on("error", reject)),
+    syncOnce: (t, ctx) => new Promise((resolve, reject) => {
+      const h = t.local.sync(t.remote, { retry: false });
+      ctx.cancel = () => h.cancel();
+      h.on("change", () => ctx.progress()).on("complete", resolve).on("error", reject);
+    }),
     tracker: { setStatus: (n, st, e) => { status[n] = { st, e }; }, onChange() {}, setSchedule() {} },
-    settings: { mode: "scheduled", intervalMinutes: 60, jitterPercent: 25, retryMinutes: 5 },
+    settings: { mode: "scheduled", intervalMinutes: 60, jitterPercent: 25, retryMinutes: 5, stallMinutes: 2 },
     logError: (...a) => console.error("   ", ...a),
   });
   sched.start({ firstDelayMs: 3_600_000 });          // armed far away: we trigger the round ourselves, as "Sync now"
@@ -99,6 +103,8 @@ const fail = (t) => { console.error(`    FAIL ${t}`); process.exitCode = 1; };
   await fresh.replicate.from(remoteTests);
   const pulled = await fresh.get(`lms:publink:${link.code}`).catch(() => null);
   if (pulled && pulled.released) ok(`the empty database pulled ${(await fresh.info()).doc_count} documents, including the released link`); else fail("pull did not deliver the link");
+
+  if (process.env.E2E_SAVE_PDF) { fs.copyFileSync(s.files.absolutePath(link.releasedFileId), process.env.E2E_SAVE_PDF); ok(`PDF saved to ${process.env.E2E_SAVE_PDF}`); }
 
   console.log("\n==== RESULT ====");
   console.log(`link code : ${link.code}`);
