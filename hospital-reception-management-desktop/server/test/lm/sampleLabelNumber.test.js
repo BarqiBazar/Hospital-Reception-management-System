@@ -18,15 +18,17 @@ test("a label number typed at collection is linked to ONE patient's sample: foun
     const store = createLmStore({ db: live.db }); const audit = createAuditService({ store }); const orders = createOrderService({ store });
     const sampleTypes = createNamedListService({ store, audit, prefix: "stype", type: "lms_sample_type", label: "Sample type" });
     const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Reason" });
+    const technicians = createNamedListService({ store, audit, prefix: "tech", type: "lms_technician", label: "Technician" });
     const categories = createCategoryService({ store, audit }); const templates = createTemplateService({ store, audit });
     const tests = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue: async () => [{ id: "alpha", name: "Test Alpha", price: 1 }] });
-    const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, labelConfig: createLabelConfigService({ store, audit }) });
+    const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, technicians, labelConfig: createLabelConfigService({ store, audit }) });
     await categories.create({ ...ctx, body: { code: "c", name: "C" } });
     await sampleTypes.create({ ...ctx, body: { code: "s", name: "S" } });
+    await technicians.create({ ...ctx, body: { code: "T1", name: "Tech One" } });
     await templates.createFromStarter({ ...ctx, body: { starter: "narrative", code: "tp", name: "TP" } });
     await tests.create({ ...ctx, body: { code: "t", name: "T", hmsTestId: "alpha", categoryCode: "C", sampleRequirements: [{ sampleTypeCode: "S" }], templateCode: "TP", fieldConfig: {}, active: true } });
     for (const id of ["tx-1", "tx-2", "tx-3"]) await orders.syncFromTransaction(labTx({ _id: id, createdAt: new Date(Date.now() - 3600000).toISOString(), fee: { tests: [{ id: "alpha", name: "Test Alpha" }] } }));
-    const reg = (txId, labelNumber) => samples.register({ ...ctx, user: tech, txId, body: { sampleTypeCode: "S", lineNos: [1], ...(labelNumber !== undefined ? { labelNumber } : {}) } });
+    const reg = (txId, labelNumber) => samples.register({ ...ctx, user: tech, txId, body: { sampleTypeCode: "S", lineNos: [1], performedByCode: "T1", ...(labelNumber !== undefined ? { labelNumber } : {}) } });
 
     const a = await reg("tx-1", " ab 123 ");
     assert.equal(a.labelNumber, "AB123", "spaces ignored, upper case");

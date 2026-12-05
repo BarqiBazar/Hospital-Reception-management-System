@@ -30,21 +30,24 @@ const setup = async ({ now = () => FIXED } = {}) => {
   let tests;
   const sampleTypes = createNamedListService({ store, audit, prefix: "stype", type: "lms_sample_type", label: "Sample type" });
   const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Rejection reason" });
+  const technicians = createNamedListService({ store, audit, prefix: "tech", type: "lms_technician", label: "Technician" });
   const categories = createCategoryService({ store, audit });
   const templates = createTemplateService({ store, audit });
   tests = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue: async () => catalogue });
   const labelConfig = createLabelConfigService({ store, audit });
-  const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, labelConfig, now });
+  const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, technicians, labelConfig, now });
   await categories.create({ ...ctx, body: { code: "cat", name: "Category" } });
   for (const c of ["SA", "SB"]) await sampleTypes.create({ ...ctx, body: { code: c, name: `Sample ${c}` } });
   await reasons.create({ ...ctx, body: { code: "r1", name: "Fixture reason" } });
+  await technicians.create({ ...ctx, body: { code: "T1", name: "Tech One" } });
   await templates.create({ ...ctx, body: { code: "tpl", name: "T", definition: { sections: [{ code: "S", title: "S", fields: [{ code: "F", label: "F", type: "text", required: true }] }] } } });
   const mk = async (code, hms, types, active = true) => { await tests.create({ ...ctx, body: { code, name: `Test ${code}`, hmsTestId: hms, categoryCode: "cat", sampleRequirements: types.map((x) => ({ sampleTypeCode: x })), templateCode: "TPL", fieldConfig: {}, active } }); };
   await mk("TA", "alpha", ["SA"]); await mk("TB", "beta", ["SA"]); await mk("TG", "gamma", ["SB", "SA"]);
   await orders.syncFromTransaction(tx());
-  return { ...t, store, audit, orders, tests, sampleTypes, reasons, samples, mk };
+  return { ...t, store, audit, orders, tests, sampleTypes, reasons, technicians, samples, mk };
 };
-const reg = (s, body, user = tech, txId = "tx-1") => s.samples.register({ hospitalId: H, user, txId, body });
+// Every registration needs a performedByCode (mandatory); default it to the fixture technician so existing bodies need not repeat it.
+const reg = (s, body, user = tech, txId = "tx-1") => s.samples.register({ hospitalId: H, user, txId, body: { performedByCode: "T1", ...body } });
 const order = (s, txId = "tx-1") => s.store.get(`lms:order:${txId}`);
 const fails = (fn, code) => assert.rejects(fn, (e) => e.code === code, `expected ${code}`);
 
@@ -143,6 +146,41 @@ test("registration rules: type must be allowed for every test, one sample per ty
     await fails(() => reg(s, { sampleTypeCode: "SA", lineNos: [2] }), "LMS_TEST_NOT_CONFIGURED");
     await s.sampleTypes.setActive({ ...ctx, code: "SA", active: false });
     await fails(() => reg(s, { sampleTypeCode: "SA", lineNos: [2] }), "LMS_VALIDATION");                          // an inactive sample type cannot be used
+  } finally { await s.cleanup(); }
+});
+
+test("PERFORMED BY is mandatory: an active Technician must be picked, separate from who is signed in", async () => {
+  const s = await setup();
+  try {
+    await fails(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1] } }), "LMS_VALIDATION");           // missing entirely
+    await fails(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1], performedByCode: "" } }), "LMS_VALIDATION");
+    await fails(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1], performedByCode: "NOPE" } }), "LMS_VALIDATION");
+    await s.technicians.create({ ...ctx, body: { code: "T2", name: "Tech Two" } });
+    await s.technicians.setActive({ ...ctx, code: "T2", active: false });
+    await fails(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T2" } }), "LMS_VALIDATION");   // inactive
+    const sample = await s.samples.register({ hospitalId: H, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1], performedByCode: "t1" } });   // lower case, same as collector's own account
+    assert.deepEqual(sample.performedBy, { code: "T1", name: "Tech One" });
+    assert.deepEqual(sample.collectedBy, { id: "t-1", name: "Tech One" });
+  } finally { await s.cleanup(); }
+});
+
+test("a Technician used by a real sample cannot be deleted (the samplesByTechnician view, wired as index.js wires it), an unused one can", async () => {
+  const s = await setup();
+  try {
+    // Same wiring as server/lm/index.js: a Technician is "in use" once samplesByTechnician has a row for it.
+    const usageCheck = async (hospitalId, code) => (await s.store.query("samplesByTechnician", { startkey: [hospitalId, code], endkey: [hospitalId, code, {}] })).length;
+    const techWithUsage = createNamedListService({ store: s.store, audit: s.audit, prefix: "tech", type: "lms_technician", label: "Technician", usageCheck });
+
+    await reg(s, { sampleTypeCode: "SA", lineNos: [1] });                 // the default performer in this file's reg() helper is T1
+    await techWithUsage.setActive({ ...ctx, code: "T1", active: false });
+    await fails(() => techWithUsage.remove({ ...ctx, code: "T1" }), "LMS_IN_USE");
+    const kept = await techWithUsage.get(H, "T1");
+    assert.ok(kept && !kept.active, "T1 stays, deactivated — not deleted, and not reactivated by the refused attempt");
+
+    await techWithUsage.create({ ...ctx, body: { code: "T2", name: "Tech Two" } });   // never used by any sample
+    await techWithUsage.setActive({ ...ctx, code: "T2", active: false });
+    await techWithUsage.remove({ ...ctx, code: "T2" });
+    assert.equal(await techWithUsage.get(H, "T2"), null, "an unused technician is really gone");
   } finally { await s.cleanup(); }
 });
 

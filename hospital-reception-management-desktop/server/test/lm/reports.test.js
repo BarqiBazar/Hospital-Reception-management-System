@@ -45,7 +45,9 @@ test("generating stores a PDF in the private file store, with an immutable versi
   const text = pdfText(out.buffer).join("\n");
   for (const w of ["LABORATORY REPORT", "RPT-R-1001-1-1", "Lab TA", "3.5", "One"]) assert.ok(text.includes(w), w);
   // the order / sample block, the approval notice and "result entered by" are no longer PRINTED ...
-  for (const w of ["Order and sample", "Order no", "Token", "Sample ID", "Sample type", "Result entered", "Manual approval completed", "Tech One"]) assert.ok(!text.includes(w), `not printed: ${w}`);
+  for (const w of ["Order and sample", "Order no", "Token", "Sample ID", "Sample type", "Result entered", "Manual approval completed"]) assert.ok(!text.includes(w), `not printed: ${w}`);
+  // ... but the technician who performed the test IS printed, as the small "Performed by" sign-off line
+  assert.ok(text.includes("Performed by: Tech One"), "performed-by line is printed");
   // ... but every one of those facts is still in the database, untouched
   const rv = await s.results.getVersion({ hospitalId: H, txId: "tx-1", lineNo: 1, version: 1 });
   assert.equal(rv.submittedBy.name, "Tech One"); assert.ok(rv.submittedAt && rv.sampleIds.length >= 1, "result version: who, when and the samples are kept");

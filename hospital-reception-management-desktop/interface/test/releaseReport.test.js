@@ -18,17 +18,17 @@ test("which steps remain depends on the stage", () => {
   for (const s of ["published", "viewed", "confirmed", "superseded", "no_result", undefined]) assert.deepEqual(s === undefined ? releaseSteps("x") : releaseSteps(s), []);
 });
 
-test("a full release runs approve (bound to the submitted version), generate, publish, in that order", async () => {
+test("a full release runs approve (bound to the submitted version, with the optional pathologist), generate, publish, in that order", async () => {
   const { api, calls } = fakeApi();
-  const r = await releaseReport({ api, txId: "tx-1", lineNo: 2, resultVersion: 3, note: "paper approval", design: "blue-classic" });
+  const r = await releaseReport({ api, txId: "tx-1", lineNo: 2, resultVersion: 3, note: "paper approval", pathologistCode: "PATH1", design: "blue-classic" });
   assert.deepEqual(r, { ok: true, done: ["approve", "generate", "publish"], failedAt: null, error: null });
-  assert.deepEqual(calls, [["approve", "tx-1", 2, 3, "paper approval"], ["generate", "tx-1", 2, "blue-classic"], ["publish", "tx-1", 2]]);
+  assert.deepEqual(calls, [["approve", "tx-1", 2, 3, "paper approval", "PATH1"], ["generate", "tx-1", 2, "blue-classic"], ["publish", "tx-1", 2]]);
 });
 
-test("the note and the design are optional and simply omitted", async () => {
+test("the note, pathologist and design are optional and simply omitted", async () => {
   const { api, calls } = fakeApi();
-  await releaseReport({ api, txId: "t", lineNo: 1, resultVersion: 1, note: "", design: "" });
-  assert.deepEqual(calls[0], ["approve", "t", 1, 1, undefined]);
+  await releaseReport({ api, txId: "t", lineNo: 1, resultVersion: 1, note: "", pathologistCode: "", design: "" });
+  assert.deepEqual(calls[0], ["approve", "t", 1, 1, undefined, undefined]);
   assert.deepEqual(calls[1], ["generate", "t", 1, undefined]);
 });
 

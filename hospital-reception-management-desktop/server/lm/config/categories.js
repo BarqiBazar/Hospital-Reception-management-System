@@ -9,7 +9,7 @@ const { normalizeCode, str, bool, head, touch, bad } = require("./common");
 const MAX_DEPTH = 3;
 const TYPE = "lms_category";
 
-const createCategoryService = ({ store, audit, testsUsingCategory, now = () => new Date() }) => {
+const createCategoryService = ({ store, audit, testsUsingCategory, testsEverUsingCategory, now = () => new Date() }) => {
   const idFor = (code) => `lms:cat:${code}`;
 
   const list = async (hospitalId, { includeInactive = true } = {}) => {
@@ -109,7 +109,26 @@ const createCategoryService = ({ store, audit, testsUsingCategory, now = () => n
     return doc;
   };
 
-  return { list, get, create, update, setActive, MAX_DEPTH };
+  /**
+   * Delete a category for good. Allowed ONLY when inactive, with no subcategory (active or not — reassign or delete
+   * those first) and never used by any test, active or not (a deactivated test's setup still names its category).
+   */
+  const remove = async ({ hospitalId, user, code: rawCode }) => {
+    const code = normalizeCode(rawCode);
+    const docs = await list(hospitalId);
+    const current = byCode(docs).get(code);
+    if (!current) throw new LmError("LMS_NOT_FOUND", "Category not found.", 404);
+    if (current.active) throw new LmError("LMS_STILL_ACTIVE", "This category is still active. Deactivate it first.", 409);
+    if (docs.some((d) => d.parentCode === code)) throw new LmError("LMS_IN_USE", "It still has subcategories. Move or delete them first.", 409);
+    const used = testsEverUsingCategory ? await testsEverUsingCategory(hospitalId, code) : 0;
+    if (used > 0) throw new LmError("LMS_IN_USE", `${used} test${used === 1 ? "" : "s"} (active or not) still use this category, so it cannot be deleted for good. Change their category first.`, 409, { uses: used });
+    if (!store.removeConfigEntry) throw new LmError("LMS_UNAVAILABLE", "Deleting is not available.", 503);
+    await store.removeConfigEntry(idFor(code), [TYPE]);
+    await audit.record({ hospitalId, user, action: "category.delete", target: { type: TYPE, id: code, ref: current.name } });
+    return { code, name: current.name };
+  };
+
+  return { list, get, create, update, setActive, remove, MAX_DEPTH };
 };
 
 module.exports = { createCategoryService, MAX_DEPTH };

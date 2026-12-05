@@ -57,7 +57,7 @@ const addReportRoutes = (router, { reports, portal }) => {
   const R = "/orders/:id/lines/:lineNo/report";
   router.get(R, worklist, asyncHandler(async (req, res) => res.status(200).json(await reports.getReport(base(req)))));
   router.get(`${R}/file`, worklist, asyncHandler(async (req, res) => sendPdf(res, await reports.downloadForLab({ ...base(req), reportNo: str(req.query.reportNo, 10) }), disposition(req))));
-  router.post(`${R}/approve`, approve, asyncHandler(async (req, res) => res.status(200).json(await reports.approve({ ...base(req), expectedVersion: bodyOf(req).expectedVersion, note: bodyOf(req).note }))));
+  router.post(`${R}/approve`, approve, asyncHandler(async (req, res) => res.status(200).json(await reports.approve({ ...base(req), expectedVersion: bodyOf(req).expectedVersion, note: bodyOf(req).note, pathologistCode: bodyOf(req).pathologistCode }))));
   router.post(`${R}/revoke`, approve, asyncHandler(async (req, res) => res.status(200).json(await reports.revoke({ ...base(req), reason: bodyOf(req).reason }))));
   router.get(`${R}/preview`, worklist, asyncHandler(async (req, res) => sendPdf(res, await reports.preview({ ...base(req), design: str(req.query.design, 40) }), disposition(req))));
   router.post(`${R}/generate`, approve, asyncHandler(async (req, res) => res.status(200).json(await reports.generate({ ...base(req), design: str(bodyOf(req).design, 40) }))));

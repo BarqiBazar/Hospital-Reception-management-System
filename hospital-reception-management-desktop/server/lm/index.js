@@ -140,19 +140,45 @@ const build = (injected) => {
     try { return paymentSummary(await config.dbTransactions.get(txId)); } catch (e) { if (e && (e.status === 404 || e.name === "not_found")) return null; throw e; }
   };
   let testSvc;   // created below; the other services only call it lazily
+  // Permanent deletion (every list below): allowed only once inactive and, where a real record could reference it
+  // (a sample, a test), only once nothing does — a MAX_USAGE_ROWS cap keeps the count cheap on a long-lived hospital.
+  const MAX_USAGE_ROWS = 500;
+  const usageCount = async (view, hospitalId, code) => {
+    const rows = await store.query(view, { startkey: [hospitalId, code], endkey: [hospitalId, code, {}], limit: MAX_USAGE_ROWS });
+    return rows.length;
+  };
   const sampleTypes = createNamedListService({
     store, audit, prefix: "stype", type: "lms_sample_type", label: "Sample type",
     extraText: [{ key: "container", max: 200 }, { key: "collectionInstructions", max: 600 }],
     blockedReason: async (h, code) => { const n = await testSvc.countActiveUsingSampleType(h, code); return n ? `${n} active test(s) use this sample type. Deactivate or change them first.` : null; },
+    // Delete needs BOTH zero (configuration): tests that still name it, active or not, AND zero real samples of that type.
+    usageCheck: async (h, code) => (await testSvc.countUsingSampleType(h, code)) + (await usageCount("samplesBySampleType", h, code)),
   });
-  const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Rejection reason" });
-  const categories = createCategoryService({ store, audit, testsUsingCategory: (h, c) => testSvc.countActiveInCategory(h, c) });
-  const templates = createTemplateService({ store, audit, activeTestsUsing: (h, c) => testSvc.countActiveUsingTemplate(h, c) });
+  const reasons = createNamedListService({
+    store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Rejection reason",
+    usageCheck: (h, code) => usageCount("samplesByRejectionReason", h, code),
+  });
+  // Technician (who performed/collected a sample) and Pathologist (who verified a report): admin-maintained names, no login
+  // account of their own — the same pattern as sample types and rejection reasons above.
+  const technicians = createNamedListService({
+    store, audit, prefix: "tech", type: "lms_technician", label: "Technician",
+    usageCheck: (h, code) => usageCount("samplesByTechnician", h, code),
+  });
+  const pathologists = createNamedListService({
+    store, audit, prefix: "pathologist", type: "lms_pathologist", label: "Pathologist",
+    usageCheck: (h, code) => usageCount("reportsByPathologist", h, code),
+  });
+  const categories = createCategoryService({
+    store, audit, testsUsingCategory: (h, c) => testSvc.countActiveInCategory(h, c), testsEverUsingCategory: (h, c) => testSvc.countInCategory(h, c),
+  });
+  const templates = createTemplateService({
+    store, audit, activeTestsUsing: (h, c) => testSvc.countActiveUsingTemplate(h, c), testsEverUsing: (h, c) => testSvc.countUsingTemplate(h, c),
+  });
   testSvc = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue, ordersUsing: require("./config/testUsage").createTestUsage({ store }) });
   const attributes = createAttributeService({ store, audit, tests: testSvc, templates });
   const catalogue = createCatalogueService({ fetchCatalogue, tests: testSvc, updatePrice: setCataloguePrice, addItem: addCatalogueItem, removeItem: removeCatalogueItem, audit });
   const label = createLabelConfigService({ store, audit });
-  const samples = createSampleService({ store, audit, orders, tests: testSvc, sampleTypes, reasons, labelConfig: label, recovery });
+  const samples = createSampleService({ store, audit, orders, tests: testSvc, sampleTypes, reasons, technicians, labelConfig: label, recovery });
   // Reception read-only views: the registration catalogue (group / subgroup / test / price) and the live sample-submission state for the token.
   const { registrationCatalogue } = createRegistrationCatalogue({ fetchCatalogue, tests: testSvc, categories, attributes });
   const tokenStatus = async ({ hospitalId, txId }) => {
@@ -198,7 +224,7 @@ const build = (injected) => {
   let backupRef;   // set below: a backup is requested (debounced) after each report is generated
   let backupTimer;
   const reports = createReportService({
-    store, audit, orders, results, tests: testSvc, categories, templates, files: fileStore, settings: reportSettings, recovery, reportLink,
+    store, audit, orders, results, tests: testSvc, categories, templates, files: fileStore, settings: reportSettings, pathologists, recovery, reportLink,
     publicPrefix: () => portalSettings.get().reportPrefix,        // Configuration > Patient e-mail: the online report link prefix
     onPublished: (a) => (portalRef ? portalRef.enqueuePublished(a) : null),
     onGenerated: () => {
@@ -213,7 +239,7 @@ const build = (injected) => {
     });      // the patient's e-mail address comes with the order (copied from the HMS transaction, like the father's name): this module never opens the patients database
   }
   const portal = portalRef;
-  const configServices = { categories, sampleTypes, reasons, templates, tests: testSvc, attributes, label, reportSettings, catalogue };
+  const configServices = { categories, sampleTypes, reasons, technicians, pathologists, templates, tests: testSvc, attributes, label, reportSettings, catalogue };
 
   // DEFAULT LABORATORY PACKAGE: a new hospital starts with our master configuration (see defaults/defaultsService.js).
   const defaults = createDefaultsService({

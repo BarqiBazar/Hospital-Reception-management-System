@@ -59,7 +59,7 @@ const lmDesignDoc = {
     configByType: {
       map: function (doc) {
         if (!doc._deleted && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.code &&
-            (doc.type === "lms_category" || doc.type === "lms_sample_type" || doc.type === "lms_rejection_reason" || doc.type === "lms_template" || doc.type === "lms_test" || doc.type === "lms_attribute")) {
+            (doc.type === "lms_category" || doc.type === "lms_sample_type" || doc.type === "lms_rejection_reason" || doc.type === "lms_technician" || doc.type === "lms_pathologist" || doc.type === "lms_template" || doc.type === "lms_test" || doc.type === "lms_attribute")) {
           emit([doc.hospitalId, doc.type, doc.code], null);
         }
       }.toString(),
@@ -77,6 +77,30 @@ const lmDesignDoc = {
       map: function (doc) {
         if (!doc._deleted && doc.type === "lms_sample" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.status) {
           emit([doc.hospitalId, doc.status, doc.collectedAt || ""], null);
+        }
+      }.toString(),
+    },
+    // Samples by the technician who performed them, for "can this Technician be deleted?": [hospitalId, performedBy.code].
+    samplesByTechnician: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_sample" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.performedBy && doc.performedBy.code) {
+          emit([doc.hospitalId, doc.performedBy.code], null);
+        }
+      }.toString(),
+    },
+    // Samples by sample type, for "can this Sample type be deleted?": [hospitalId, sampleTypeCode].
+    samplesBySampleType: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_sample" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.sampleTypeCode) {
+          emit([doc.hospitalId, doc.sampleTypeCode], null);
+        }
+      }.toString(),
+    },
+    // Rejected samples by rejection reason, for "can this Rejection reason be deleted?": [hospitalId, rejection.reasonCode].
+    samplesByRejectionReason: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_sample" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId && doc.rejection && doc.rejection.reasonCode) {
+          emit([doc.hospitalId, doc.rejection.reasonCode], null);
         }
       }.toString(),
     },
@@ -145,6 +169,19 @@ const lmDesignDoc = {
       map: function (doc) {
         if (!doc._deleted && doc.type === "lms_report" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId) {
           emit([doc.hospitalId, doc.lmsUpdatedAt || doc.lmsCreatedAt || ""], null);
+        }
+      }.toString(),
+    },
+    // Report heads/history that name a Pathologist, for "can this Pathologist be deleted?": [hospitalId, pathologist.code]. Checks both
+    // the current approval and any earlier one kept in `history` (a correction's new approval supersedes the old one into history).
+    reportsByPathologist: {
+      map: function (doc) {
+        if (!doc._deleted && doc.type === "lms_report" && typeof doc._id === "string" && doc._id.indexOf("lms:") === 0 && doc.hospitalId) {
+          var seen = {};
+          var mark = function (a) { if (a && a.pathologist && a.pathologist.code) seen[a.pathologist.code] = true; };
+          mark(doc.approval);
+          if (Array.isArray(doc.history)) doc.history.forEach(function (h) { mark(h.approval); });
+          Object.keys(seen).forEach(function (code) { emit([doc.hospitalId, code], null); });
         }
       }.toString(),
     },

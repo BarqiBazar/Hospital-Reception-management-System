@@ -40,19 +40,21 @@ before(async () => {
   let tests;
   const sampleTypes = createNamedListService({ store, audit, prefix: "stype", type: "lms_sample_type", label: "Sample type", blockedReason: async (h, c) => ((await tests.countActiveUsingSampleType(h, c)) ? "in use" : null) });
   const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Rejection reason" });
+  const technicians = createNamedListService({ store, audit, prefix: "tech", type: "lms_technician", label: "Technician" });
   const categories = createCategoryService({ store, audit, testsUsingCategory: (h, c) => tests.countActiveInCategory(h, c) });
   const templates = createTemplateService({ store, audit, activeTestsUsing: (h, c) => tests.countActiveUsingTemplate(h, c) });
   const fetchCatalogue = async () => catalogueItems;
   tests = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue });
   const catalogue = createCatalogueService({ fetchCatalogue, tests });
   const label = createLabelConfigService({ store, audit });
-  const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, labelConfig: label });
+  const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, technicians, labelConfig: label });
   services = { store, orders, samples };
+  await technicians.create({ hospitalId: USERS.superadmin._id, user: USERS.superadmin, body: { code: "T1", name: "Tech One" } });
 
   const app = express();
   app.use(express.json());
   app.use((req, res, next) => { const h = req.headers["x-test-user"]; if (h) req.user = USERS[h]; next(); });
-  app.use("/lms", createLmRouter({ orders, audit, backup: {}, fetchTransactions: async () => [], config: { categories, sampleTypes, reasons, templates, tests, label, catalogue }, samples }));
+  app.use("/lms", createLmRouter({ orders, audit, backup: {}, fetchTransactions: async () => [], config: { categories, sampleTypes, reasons, technicians, templates, tests, label, catalogue }, samples }));
   server = http.createServer(app);
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -190,7 +192,7 @@ test("SAMPLES: the technician registers one sample for two tests, receives it, a
   assert.deepEqual(detail.json.lines.map((l) => [l.name, l.configStatus, l.lineStatus]), [["Test Alpha", "configured", "awaiting_sample"], ["Test Beta", "configured", "awaiting_sample"]]);
   assert.equal(detail.json.canRegister, true);
 
-  const reg = await call("POST", "/orders/tx-1/samples", TECH, { sampleTypeCode: "SA", lineNos: [1, 2] });
+  const reg = await call("POST", "/orders/tx-1/samples", TECH, { sampleTypeCode: "SA", lineNos: [1, 2], performedByCode: "T1" });
   assert.equal(reg.status, 201, JSON.stringify(reg.json));
   const id = reg.json.sample.sampleId;
   assert.match(id, /^L\d+$/);
@@ -214,28 +216,28 @@ test("SAMPLES: the technician registers one sample for two tests, receives it, a
 
 test("SAMPLES: rejection with a reason, then a recollection that keeps the link", async () => {
   await services.orders.syncFromTransaction(labTx({ _id: "tx-2", orderNumber: "R-2", createdAt: new Date(Date.now() - 3600000).toISOString(), fee: { tests: [{ id: "alpha", name: "Test Alpha" }] } }));
-  const first = (await call("POST", "/orders/tx-2/samples", TECH, { sampleTypeCode: "SA", lineNos: [1] })).json.sample.sampleId;
+  const first = (await call("POST", "/orders/tx-2/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" })).json.sample.sampleId;
   assert.equal((await call("POST", `/samples/${first}/reject`, TECH, {})).status, 400);
   assert.equal((await call("POST", `/samples/${first}/reject`, TECH, { reasonCode: "NOPE" })).status, 400);
   const rej = await call("POST", `/samples/${first}/reject`, TECH, { reasonCode: "r1", note: "fixture" });
   assert.equal(rej.status, 200); assert.equal(rej.json.sample.status, "rejected");
   assert.equal((await call("GET", "/orders/tx-2/detail", TECH)).json.lines[0].needsRecollection, true);
-  const second = await call("POST", "/orders/tx-2/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], replacesSampleId: first });
+  const second = await call("POST", "/orders/tx-2/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], replacesSampleId: first, performedByCode: "T1" });
   assert.equal(second.status, 201); assert.equal(second.json.sample.replacesSampleId, first);
-  assert.equal((await call("POST", "/orders/tx-2/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], replacesSampleId: first })).status, 409);
+  assert.equal((await call("POST", "/orders/tx-2/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], replacesSampleId: first, performedByCode: "T1" })).status, 409);
 });
 
 test("SAMPLES: refusals - walk-in, cancelled, unconfigured, wrong type, other order ids", async () => {
   await services.orders.syncFromTransaction(labTx({ _id: "tx-w", orderNumber: "R-W", patient_id: "walk-in", patient_ref: "", patient_name: "Walk-in", fee: { tests: [{ id: "alpha", name: "Test Alpha" }] } }));
-  let r = await call("POST", "/orders/tx-w/samples", TECH, { sampleTypeCode: "SA", lineNos: [1] }); assert.equal(r.status, 409); assert.equal(r.json.code, "LMS_WALKIN_NOT_ALLOWED");
+  let r = await call("POST", "/orders/tx-w/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" }); assert.equal(r.status, 409); assert.equal(r.json.code, "LMS_WALKIN_NOT_ALLOWED");
   await services.orders.syncFromTransaction(labTx({ _id: "tx-c", orderNumber: "R-C", status: "void", fee: { tests: [{ id: "alpha", name: "Test Alpha" }] } }));
-  r = await call("POST", "/orders/tx-c/samples", TECH, { sampleTypeCode: "SA", lineNos: [1] }); assert.equal(r.json.code, "LMS_ORDER_CANCELLED");
+  r = await call("POST", "/orders/tx-c/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" }); assert.equal(r.json.code, "LMS_ORDER_CANCELLED");
   await services.orders.syncFromTransaction(labTx({ _id: "tx-u", orderNumber: "R-U", fee: { tests: [{ id: "mystery", name: "Mystery" }] } }));
-  r = await call("POST", "/orders/tx-u/samples", TECH, { sampleTypeCode: "SA", lineNos: [1] }); assert.equal(r.json.code, "LMS_TEST_NOT_CONFIGURED");
+  r = await call("POST", "/orders/tx-u/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" }); assert.equal(r.json.code, "LMS_TEST_NOT_CONFIGURED");
   await services.orders.syncFromTransaction(labTx({ _id: "tx-t", orderNumber: "R-T", fee: { tests: [{ id: "alpha", name: "Test Alpha" }] } }));
-  r = await call("POST", "/orders/tx-t/samples", TECH, { sampleTypeCode: "SB", lineNos: [1] }); assert.equal(r.json.code, "LMS_SAMPLE_TYPE_MISMATCH");
-  assert.equal((await call("POST", "/orders/nope/samples", TECH, { sampleTypeCode: "SA", lineNos: [1] })).status, 404);
-  assert.equal((await call("POST", "/orders/..%2Fx/samples", TECH, { sampleTypeCode: "SA", lineNos: [1] })).status, 400);
+  r = await call("POST", "/orders/tx-t/samples", TECH, { sampleTypeCode: "SB", lineNos: [1], performedByCode: "T1" }); assert.equal(r.json.code, "LMS_SAMPLE_TYPE_MISMATCH");
+  assert.equal((await call("POST", "/orders/nope/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" })).status, 404);
+  assert.equal((await call("POST", "/orders/..%2Fx/samples", TECH, { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" })).status, 400);
 });
 
 test("PERMISSION MATRIX: sample routes - view / create / edit are separate flags; other roles are refused", async () => {
@@ -253,7 +255,7 @@ test("PERMISSION MATRIX: sample routes - view / create / edit are separate flags
   }
   // create flag: technicianViewOnly (no create flag) is refused; ms/receptionist/accountant too, even if their accounts carry laborders flags
   for (const u of ["technicianViewOnly", "technicianNoFlags", "receptionist", "ms", "accountant"]) {
-    assert.equal((await call("POST", "/orders/tx-1/samples", u, { sampleTypeCode: "SA", lineNos: [1] })).status, 403, `register as ${u}`);
+    assert.equal((await call("POST", "/orders/tx-1/samples", u, { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" })).status, 403, `register as ${u}`);
   }
   // edit flag
   for (const a of ["receive", "start", "complete"]) for (const u of ["technicianViewOnly", "technicianNoFlags", "receptionist", "ms", "accountant"]) {
@@ -264,7 +266,7 @@ test("PERMISSION MATRIX: sample routes - view / create / edit are separate flags
   }
   // the Super Admin does NOT work samples (technician work); the technician with the edit flag does
   for (const a of ["receive", "start", "complete"]) assert.equal((await call("POST", `/samples/${idForMatrix}/${a}`, SA)).status, 403, `the Super Admin cannot ${a}`);
-  assert.equal((await call("POST", "/orders/tx-1/samples", SA, { sampleTypeCode: "SA", lineNos: [1] })).status, 403, "nor register a sample");
+  assert.equal((await call("POST", "/orders/tx-1/samples", SA, { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" })).status, 403, "nor register a sample");
   assert.equal((await call("POST", `/samples/${idForMatrix}/complete`, TECH)).status, 200);
 });
 
@@ -272,8 +274,8 @@ test("a technician granted only 'create' can register but not receive; 'edit' al
   USERS.createOnly = { _id: "t-4", adminId: "admin-1", staffRole: "lab_technician", permissions: { laborders: { view: true, create: true } } };
   USERS.editOnly = { _id: "t-5", adminId: "admin-1", staffRole: "lab_technician", permissions: { laborders: { view: true, edit: true } } };
   await services.orders.syncFromTransaction(labTx({ _id: "tx-f", orderNumber: "R-F", fee: { tests: [{ id: "alpha", name: "Test Alpha" }] } }));
-  assert.equal((await call("POST", "/orders/tx-f/samples", "editOnly", { sampleTypeCode: "SA", lineNos: [1] })).status, 403);
-  const reg = await call("POST", "/orders/tx-f/samples", "createOnly", { sampleTypeCode: "SA", lineNos: [1] });
+  assert.equal((await call("POST", "/orders/tx-f/samples", "editOnly", { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" })).status, 403);
+  const reg = await call("POST", "/orders/tx-f/samples", "createOnly", { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" });
   assert.equal(reg.status, 201);
   assert.equal((await call("POST", `/samples/${reg.json.sample.sampleId}/receive`, "createOnly")).status, 403);
   assert.equal((await call("POST", `/samples/${reg.json.sample.sampleId}/receive`, "editOnly")).status, 200);

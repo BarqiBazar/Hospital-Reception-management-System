@@ -13,6 +13,8 @@
  * NOT PART OF THE PRINTED REPORT (by decision of the hospital): the order / token / dates block, the sample details, the manual-approval
  * notice and the "result entered by / at" lines. Those facts stay in the database (the order, the sample, the result version and the
  * approval record) and in the screens; the report simply does not draw them. The approved / NOT APPROVED status label stays.
+ * The one exception (by later decision): the sample's Technician and the approval's Pathologist, when either was recorded, print as
+ * one small "Performed by / Verified by" line near the foot of the report (see reportDesigns.js `signoff`).
  * (The QR code in the corner holds a link that opens this report on a phone when one is given (qrUrl); otherwise the report's
  * facts, the date included, as text. It adds no printed text.)
  */
@@ -34,8 +36,8 @@ const valueText = (field, v) => {
 
 /**
  * @param {object} p  see reportPdf.buildReportPdf (same inputs) plus:
- * @param {Array}  p.samples   accepted for compatibility; sample details are no longer drawn on the report
- * @param {object|null} p.approval   null = NOT approved (a preview of an unapproved result)
+ * @param {Array}  p.samples   sample details are not drawn, except each sample's `performedBy` (see performedBy below)
+ * @param {object|null} p.approval   null = NOT approved (a preview of an unapproved result); `approval.pathologist` feeds `verifiedBy`
  */
 const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fieldConfig = {}, version, approval, reportRef, generatedAt, samples = [], demo = false, qrUrl = "" }) => {
   const p = order.patient || {};
@@ -64,6 +66,9 @@ const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fi
   const hospitalName = unwrapBrackets(settings.hospitalName);
   const patientName = p.name || "Walk-in"; const patientId = p.patientRef || "";
   const statusLabel = demo ? "DEMO - sample report, not a real report" : approved ? "Approved" : "NOT APPROVED - preliminary";
+  // Distinct technician names across the sample(s) behind this result (normally just one tube -> one name).
+  const performedBy = demo ? "" : [...new Set((samples || []).map((s) => s.performedBy && s.performedBy.name).filter(Boolean))].join(", ");
+  const verifiedBy = demo ? "" : (approval && approval.pathologist && approval.pathologist.name) || "";
 
   return {
     title: "LABORATORY REPORT",
@@ -86,6 +91,7 @@ const buildReportModel = ({ settings = {}, order, basis = {}, test, sections, fi
       ["Father/Husband", p.fatherHusbandName || ""], ["Department", order.deskName || ""],
     ],
     test: { name: test.name },
+    performedBy, verifiedBy,
     rows, flagged, critical,
     flagNote: flagged ? "H = above and L = below the reference range shown. Flags are for information only and are not a diagnosis; results are to be interpreted by a qualified clinician." : "",
     criticalNote: critical ? "CRITICAL: one or more values are beyond the laboratory's critical limit shown." : "",

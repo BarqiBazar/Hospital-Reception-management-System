@@ -123,6 +123,14 @@ const notes = (b, m) => {
   if (m.flagNote) paragraph(b, m.flagNote);
 };
 
+/** "Performed by" (the sample's technician) and "Verified/Authorised by" (the approval's pathologist); either line is skipped when blank. */
+const signoff = (b, m) => {
+  const parts = [];
+  if (m.performedBy) parts.push(`Performed by: ${m.performedBy}`);
+  if (m.verifiedBy) parts.push(`Verified/Authorised by: ${m.verifiedBy}`);
+  if (parts.length) b.text(parts.join("     "), { size: 8, bold: true, gap: 3, color: GREY });
+};
+
 // ---- footers ----------------------------------------------------------------------------------------------------
 // No hand signature is collected: the note on every page's footer (COMPUTER_GENERATED, below) says so instead.
 const COMPUTER_GENERATED = "This is a computer-generated report and does not require a signature.";
@@ -196,6 +204,7 @@ const DESIGNS = [
       heading(b, "classic", `Test Results - ${m.test.name}`);
       b.table({ columns: COLUMNS, rows: tableRows(m), style: { headerFill: BLUE, headerText: WHITE, sectionFill: LIGHT, sectionText: NAVY, rowLine: MID, border: MID } });
       notes(b, m);
+      signoff(b, m);
     },
     footer: (m) => barFooter(m, { fill: BLUE }),
   },
@@ -220,6 +229,7 @@ const DESIGNS = [
       heading(b, "modern", m.test.name);
       b.table({ columns: COLUMNS, rows: tableRows(m), style: { headerFill: LIGHT, headerText: BLUE, sectionFill: WHITE, sectionText: BLUE, rowLine: [0.88, 0.9, 0.95] } });
       notes(b, m);
+      signoff(b, m);
     },
     footer: (m) => lineFooter(m, { color: BLUE }),
   },
@@ -245,6 +255,7 @@ const DESIGNS = [
       heading(b, "corporate", `Laboratory results - ${m.test.name}`);
       b.table({ columns: COLUMNS, rows: tableRows(m), style: { headerFill: NAVY, headerText: WHITE, sectionFill: MID, sectionText: NAVY, zebra: FAINT, rowLine: MID, border: MID } });
       notes(b, m);
+      signoff(b, m);
     },
     footer: (m) => barFooter(m, { fill: NAVY }),
   },
@@ -267,6 +278,7 @@ const DESIGNS = [
       heading(b, "premium", m.test.name);
       b.table({ columns: COLUMNS, rows: tableRows(m), style: { headerFill: LIGHT, headerText: NAVY, sectionFill: FAINT, sectionText: BLUE, zebra: FAINT, rowLine: MID } });
       notes(b, m);
+      signoff(b, m);
     },
     footer: (m) => lineFooter(m, { color: NAVY, centered: true, double: true }),
   },
@@ -289,6 +301,7 @@ const DESIGNS = [
       heading(b, "clinical", m.test.name);
       b.table({ columns: COLUMNS, rows: tableRows(m, { tint: true }), size: 8.5, style: { headerFill: MID, headerText: NAVY, sectionFill: LIGHT, sectionText: NAVY, rowLine: [0.88, 0.9, 0.95], pad: 3 } });
       notes(b, m);
+      signoff(b, m);
     },
     footer: (m) => barFooter(m, { fill: BLUE }),
   },

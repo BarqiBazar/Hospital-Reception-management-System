@@ -23,7 +23,7 @@
  *    report answers 404 (its existence is not revealed). An order without a recorded creator is visible to the Super Admin only.
  */
 const { LmError } = require("../common/errors");
-const { head, touch, str } = require("../config/common");
+const { head, touch, str, bad, normalizeCode } = require("../config/common");
 const { fieldsOf } = require("../config/templates");
 const { orderIdFor, STATUS } = require("../orders/orderService");
 const { buildReportPdf } = require("./reportPdf");
@@ -51,7 +51,7 @@ const randomDigits = () => {
 // reportLink({ hospitalId, txId, lineNo }) -> the web address printed in the report's QR code ("" = none: the QR code then holds
 // the report's facts as text). A failure to make one never stops a report.
 // publicPrefix() -> the first part of the ONLINE report link ("" = not used). See ensurePublicLink below.
-const createReportService = ({ store, audit, orders, results, tests, categories, templates, files, settings, onGenerated = () => {}, onPublished = null, recovery = NOOP, now = () => new Date(), reportLink = async () => "", publicPrefix = () => "", randomCode = randomDigits }) => {
+const createReportService = ({ store, audit, orders, results, tests, categories, templates, files, settings, pathologists = null, onGenerated = () => {}, onPublished = null, recovery = NOOP, now = () => new Date(), reportLink = async () => "", publicPrefix = () => "", randomCode = randomDigits }) => {
   const qrLinkFor = async (hospitalId, txId, lineNo) => { try { return (await reportLink({ hospitalId, txId, lineNo })) || ""; } catch (e) { return ""; } };
 
   // ---- the ONLINE report link (prefix + random number) ------------------------------------------------------------
@@ -189,7 +189,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     const out = [];
     for (const id of (ids || []).slice(0, 20)) {
       const s = await store.get(`lms:sample:${id}`);
-      if (s && s.hospitalId === hospitalId && s.type === "lms_sample") out.push({ id, sampleTypeName: s.sampleTypeName, status: s.status, collectedAt: s.collectedAt, receivedAt: s.receivedAt, startedAt: s.startedAt });
+      if (s && s.hospitalId === hospitalId && s.type === "lms_sample") out.push({ id, sampleTypeName: s.sampleTypeName, status: s.status, collectedAt: s.collectedAt, receivedAt: s.receivedAt, startedAt: s.startedAt, performedBy: s.performedBy || null });
     }
     return out;
   };
@@ -328,7 +328,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
   const log = (hospitalId, user, action, order, lineNo, txId, detail, key) => audit.record({ hospitalId, user, ...entry(action, order, lineNo, txId, detail), key });
   const meta = (hospitalId, user, kind, key, txId, lineNo, extra = {}) => ({ hospitalId, user, kind, key, resource: { type: "lms_report", id: `${txId}:${lineNo}` }, ...extra });
 
-  const approve = async ({ hospitalId, user, txId, lineNo: raw, expectedVersion, note }) => {
+  const approve = async ({ hospitalId, user, txId, lineNo: raw, expectedVersion, note, pathologistCode }) => {
     const lineNo = parseLine(raw);
     return withLock(headId(txId, lineNo), async () => {
       const { order, result, report } = await load(hospitalId, txId, lineNo);
@@ -337,11 +337,22 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
       if (result.status !== "submitted") throw new LmError("LMS_CORRECTION_OPEN", "A correction is open for this result. Submit or discard it first.", 409);
       if (Number(expectedVersion) !== result.currentVersion) throw new LmError("LMS_STALE_RESULT", "The result changed since you opened it. Reload it before approving.", 409);
       const text = note === undefined || note === null || note === "" ? "" : str(note, "note", { max: 300 });
+      // The verifying Pathologist's name is OPTIONAL (unlike the sample's Technician, this is never required to proceed):
+      // an admin-maintained name, like Technician, with no login account of its own.
+      let pathologist = null;
+      if (pathologistCode !== undefined && pathologistCode !== null && pathologistCode !== "") {
+        if (!pathologists) throw new LmError("LMS_NOT_CONFIGURED", "Pathologists are not available.", 409);
+        const code = normalizeCode(pathologistCode, "pathologistCode");
+        const p = await pathologists.get(hospitalId, code);
+        if (!p) throw bad("pathologistCode", `Pathologist ${code} does not exist.`);
+        if (!p.active) throw bad("pathologistCode", `Pathologist ${code} is inactive.`);
+        pathologist = { code: p.code, name: p.name };
+      }
       const d = describe(order, result, report);
       if (d.stage !== "awaiting_approval") throw new LmError("LMS_ALREADY_APPROVED", "Manual approval was already recorded for this result version.", 409);
       const nowIso = now().toISOString(); const by = actorOf(user);
-      const approval = { resultVersion: result.currentVersion, at: nowIso, by, note: text };
-      const auditEntry = entry("report.approve", order, lineNo, txId, { resultVersion: result.currentVersion, note: text });
+      const approval = { resultVersion: result.currentVersion, at: nowIso, by, note: text, pathologist };
+      const auditEntry = entry("report.approve", order, lineNo, txId, { resultVersion: result.currentVersion, note: text, pathologist });
       return recovery.run(meta(hospitalId, user, "report.approve", `report.approve:${txId}:${lineNo}:v${result.currentVersion}:${nowIso}`, txId, lineNo), async (op) => {
       await op.intent({ txId, lineNo, at: nowIso, resultVersion: result.currentVersion });     // ids, time and number only: the note is NOT journaled
       let saved;
@@ -784,7 +795,7 @@ const createReportService = ({ store, audit, orders, results, tests, categories,
     if (!head) return null;
     const target = { type: "lms_report", id: `${cp.txId}:${cp.lineNo}`, ref: head.hmsOrderNumber };
     switch (op.kind) {
-      case "report.approve": { const a = approvalAt(head, cp.at); return a && { action: "report.approve", target, at: a.at, detail: { resultVersion: a.resultVersion, note: a.note } }; }
+      case "report.approve": { const a = approvalAt(head, cp.at); return a && { action: "report.approve", target, at: a.at, detail: { resultVersion: a.resultVersion, note: a.note, pathologist: a.pathologist || null } }; }
       case "report.revoke": { const r = revocationAt(head, cp.at); return r && { action: "report.revoke", target, at: r.at, detail: { resultVersion: r.resultVersion, reason: r.reason, stage: r.stage } }; }
       case "report.generate": {
         const v = await store.get(verId(cp.txId, cp.lineNo, cp.reportNo));

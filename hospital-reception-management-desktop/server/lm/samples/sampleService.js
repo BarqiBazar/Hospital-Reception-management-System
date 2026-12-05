@@ -17,6 +17,10 @@
  * which switches on the Phase 2 rule that later HMS changes are FLAGGED for review instead of applied silently.
  * Walk-in orders (no registered patient) cannot be sampled: the patient must be registered in HMS first.
  * Registration needs a configured, active test (so the sample type can be validated).
+ *
+ * `performedBy` (an active Technician from the admin-maintained list) is MANDATORY on every registration: who actually
+ * performs/collects the test, separate from `collectedBy` (the signed-in account), since several real technicians may
+ * share one laboratory login.
  */
 const { LmError } = require("../common/errors");
 const { normalizeCode, str, int, bad, head, touch } = require("../config/common");
@@ -35,7 +39,7 @@ const FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 const two = (n) => String(n).padStart(2, "0");
 const dayKey = (d) => `${two(d.getFullYear() % 100)}${two(d.getMonth() + 1)}${two(d.getDate())}`;
 
-const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons, labelConfig, recovery = NOOP, now = () => new Date() }) => {
+const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons, technicians, labelConfig, recovery = NOOP, now = () => new Date() }) => {
   const idFor = (sampleId) => `lms:sample:${sampleId}`;
 
   // One registration at a time per order (single server process): two parallel registrations cannot both claim a line.
@@ -142,6 +146,14 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
     if (!type) throw bad("sampleTypeCode", `Sample type ${typeCode} does not exist.`);
     if (!type.active) throw bad("sampleTypeCode", `Sample type ${typeCode} is inactive.`);
 
+    // Who actually performs/collects this test: mandatory, and separate from `collectedBy` (the signed-in account), since
+    // several real technicians may share one laboratory login.
+    if (!body || !body.performedByCode) throw bad("performedByCode", "Pick who performed this test.");
+    const performedByCode = normalizeCode(body.performedByCode, "performedByCode");
+    const performer = await technicians.get(hospitalId, performedByCode);
+    if (!performer) throw bad("performedByCode", `Technician ${performedByCode} does not exist.`);
+    if (!performer.active) throw bad("performedByCode", `Technician ${performedByCode} is inactive.`);
+
     const lineNos = Array.isArray(body.lineNos) ? body.lineNos : [];
     if (!lineNos.length || lineNos.length > MAX_LINES) throw bad("lineNos", "Choose at least one test for this sample.");
     if (new Set(lineNos).size !== lineNos.length) throw bad("lineNos", "A test is listed twice.");
@@ -199,12 +211,13 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
       lineNos: [...lineNos].sort((a, b) => a - b),
       lines: resolved.map(({ line, test }) => ({ lineNo: line.lineNo, name: line.name, testCode: test.code })),
       status: "collected", collectedAt: collected.toISOString(), collectedBy: by,
+      performedBy: { code: performer.code, name: performer.name },
       replacesSampleId: replaced ? replaced.sampleId : null, replacedBySampleIds: [], note,
       history: [{ at: nowIso, by, from: null, to: "collected", note: note || null }],
     };
     // Intent is recorded BEFORE the write. From the moment the sample document exists it is never rolled back (the barcode may already be on a tube): a
     // failure of the later steps is rolled FORWARD by the background recovery (replaced-link, order lines, audit).
-    const auditEntry = { action: "sample.register", target: { type: "lms_sample", id: sampleId, ref: order.hmsOrderNumber }, detail: { sampleType: typeCode, lineNos: sample.lineNos, replaces: sample.replacesSampleId } };
+    const auditEntry = { action: "sample.register", target: { type: "lms_sample", id: sampleId, ref: order.hmsOrderNumber }, detail: { sampleType: typeCode, lineNos: sample.lineNos, replaces: sample.replacesSampleId, performedBy: sample.performedBy } };
     return recovery.run({ hospitalId, kind: "sample.register", key: `sample.register:${sampleId}`, resource: { type: "lms_sample", id: sampleId }, user }, async (op) => {
       await op.intent({ sampleId, orderId, replaces: sample.replacesSampleId });      // ids only; the audit entry is rebuilt from the sample
       await store.create(sample);
@@ -350,7 +363,7 @@ const createSampleService = ({ store, audit, orders, tests, sampleTypes, reasons
     const sample = await store.get(idFor(cp.sampleId));
     if (!sample || sample.hospitalId !== op.hospitalId) return null;
     const target = { type: "lms_sample", id: sample.sampleId, ref: sample.hmsOrderNumber };
-    if (op.kind === "sample.register") return { action: "sample.register", target, at: sample.lmsCreatedAt, detail: { sampleType: sample.sampleTypeCode, lineNos: sample.lineNos, replaces: sample.replacesSampleId } };
+    if (op.kind === "sample.register") return { action: "sample.register", target, at: sample.lmsCreatedAt, detail: { sampleType: sample.sampleTypeCode, lineNos: sample.lineNos, replaces: sample.replacesSampleId, performedBy: sample.performedBy } };
     const entry = (sample.history || []).find((h) => h.at === cp.at && h.to === cp.to);
     if (!entry) return null;
     if (cp.to === "rejected") return { action: "sample.reject", target, at: entry.at, detail: { reasonCode: sample.rejection && sample.rejection.reasonCode, note: (sample.rejection && sample.rejection.note) || null } };

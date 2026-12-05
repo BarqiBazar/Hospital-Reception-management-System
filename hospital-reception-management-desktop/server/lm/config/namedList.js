@@ -16,8 +16,10 @@ const { normalizeCode, str, bool, head, touch, bad } = require("./common");
  * @param {Array<{key:string,max:number}>} [o.extraText]  optional extra text properties (e.g. container, collection instructions)
  * @param {(hospitalId:string, code:string)=>Promise<string|null>} [o.blockedReason]  returns a message when the entry
  *        is still in use and so cannot be deactivated
+ * @param {(hospitalId:string, code:string)=>Promise<number>} [o.usageCheck]  how many records reference this entry;
+ *        when given, `remove()` becomes available (deactivating stays always available regardless)
  */
-const createNamedListService = ({ store, audit, prefix, type, label, blockedReason, extraText = [], now = () => new Date() }) => {
+const createNamedListService = ({ store, audit, prefix, type, label, blockedReason, usageCheck, extraText = [], now = () => new Date() }) => {
   const idFor = (code) => `lms:${prefix}:${code}`;
 
   const get = async (hospitalId, rawCode) => {
@@ -80,7 +82,26 @@ const createNamedListService = ({ store, audit, prefix, type, label, blockedReas
     return doc;
   };
 
-  return { get, list, create, update, setActive, idFor };
+  /**
+   * Delete an entry for good. Allowed ONLY when it is inactive (deactivate first) and, when a `usageCheck` was given,
+   * never referenced by any record — a used entry stays (hidden) because those records still need its name.
+   */
+  const remove = async ({ hospitalId, user, code: rawCode }) => {
+    const code = normalizeCode(rawCode);
+    const current = await get(hospitalId, code);
+    if (!current) throw new LmError("LMS_NOT_FOUND", `${label} not found.`, 404);
+    if (current.active) throw new LmError("LMS_STILL_ACTIVE", `This ${label.toLowerCase()} is still active. Deactivate it first.`, 409);
+    if (usageCheck) {
+      const used = await usageCheck(hospitalId, code);
+      if (used > 0) throw new LmError("LMS_IN_USE", `${current.name} has been used ${used} time${used === 1 ? "" : "s"}, so it cannot be deleted for good: existing records still need it. It stays hidden.`, 409, { uses: used });
+    }
+    if (!store.removeConfigEntry) throw new LmError("LMS_UNAVAILABLE", "Deleting is not available.", 503);
+    await store.removeConfigEntry(idFor(code), [type]);
+    await audit.record({ hospitalId, user, action: `${prefix}.delete`, target: { type, id: code, ref: current.name } });
+    return { code, name: current.name };
+  };
+
+  return { get, list, create, update, setActive, remove, idFor };
 };
 
 module.exports = { createNamedListService };

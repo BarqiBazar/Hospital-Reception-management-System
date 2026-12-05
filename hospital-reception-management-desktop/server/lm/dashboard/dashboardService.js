@@ -61,7 +61,13 @@ const createDashboardService = ({ store, reports, backup, recovery, results, now
   // ---- the audit trail and the order times, read ONCE and then kept current from the writes themselves ----
   // (Re-reading ~20,000 documents on every load was the slow part.) State per hospital: everything since `from`.
   const live = { audit: new Map(), orders: new Map() };
-  const lightAudit = (d) => ({ id: d._id, at: d.at, action: d.action, actor: d.actor ? { id: d.actor.id, name: d.actor.name, role: d.actor.role } : null });
+  // Only two small, named facts are kept from `detail` (never the rest, to keep this cache light): who performed a sample
+  // (sample.register) and who verified a report (report.approve) — the dashboard's technician/pathologist breakdowns.
+  const lightAudit = (d) => ({
+    id: d._id, at: d.at, action: d.action, actor: d.actor ? { id: d.actor.id, name: d.actor.name, role: d.actor.role } : null,
+    performedBy: d.action === "sample.register" ? (d.detail && d.detail.performedBy) || null : undefined,
+    pathologist: d.action === "report.approve" ? (d.detail && d.detail.pathologist) || null : undefined,
+  });
   const lightOrder = (d) => ({ id: d._id, orderedAt: d.orderedAt || d.lmsCreatedAt || "", cancelled: d.status === "cancelled" });
   if (store && typeof store.onWrite === "function") {
     store.onWrite((d) => {
@@ -235,6 +241,8 @@ const createDashboardService = ({ store, reports, backup, recovery, results, now
     };
     for (const o of orders) bump("ordersReceived", o.orderedAt || o.lmsCreatedAt);
     const perUser = new Map();
+    const perTechnician = new Map();
+    const perPathologist = new Map();
     for (const e of act.docs) {
       const figure = ACTIVITY[e.action];
       if (!figure) continue;
@@ -244,6 +252,16 @@ const createDashboardService = ({ store, reports, backup, recovery, results, now
         const row = perUser.get(key) || { name: (e.actor && e.actor.name) || "", role: (e.actor && e.actor.role) || "", actions: 0 };
         row.actions += 1;
         perUser.set(key, row);
+        if (e.performedBy && e.performedBy.name) {
+          const pk = e.performedBy.code || e.performedBy.name;
+          const prow = perTechnician.get(pk) || { name: e.performedBy.name, tests: 0 };
+          prow.tests += 1; perTechnician.set(pk, prow);
+        }
+        if (e.pathologist && e.pathologist.name) {
+          const pk = e.pathologist.code || e.pathologist.name;
+          const prow = perPathologist.get(pk) || { name: e.pathologist.name, tests: 0 };
+          prow.tests += 1; perPathologist.set(pk, prow);
+        }
       }
     }
 
@@ -273,6 +291,9 @@ const createDashboardService = ({ store, reports, backup, recovery, results, now
       last30Days: periods.last30Days,
       daily: days,
       activityByUser: [...perUser.values()].sort((a, b) => b.actions - a.actions).slice(0, 20),
+      // Who performed which tests (sample registration) and who verified which reports (approval), last 7 days.
+      performedByTechnician: [...perTechnician.values()].sort((a, b) => b.tests - a.tests).slice(0, 20),
+      verifiedByPathologist: [...perPathologist.values()].sort((a, b) => b.tests - a.tests).slice(0, 20),
       configuration: await configHealth(hospitalId),
       // Background recovery: `unresolved` > 0 means an operation could not be completed automatically (see the audit trail).
       recovery: recovery && recovery.overview ? await recovery.overview(hospitalId) : null,

@@ -43,10 +43,10 @@ test("a test that needs two sample types waits until BOTH are received", async (
   try {
     await s.sampleTypes.create({ ...ctx, body: { code: "sb", name: "Sample B" } });
     await s.tests.update({ ...ctx, code: "TA", body: { sampleRequirements: [{ sampleTypeCode: "SA" }, { sampleTypeCode: "SB" }] } });
-    const a = await s.samples.register({ ...ctx, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1] } });
+    const a = await s.samples.register({ ...ctx, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" } });
     await s.samples.receive({ hospitalId: H, user: tech, sampleId: a.sampleId });
     await fails(() => s.draft(), "LMS_SAMPLES_NOT_RECEIVED");                                   // type B missing
-    const b = await s.samples.register({ ...ctx, user: tech, txId: "tx-1", body: { sampleTypeCode: "SB", lineNos: [1] } });
+    const b = await s.samples.register({ ...ctx, user: tech, txId: "tx-1", body: { sampleTypeCode: "SB", lineNos: [1], performedByCode: "T1" } });
     await fails(() => s.draft(), "LMS_SAMPLES_NOT_RECEIVED");                                   // type B collected, not received
     await s.samples.receive({ hospitalId: H, user: tech, sampleId: b.sampleId });
     assert.equal((await s.draft()).status, "draft");

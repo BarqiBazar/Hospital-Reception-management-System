@@ -114,7 +114,7 @@ test("CRASH after a sample is registered / after a status change: order lines an
   const s = await mk();
   try {
     s.crashAfter("create", (d) => d.type === "lms_sample");
-    await assert.rejects(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1] } }));
+    await assert.rejects(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" } }));
     s.restart();
     const [smp] = await s.samples.listForOrder(H, "lms:order:tx-1");
     assert.ok(smp, "the sample is kept");

@@ -84,7 +84,7 @@ export const lmApi = {
             return rows;
         },
         get: async (tx, line) => (await apiClient.get(`lms/orders/${enc(tx)}/lines/${line}/report`)).data,
-        approve: async (tx, line, expectedVersion, note) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/approve`, { expectedVersion, note })).data,
+        approve: async (tx, line, expectedVersion, note, pathologistCode) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/approve`, { expectedVersion, note, pathologistCode })).data,
         revoke: async (tx, line, reason) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/revoke`, { reason })).data,
         generate: async (tx, line, design) => (await apiClient.post(`lms/orders/${enc(tx)}/lines/${line}/report/generate`, design ? { design } : {})).data,
         /** Outer report designs the technician may choose from, and the hospital default. */
@@ -120,9 +120,12 @@ export const lmApi = {
         create: async (path, body) => (await apiClient.post(`lms/config/${path}`, body)).data,
         update: async (path, code, body) => (await apiClient.put(`lms/config/${path}/${enc(code)}`, body)).data,
         setActive: async (path, code, active) => (await apiClient.post(`lms/config/${path}/${enc(code)}/active`, { active })).data,
+        /** Permanent delete (only the lists that offer it: technicians, pathologists). Refused (409) while still in use. */
+        remove: async (path, code) => (await apiClient.delete(`lms/config/${path}/${enc(code)}`)).data.removed,
         templateStarters: async () => (await apiClient.get("lms/config/template-starters")).data.starters,
         templateFromStarter: async (body) => (await apiClient.post("lms/config/templates/from-starter", body)).data.template,
         templateVersion: async (code, n) => (await apiClient.get(`lms/config/templates/${enc(code)}/versions/${n}`)).data.version,
+        deleteTemplate: async (code) => (await apiClient.delete(`lms/config/templates/${enc(code)}`)).data.removed,
         label: async () => (await apiClient.get("lms/config/label")).data.label,
         saveLabel: async (body) => (await apiClient.put("lms/config/label", body)).data.label,
         reportSettings: async () => (await apiClient.get("lms/config/report")).data.report,

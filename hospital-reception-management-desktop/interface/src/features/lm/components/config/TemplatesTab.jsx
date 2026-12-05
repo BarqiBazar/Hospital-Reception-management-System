@@ -7,8 +7,9 @@ import { Checkbox } from "primereact/checkbox";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Tag } from "primereact/tag";
+import { confirmDialog, ConfirmDialog } from "primereact/confirmdialog";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
-import { lmApi, errorText } from "../../api/lmApi";
+import { lmApi, errorCode, errorText } from "../../api/lmApi";
 import { FormRenderer } from "../FormRenderer";
 import { FIELD_TYPES, allFieldCodes, newField, newSection, typeLabel } from "../../utils/templateHelpers";
 import { IconAction, TABLE_PROPS, withSerial } from "../LabPage";
@@ -52,6 +53,27 @@ export const TemplatesTab = () => {
   };
   const toggle = async (t) => { try { await lmApi.config.setActive("templates", t.code, !t.active); await load(); } catch (e) { showGlobalToast({ severity: "warn", summary: t.name, detail: errorText(e), life: 6000 }); } };
 
+  const remove = (t) => {
+    confirmDialog({
+      header: "Delete this template?",
+      icon: "pi pi-trash",
+      acceptClassName: "p-button-danger",
+      acceptLabel: "Delete",
+      rejectLabel: "Keep",
+      message: `${t.name} (all ${t.version} version${t.version === 1 ? "" : "s"}). If no test (active or not) uses it, it is deleted for good. Otherwise it stays (deactivated), because those tests still need it.`,
+      accept: async () => {
+        try {
+          if (t.active) await lmApi.config.setActive("templates", t.code, false);
+          await lmApi.config.deleteTemplate(t.code);
+          showGlobalToast({ severity: "success", summary: "Template deleted", life: 4000 });
+        } catch (e) {
+          if (errorCode(e) === "LMS_IN_USE") showGlobalToast({ severity: "info", summary: `${t.name} kept, deactivated`, detail: errorText(e), life: 8000 });
+          else showGlobalToast({ severity: "error", summary: "Could not delete", detail: errorText(e), life: 7000 });
+        } finally { await load(); }
+      },
+    });
+  };
+
   // ---- editing operations on the structure ----
   const patchSection = (si, patch) => setEditor((e) => ({ ...e, sections: e.sections.map((s, i) => (i === si ? { ...s, ...patch } : s)) }));
   const patchField = (si, fi, patch) => setEditor((e) => ({ ...e, sections: e.sections.map((s, i) => (i === si ? { ...s, fields: s.fields.map((f, j) => (j === fi ? { ...f, ...patch } : f)) } : s)) }));
@@ -83,9 +105,11 @@ export const TemplatesTab = () => {
           <div className="flex items-center gap-2">
             <IconAction icon="pi-pencil" severity="warning" tip="Edit structure" onClick={() => openEdit(t)} />
             <IconAction icon={t.active ? "pi-ban" : "pi-check"} severity={t.active ? "danger" : "success"} tip={t.active ? "Deactivate" : "Reactivate"} onClick={() => toggle(t)} />
+            <IconAction icon="pi-trash" severity="danger" tip="Delete" onClick={() => remove(t)} testId={`remove-tpl-${t.code}`} />
           </div>
         )} />
       </DataTable>
+      <ConfirmDialog />
 
       <Dialog header="New template from a starter layout" visible={!!starterDlg} onHide={() => setStarterDlg(null)} style={{ width: "32rem" }}
         footer={<div className="flex justify-end gap-2"><Button label="Cancel" text onClick={() => setStarterDlg(null)} /><Button label="Create" icon="pi pi-check" onClick={saveStarter} disabled={!starterDlg?.starter} /></div>}>

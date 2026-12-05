@@ -59,18 +59,20 @@ test("BACKUP covers every Phase 3 document type, restores them identically into 
     const store = createLmStore({ db: live.db }); const audit = createAuditService({ store }); const orders = createOrderService({ store });
     const sampleTypes = createNamedListService({ store, audit, prefix: "stype", type: "lms_sample_type", label: "Sample type" });
     const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Reason" });
+    const technicians = createNamedListService({ store, audit, prefix: "tech", type: "lms_technician", label: "Technician" });
     const categories = createCategoryService({ store, audit }); const templates = createTemplateService({ store, audit });
     const tests = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue: async () => [{ id: "alpha", name: "Test Alpha", price: 1 }] });
     const label = createLabelConfigService({ store, audit });
-    const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, labelConfig: label });
+    const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, technicians, labelConfig: label });
     await categories.create({ ...ctx, body: { code: "c", name: "C" } });
     await sampleTypes.create({ ...ctx, body: { code: "s", name: "S" } });
     await reasons.create({ ...ctx, body: { code: "r", name: "R" } });
+    await technicians.create({ ...ctx, body: { code: "T1", name: "Tech One" } });
     await templates.createFromStarter({ ...ctx, body: { starter: "narrative", code: "tp", name: "TP" } });
     await tests.create({ ...ctx, body: { code: "t", name: "T", hmsTestId: "alpha", categoryCode: "C", sampleRequirements: [{ sampleTypeCode: "S" }], templateCode: "TP", fieldConfig: {}, active: true } });
     await label.save({ ...ctx, body: { widthMm: 60, heightMm: 40 } });
     await orders.syncFromTransaction(labTx({ _id: "tx-1", createdAt: new Date(Date.now() - 3600000).toISOString(), fee: { tests: [{ id: "alpha", name: "Test Alpha" }] } }));
-    const sample = await samples.register({ ...ctx, user: techUser, txId: "tx-1", body: { sampleTypeCode: "S", lineNos: [1] } });
+    const sample = await samples.register({ ...ctx, user: techUser, txId: "tx-1", body: { sampleTypeCode: "S", lineNos: [1], performedByCode: "T1" } });
     await samples.reject({ ...ctx, user: techUser, sampleId: sample.sampleId, body: { reasonCode: "R" } });
 
     const fileStore = createFileStore({ dir: path.join(dirs.dir, "files") });

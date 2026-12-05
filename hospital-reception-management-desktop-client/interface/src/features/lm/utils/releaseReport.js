@@ -21,20 +21,21 @@ export const STEP_DONE = { approve: "manual approval recorded", generate: "PDF g
 export const STEP_NAME = { approve: "Recording the approval", generate: "Generating the PDF", publish: "Publishing to reception" };
 
 /**
- * @param api            the report API: approve(tx, line, expectedVersion, note), generate(tx, line, design), publish(tx, line)
+ * @param api            the report API: approve(tx, line, expectedVersion, note, pathologistCode), generate(tx, line, design), publish(tx, line)
  * @param txId, lineNo   the test line
  * @param resultVersion  the submitted result version the approval is bound to (required to approve)
  * @param stage          the report's current stage (default: awaiting approval)
  * @param note           optional approval note
+ * @param pathologistCode optional verifying pathologist, by code
  * @param design         optional report design id (the order's saved design is used by the server when omitted)
  * @returns { ok, done: [steps completed], failedAt: step | null, error }
  */
-export const releaseReport = async ({ api, txId, lineNo, resultVersion, stage = "awaiting_approval", note, design }) => {
+export const releaseReport = async ({ api, txId, lineNo, resultVersion, stage = "awaiting_approval", note, pathologistCode, design }) => {
   const todo = releaseSteps(stage);
   const done = [];
   for (const key of todo) {
     try {
-      if (key === "approve") await api.approve(txId, lineNo, resultVersion, note || undefined);
+      if (key === "approve") await api.approve(txId, lineNo, resultVersion, note || undefined, pathologistCode || undefined);
       else if (key === "generate") await api.generate(txId, lineNo, design || undefined);
       else await api.publish(txId, lineNo);
       done.push(key);

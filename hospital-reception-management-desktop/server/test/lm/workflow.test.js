@@ -39,7 +39,7 @@ const call = async (method, path, user, body) => {
   return { status: res.status, json };
 };
 const auditOf = async (sampleId) => (await s.audit.list({ hospitalId: H, limit: 200 })).filter((e) => e.target && e.target.id === sampleId).map((e) => e.action).sort();
-const reg = (txId, lineNos, canAdvance, user = tech) => s.samples.registerAndStart({ hospitalId: H, user, txId, body: { sampleTypeCode: "SA", lineNos }, canAdvance });
+const reg = (txId, lineNos, canAdvance, user = tech) => s.samples.registerAndStart({ hospitalId: H, user, txId, body: { sampleTypeCode: "SA", lineNos, performedByCode: "T1" }, canAdvance });
 
 test("register and start: the sample is received and processing, each step with its own history and audit entry", async () => {
   const r = await reg("tx-a", [1, 2], true);
@@ -86,13 +86,13 @@ test("the usual refusals still apply: a walk-in order cannot be registered, and 
 });
 
 test("route: startNow needs create; the second part needs edit; without startNow nothing changes", async () => {
-  const none = await call("POST", "/orders/tx-d/samples", "viewOnly", { sampleTypeCode: "SA", lineNos: [1], startNow: true });
+  const none = await call("POST", "/orders/tx-d/samples", "viewOnly", { sampleTypeCode: "SA", lineNos: [1], startNow: true, performedByCode: "T1" });
   assert.equal(none.status, 403, "no create permission: refused");
-  const createOnly = await call("POST", "/orders/tx-d/samples", "createOnly", { sampleTypeCode: "SA", lineNos: [1], startNow: true });
+  const createOnly = await call("POST", "/orders/tx-d/samples", "createOnly", { sampleTypeCode: "SA", lineNos: [1], startNow: true, performedByCode: "T1" });
   assert.equal(createOnly.status, 201);
   assert.equal(createOnly.json.advanced, false);
   assert.equal(createOnly.json.sample.status, "collected");
-  const full = await call("POST", "/orders/tx-d/samples", "full", { sampleTypeCode: "SA", lineNos: [2], startNow: true });
+  const full = await call("POST", "/orders/tx-d/samples", "full", { sampleTypeCode: "SA", lineNos: [2], startNow: true, performedByCode: "T1" });
   assert.equal(full.status, 201, JSON.stringify(full.json));
   assert.equal(full.json.advanced, true);
   assert.equal(full.json.sample.status, "processing");
@@ -100,7 +100,7 @@ test("route: startNow needs create; the second part needs edit; without startNow
 
 test("route: the old behaviour is unchanged without startNow (the sample stays 'collected', same answer shape)", async () => {
   await s.orders.syncFromTransaction(tx({ _id: "tx-e", orderNumber: "R-tx-e", tokenNumber: 31, patient_ref: "P-tx-e", patient_name: "Patient e" }));
-  const r = await call("POST", "/orders/tx-e/samples", "full", { sampleTypeCode: "SA", lineNos: [1] });
+  const r = await call("POST", "/orders/tx-e/samples", "full", { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" });
   assert.equal(r.status, 201);
   assert.equal(r.json.sample.status, "collected");
   assert.equal("advanced" in r.json, false);

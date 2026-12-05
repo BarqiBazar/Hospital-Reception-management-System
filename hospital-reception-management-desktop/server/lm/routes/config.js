@@ -19,7 +19,7 @@ const code = (req) => {
   return req.params.code;
 };
 
-const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests, attributes, label, reportSettings, catalogue, audit, shared, defaults, portal, portalSettings }) => {
+const createConfigRouter = ({ categories, sampleTypes, reasons, technicians, pathologists, templates, tests, attributes, label, reportSettings, catalogue, audit, shared, defaults, portal, portalSettings }) => {
   const router = express.Router();
   const view = requirePermission("lms.config.view");
   const manage = requirePermission("lms.config.manage");
@@ -44,16 +44,20 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
   const ctx = (req) => ({ hospitalId: req.lm.hospitalId, user: req.user });
   const wide = (req) => can(req.lm.user, "lms.config.manage");             // the Super Admin also sees inactive entries
 
-  // Simple lists: categories, sample types, rejection reasons.
-  const crud = (path, key, svc) => {
+  // Simple lists: categories, sample types, rejection reasons, technicians, pathologists.
+  const crud = (path, key, svc, { del = false } = {}) => {
     router.get(`/${path}`, view, asyncHandler(async (req, res) => res.status(200).json({ [key]: await svc.list(req.lm.hospitalId, { includeInactive: wide(req) }) })));
     router.post(`/${path}`, manage, asyncHandler(async (req, res) => res.status(201).json({ item: await svc.create({ ...ctx(req), body: bodyOf(req) }) })));
     router.put(`/${path}/:code`, manage, asyncHandler(async (req, res) => res.status(200).json({ item: await svc.update({ ...ctx(req), code: code(req), body: bodyOf(req) }) })));
     router.post(`/${path}/:code/active`, manage, asyncHandler(async (req, res) => res.status(200).json({ item: await svc.setActive({ ...ctx(req), code: code(req), active: bodyOf(req).active }) })));
+    // Permanent deletion: only for the lists that opt in (inactive + unused is enforced by the service itself).
+    if (del) router.delete(`/${path}/:code`, manage, asyncHandler(async (req, res) => res.status(200).json({ removed: await svc.remove({ ...ctx(req), code: code(req) }) })));
   };
-  crud("categories", "categories", categories);
-  crud("sample-types", "sampleTypes", sampleTypes);
-  crud("rejection-reasons", "rejectionReasons", reasons);
+  crud("categories", "categories", categories, { del: true });
+  crud("sample-types", "sampleTypes", sampleTypes, { del: true });
+  crud("rejection-reasons", "rejectionReasons", reasons, { del: true });
+  crud("technicians", "technicians", technicians, { del: true });
+  crud("pathologists", "pathologists", pathologists, { del: true });
 
   // Templates
   router.get("/template-starters", view, (req, res) => res.status(200).json({ starters: templates.starters() }));
@@ -74,6 +78,7 @@ const createConfigRouter = ({ categories, sampleTypes, reasons, templates, tests
   router.post("/templates", manage, asyncHandler(async (req, res) => res.status(201).json({ template: await templates.create({ ...ctx(req), body: bodyOf(req) }) })));
   router.put("/templates/:code", manage, asyncHandler(async (req, res) => res.status(200).json({ template: await templates.update({ ...ctx(req), code: code(req), body: bodyOf(req) }) })));
   router.post("/templates/:code/active", manage, asyncHandler(async (req, res) => res.status(200).json({ template: await templates.setActive({ ...ctx(req), code: code(req), active: bodyOf(req).active }) })));
+  router.delete("/templates/:code", manage, asyncHandler(async (req, res) => res.status(200).json({ removed: await templates.remove({ ...ctx(req), code: code(req) }) })));
 
   // Tests
   // The minimum-price percentage and the per-field prices are pricing: only the Super Admin sees them (the technician's copy of a test never carries them).

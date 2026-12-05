@@ -5,6 +5,7 @@ import { orderedByName, orderedByTitle } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
+import { Dropdown } from "primereact/dropdown";
 import { InputText } from "primereact/inputtext";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
@@ -39,7 +40,8 @@ export const ReportsWorklist = ({ can }) => {
 
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState("");
-  const [approving, setApproving] = useState(null);     // { row, note }
+  const [approving, setApproving] = useState(null);     // { row, note, pathologistCode }
+  const [pathologists, setPathologists] = useState([]);
   const [revoking, setRevoking] = useState(null);       // { row, reason }
   const [detail, setDetail] = useState(null);           // { row, data }
   const [designs, setDesigns] = useState(null);         // { defaultDesign, designs: [{ id, name, summary }] }
@@ -72,6 +74,7 @@ export const ReportsWorklist = ({ can }) => {
     return { first: e.first, rows: c.rows, skip: e.first, prev: [] };       // "Last page" or a jump: start from that position
   });  useLiveRefresh("lm-reports", () => load());
   useEffect(() => { (async () => { try { setDesigns(await lmApi.reports.designs()); } catch (e) { setDesigns(null); } })(); }, []);
+  useEffect(() => { (async () => { try { const r = await lmApi.config.list("pathologists"); setPathologists((r.pathologists || []).filter((x) => x.active)); } catch (e) { setPathologists([]); } })(); }, []);
 
   const act = async (key, row, fn, okMsg) => {
     setBusy(`${key}:${row.transactionId}:${row.lineNo}`);
@@ -96,10 +99,10 @@ export const ReportsWorklist = ({ can }) => {
 
   // "Approval done - release": record the approval, generate the PDF and publish it, from one confirmation. Each step is the ordinary call
   // (own lock, journal and audit entry); the chain stops at the first failure and says what is left.
-  const release = async (row, note) => {
+  const release = async (row, note, pathologistCode) => {
     setBusy(`release:${row.transactionId}:${row.lineNo}`);
     try {
-      const r = await releaseReport({ api: lmApi.reports, txId: row.transactionId, lineNo: row.lineNo, resultVersion: row.resultVersion, stage: row.stage, note, design: choice[rowKey(row)] });
+      const r = await releaseReport({ api: lmApi.reports, txId: row.transactionId, lineNo: row.lineNo, resultVersion: row.resultVersion, stage: row.stage, note, pathologistCode, design: choice[rowKey(row)] });
       const m = releaseSummary(r, r.error ? errorText(r.error) : "");
       showGlobalToast({ severity: m.severity, summary: m.summary, detail: m.detail, life: r.ok ? 3500 : 12000 });
     } finally { setBusy(""); await load(); }
@@ -108,7 +111,7 @@ export const ReportsWorklist = ({ can }) => {
   const step = (row) => {
     const n = nextStep(row, can);
     if (!n) return null;
-    const run = n.key === "release" ? () => setApproving({ row, note: "" }) : () => release(row, undefined);
+    const run = n.key === "release" ? () => setApproving({ row, note: "", pathologistCode: "" }) : () => release(row, undefined);
     return <Button label={n.label} icon={n.icon} size="small" className="whitespace-nowrap" onClick={run} disabled={!!busy} data-testid={`step-${n.key}`} />;
   };
 
@@ -183,12 +186,16 @@ export const ReportsWorklist = ({ can }) => {
       )}
 
       <Dialog header="Approval done - release" visible={!!approving} onHide={() => setApproving(null)} style={{ width: "32rem" }}
-        footer={<div className="flex justify-end gap-2"><Button label="Cancel" text onClick={() => setApproving(null)} /><Button label="Approval was completed - release" icon="pi pi-check" disabled={!!busy} data-testid="confirm-release" onClick={async () => { const a = approving; setApproving(null); await release(a.row, a.note.trim() || undefined); }} /></div>}>
+        footer={<div className="flex justify-end gap-2"><Button label="Cancel" text onClick={() => setApproving(null)} /><Button label="Approval was completed - release" icon="pi pi-check" disabled={!!busy} data-testid="confirm-release" onClick={async () => { const a = approving; setApproving(null); await release(a.row, a.note.trim() || undefined, a.pathologistCode || undefined); }} /></div>}>
         {approving && (
           <div className="space-y-3 text-sm">
             <p>Confirm that the hospital's manual approval of <strong>{approving.row.testName}</strong> (order {approving.row.orderNumber}, result version {approving.row.resultVersion}) has been completed.</p>
-            <p className="text-xs text-gray-500">This records only who confirmed it and when. It is not a signature and holds no pathologist information. The PDF is then generated and published to reception automatically.</p>
-            <InputText value={approving.note} onChange={(e) => setApproving({ ...approving, note: e.target.value })} placeholder="Optional note (e.g. reference of the paper approval)" className="w-full" maxLength={300} autoFocus />
+            <p className="text-xs text-gray-500">This records only who confirmed it and when. The PDF is then generated and published to reception automatically.</p>
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">Pathologist (optional)</label>
+              <Dropdown value={approving.pathologistCode} options={pathologists.map((p) => ({ label: p.name, value: p.code }))} onChange={(e) => setApproving({ ...approving, pathologistCode: e.value })} placeholder={pathologists.length ? "Who verified this report" : "No pathologists set up (ask the Administrator)"} className="w-full" showClear={!!approving.pathologistCode} data-testid="approval-pathologist" />
+            </div>
+            <InputText value={approving.note} onChange={(e) => setApproving({ ...approving, note: e.target.value })} placeholder="Optional note (e.g. reference of the paper approval)" className="w-full" maxLength={300} />
           </div>
         )}
       </Dialog>

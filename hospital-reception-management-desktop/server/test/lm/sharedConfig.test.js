@@ -42,14 +42,15 @@ const stack = (store) => {
   const orders = createOrderService({ store });
   const sampleTypes = createNamedListService({ store, audit, prefix: "stype", type: "lms_sample_type", label: "Sample type" });
   const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Rejection reason" });
+  const technicians = createNamedListService({ store, audit, prefix: "tech", type: "lms_technician", label: "Technician" });
   const categories = createCategoryService({ store, audit });
   const templates = createTemplateService({ store, audit });
   const tests = createTestService({ store, audit, categories, sampleTypes, templates, fetchCatalogue: async () => catalogue });
   const label = createLabelConfigService({ store, audit });
   const reportSettings = createReportConfigService({ store, audit });
-  const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, labelConfig: label });
+  const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, technicians, labelConfig: label });
   const results = createResultService({ store, audit, orders, tests, templates, samples });
-  return { store, audit, orders, sampleTypes, reasons, categories, templates, tests, label, reportSettings, samples, results };
+  return { store, audit, orders, sampleTypes, reasons, technicians, categories, templates, tests, label, reportSettings, samples, results };
 };
 
 /** One computer: its own two local databases + the services on top of them. `split:false` = the OLD single-database layout. */
@@ -76,6 +77,7 @@ const configure = async (c) => {
   await c.categories.create({ ...ctx, body: { code: "chem", name: "Chemistry" } });
   await c.sampleTypes.create({ ...ctx, body: { code: "sa", name: "Blood EDTA" } });
   await c.reasons.create({ ...ctx, body: { code: "hemolysed", name: "Hemolysed" } });
+  await c.technicians.create({ ...ctx, body: { code: "t1", name: "Tech One" } });
   await c.templates.create({ ...ctx, body: { code: "tpl-basic", name: "Basic panel", definition: DEFINITION } });
   const mk = (cd, hms, cat) => c.tests.create({ ...ctx, body: { code: cd, name: `Lab ${cd}`, hmsTestId: hms, categoryCode: cat, sampleRequirements: [{ sampleTypeCode: "SA" }], templateCode: "TPL-BASIC", fieldConfig: FIELD_CONFIG, active: true } });
   await mk("TA", "alpha", "HEM-BASIC"); await mk("TB", "beta", "CHEM");
@@ -196,7 +198,7 @@ test("B can work at once with A's configuration: sample -> result -> submit on B
   const b = await computer("wB");
   await converge(hub, a, b);
   await b.orders.syncFromTransaction(tx({ _id: "tx-b", orderNumber: "R-B1", tokenNumber: 1 }));
-  const s = await b.samples.register({ ...ctx, user: tech, txId: "tx-b", body: { sampleTypeCode: "SA", lineNos: [1, 2] } });
+  const s = await b.samples.register({ ...ctx, user: tech, txId: "tx-b", body: { sampleTypeCode: "SA", lineNos: [1, 2], performedByCode: "T1" } });
   await b.samples.receive({ hospitalId: H, user: tech, sampleId: s.sampleId });
   const d = await b.results.saveDraft({ hospitalId: H, user: tech, txId: "tx-b", lineNo: 1, values: GOOD });
   const sub = await b.results.submit({ hospitalId: H, user: tech, txId: "tx-b", lineNo: 1, expectedRev: d.result.rev });
@@ -342,7 +344,7 @@ test("existing patient records, laboratory orders, results and workflow are unto
   const legacy = await computer("keep", { split: false });
   await configure(legacy);
   await legacy.orders.syncFromTransaction(tx());
-  const s1 = await legacy.samples.register({ ...ctx, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1, 2] } });
+  const s1 = await legacy.samples.register({ ...ctx, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1, 2], performedByCode: "T1" } });
   await legacy.samples.receive({ hospitalId: H, user: tech, sampleId: s1.sampleId });
   const d = await legacy.results.saveDraft({ hospitalId: H, user: tech, txId: "tx-1", lineNo: 1, values: GOOD });
   await legacy.results.submit({ hospitalId: H, user: tech, txId: "tx-1", lineNo: 1, expectedRev: d.result.rev });
@@ -368,7 +370,7 @@ test("existing patient records, laboratory orders, results and workflow are unto
   assert.equal(stored.result.status, "submitted");
   assert.equal(stored.test.version, 2, "the stored result still resolves its form against the version it was entered with");
   assert.ok(stored.definition && stored.configProblem === null, "no configuration problem after the migration");
-  const s2 = await upgraded.samples.register({ ...ctx, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [2] } }).catch((e) => e);
+  const s2 = await upgraded.samples.register({ ...ctx, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [2], performedByCode: "T1" } }).catch((e) => e);
   assert.ok(s2 && (s2.sampleId || s2.code), "sample registration still works against the migrated configuration");
 });
 

@@ -206,6 +206,22 @@ export const LabDashboard = () => {
             )}
           </div>
           <div className="card p-4">
+            <SectionHeader icon="pi pi-user-edit" title="Tests performed (7 days)" />
+            {data.performedByTechnician.length === 0 ? <div className="text-sm text-gray-500">No samples registered yet.</div> : (
+              <table className="w-full text-sm"><tbody>
+                {data.performedByTechnician.map((t, i) => <tr key={i} className="border-t border-gray-100 first:border-0"><td className="py-1">{t.name}</td><td className="py-1 text-right tabular-nums">{t.tests}</td></tr>)}
+              </tbody></table>
+            )}
+          </div>
+          <div className="card p-4">
+            <SectionHeader icon="pi pi-verified" title="Reports verified (7 days)" />
+            {data.verifiedByPathologist.length === 0 ? <div className="text-sm text-gray-500">No approvals recorded with a pathologist yet.</div> : (
+              <table className="w-full text-sm"><tbody>
+                {data.verifiedByPathologist.map((p, i) => <tr key={i} className="border-t border-gray-100 first:border-0"><td className="py-1">{p.name}</td><td className="py-1 text-right tabular-nums">{p.tests}</td></tr>)}
+              </tbody></table>
+            )}
+          </div>
+          <div className="card p-4">
             <SectionHeader icon="pi pi-cog" title="Configuration" />
             <div className="text-sm space-y-1">
               {[["Tests", data.configuration.tests], ["Categories", data.configuration.categories], ["Templates", data.configuration.templates], ["Sample types", data.configuration.sampleTypes]].map(([n, c]) => (

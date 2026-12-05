@@ -20,6 +20,8 @@ const SECTIONS = [
   { value: "designs", label: "Report Templates" },
   { value: "sampleTypes", label: "Sample types" },
   { value: "rejection", label: "Rejection reasons" },
+  { value: "technicians", label: "Technicians" },
+  { value: "pathologists", label: "Pathologists" },
   { value: "catalogue", label: "Billable tests" },
   { value: "tree", label: "Catalogue" },
   { value: "labels", label: "Labels" },
@@ -54,8 +56,10 @@ export const LabConfiguration = ({ embedded = false }) => {
         {tab === "categories" && <CategoriesTab />}
         {tab === "templates" && <TemplatesTab />}
         {tab === "designs" && <ReportDesignsPanel />}
-        {tab === "sampleTypes" && <NamedListTab path="sample-types" listKey="sampleTypes" singular="Sample type" extended hint="The kinds of sample the laboratory collects. A test lists the sample type(s) it needs." />}
-        {tab === "rejection" && <NamedListTab path="rejection-reasons" listKey="rejectionReasons" singular="Rejection reason" hint="Reasons the technician can choose when rejecting a sample." />}
+        {tab === "sampleTypes" && <NamedListTab path="sample-types" listKey="sampleTypes" singular="Sample type" extended allowDelete hint="The kinds of sample the laboratory collects. A test lists the sample type(s) it needs." />}
+        {tab === "rejection" && <NamedListTab path="rejection-reasons" listKey="rejectionReasons" singular="Rejection reason" allowDelete hint="Reasons the technician can choose when rejecting a sample." />}
+        {tab === "technicians" && <NamedListTab path="technicians" listKey="technicians" singular="Technician" allowDelete hint="Who performs/collects a test. Picking one is required when a sample is registered." />}
+        {tab === "pathologists" && <NamedListTab path="pathologists" listKey="pathologists" singular="Pathologist" allowDelete hint="Who verifies a result. Optional to pick when approval is recorded; prints on the report when chosen." />}
         {tab === "catalogue" && <CatalogueTab />}
         {tab === "tree" && <LabCatalogueTree />}
         {tab === "labels" && <LabelTab />}

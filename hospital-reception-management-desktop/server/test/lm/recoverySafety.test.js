@@ -43,7 +43,7 @@ test("JOURNAL DOWN: protected operations stop BEFORE the main write with 503 LMS
     const head2 = await s.store.get("lms:result:tx-1:2");
     assert.equal(head2.status, "draft"); assert.deepEqual(head2.draft.values.N, GOOD.N);
     // a new sample
-    await assert.rejects(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-2", body: { sampleTypeCode: "SA", lineNos: [1] } }), temporary503);
+    await assert.rejects(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-2", body: { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" } }), temporary503);
     assert.equal((await s.samples.listForOrder(H, "lms:order:tx-2")).length, 0, "no sample created");
 
     // report operations: approve line 1 for real first (journal healthy), then break again
@@ -183,7 +183,7 @@ test("order NOT cancelled: result recovery still completes as before", async () 
 // ---- 3. cancelled order: samples ---------------------------------------------------------------------------------------
 const registerCrash = async (s) => {
   s.crashAfter("create", (d) => d.type === "lms_sample");
-  await assert.rejects(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1] } }));
+  await assert.rejects(() => s.samples.register({ hospitalId: H, user: tech, txId: "tx-1", body: { sampleTypeCode: "SA", lineNos: [1], performedByCode: "T1" } }));
   s.restart();
 };
 const hmsVoid = () => tx({ status: "void" });

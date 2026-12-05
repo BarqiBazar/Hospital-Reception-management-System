@@ -5,15 +5,18 @@ import { InputText } from "primereact/inputtext";
 import { DataTable } from "primereact/datatable";
 import { Column } from "primereact/column";
 import { Tag } from "primereact/tag";
+import { confirmDialog, ConfirmDialog } from "primereact/confirmdialog";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
-import { lmApi, errorText } from "../../api/lmApi";
+import { lmApi, errorCode, errorText } from "../../api/lmApi";
 import { IconAction, TABLE_PROPS, withSerial } from "../LabPage";
 
 /**
- * A simple Super Admin maintained list: sample types and rejection reasons. Code + name + description + active.
- * Starts empty; nothing is preloaded. Entries are deactivated, never deleted.
+ * A simple Super Admin maintained list: sample types, rejection reasons, technicians, pathologists. Code + name +
+ * description + active. Starts empty; nothing is preloaded. Deactivating always works; permanent deletion
+ * (`allowDelete`) is offered only for the lists the server allows it for — refused while the entry is still in use
+ * (same rule as deleting a laboratory test): it then stays, deactivated, because existing records still need it.
  */
-export const NamedListTab = ({ path, listKey, singular, hint, extended = false }) => {
+export const NamedListTab = ({ path, listKey, singular, hint, extended = false, allowDelete = false }) => {
   const { showGlobalToast } = useContext(GlobalToastContext);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -40,6 +43,27 @@ export const NamedListTab = ({ path, listKey, singular, hint, extended = false }
     try { await lmApi.config.setActive(path, item.code, !item.active); await load(); } catch (e) { showGlobalToast({ severity: "warn", summary: item.name, detail: errorText(e), life: 6000 }); }
   };
 
+  const remove = (item) => {
+    confirmDialog({
+      header: `Delete this ${singular.toLowerCase()}?`,
+      icon: "pi pi-trash",
+      acceptClassName: "p-button-danger",
+      acceptLabel: "Delete",
+      rejectLabel: "Keep",
+      message: `${item.name}. If it was never used, it is deleted for good. If it was used, it stays (deactivated), because existing records still need it.`,
+      accept: async () => {
+        try {
+          if (item.active) await lmApi.config.setActive(path, item.code, false);
+          await lmApi.config.remove(path, item.code);
+          showGlobalToast({ severity: "success", summary: `${singular} deleted`, life: 4000 });
+        } catch (e) {
+          if (errorCode(e) === "LMS_IN_USE") showGlobalToast({ severity: "info", summary: `${item.name} kept, deactivated`, detail: errorText(e), life: 8000 });
+          else showGlobalToast({ severity: "error", summary: "Could not delete", detail: errorText(e), life: 7000 });
+        } finally { await load(); }
+      },
+    });
+  };
+
   return (
     <div className="space-y-3">
       <DataTable value={withSerial(items)} header={<div className="flex flex-col gap-3"><span className="m-0 text-xl font-semibold">{singular}s</span>
@@ -59,9 +83,11 @@ export const NamedListTab = ({ path, listKey, singular, hint, extended = false }
           <div className="flex items-center gap-2">
             <IconAction icon="pi-pencil" severity="warning" onClick={() => { setError(""); setEditing({ isNew: false, code: i.code, name: i.name, description: i.description || "", container: i.container || "", collectionInstructions: i.collectionInstructions || "" }); }} tip="Edit" />
             <IconAction icon={i.active ? "pi-ban" : "pi-check"} severity={i.active ? "danger" : "success"} onClick={() => toggle(i)} tip={i.active ? "Deactivate" : "Reactivate"} />
+            {allowDelete && <IconAction icon="pi-trash" severity="danger" onClick={() => remove(i)} tip="Delete" testId={`remove-${i.code}`} />}
           </div>
         )} />
       </DataTable>
+      {allowDelete && <ConfirmDialog />}
 
       <Dialog header={editing?.isNew ? `New ${singular}` : `Edit ${singular}`} visible={!!editing} onHide={() => setEditing(null)} style={{ width: "30rem" }}
         footer={<div className="flex justify-end gap-2"><Button label="Cancel" text onClick={() => setEditing(null)} /><Button label="Save" icon="pi pi-check" onClick={save} /></div>}>

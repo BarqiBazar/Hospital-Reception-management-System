@@ -55,6 +55,7 @@ const setup = async ({ now = () => FIXED, withRecovery = false, recoveryNow } = 
   let tests;
   const sampleTypes = createNamedListService({ store, audit, prefix: "stype", type: "lms_sample_type", label: "Sample type" });
   const reasons = createNamedListService({ store, audit, prefix: "reason", type: "lms_rejection_reason", label: "Rejection reason" });
+  const technicians = createNamedListService({ store, audit, prefix: "tech", type: "lms_technician", label: "Technician" });
   const categories = createCategoryService({ store, audit });
   const templates = createTemplateService({ store, audit });
   const fetchCatalogue = async () => catalogue;
@@ -62,12 +63,13 @@ const setup = async ({ now = () => FIXED, withRecovery = false, recoveryNow } = 
   const attributes = createAttributeService({ store, audit, tests, templates, now });
   const label = createLabelConfigService({ store, audit });
   const catalogueSvc = createCatalogueService({ fetchCatalogue, tests });
-  const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, labelConfig: label, recovery, now });
+  const samples = createSampleService({ store, audit, orders, tests, sampleTypes, reasons, technicians, labelConfig: label, recovery, now });
   const results = createResultService({ store, audit, orders, tests, templates, samples, attributes, recovery, now });
 
   await categories.create({ ...ctx, body: { code: "cat", name: "Category" } });
   await sampleTypes.create({ ...ctx, body: { code: "sa", name: "Sample A" } });
   await reasons.create({ ...ctx, body: { code: "r1", name: "Fixture reason" } });
+  await technicians.create({ ...ctx, body: { code: "T1", name: "Tech One" } });
   await templates.create({ ...ctx, body: { code: "tpl", name: "Template", definition: DEFINITION } });
   const mk = (code, hms, fc = FIELD_CONFIG) => tests.create({ ...ctx, body: { code, name: `Lab ${code}`, hmsTestId: hms, categoryCode: "cat", sampleRequirements: [{ sampleTypeCode: "SA" }], templateCode: "TPL", fieldConfig: fc, active: true } });
   await mk("TA", "alpha"); await mk("TB", "beta");
@@ -75,7 +77,7 @@ const setup = async ({ now = () => FIXED, withRecovery = false, recoveryNow } = 
 
   /** Register one sample for the given lines and bring it to `status` (default received). */
   const sample = async (txId = "tx-1", lineNos = [1], to = "received") => {
-    const s = await samples.register({ ...ctx, user: tech, txId, body: { sampleTypeCode: "SA", lineNos } });
+    const s = await samples.register({ ...ctx, user: tech, txId, body: { sampleTypeCode: "SA", lineNos, performedByCode: "T1" } });
     if (to === "collected") return s;
     await samples.receive({ hospitalId: H, user: tech, sampleId: s.sampleId });
     if (to === "received") return s;
@@ -85,7 +87,7 @@ const setup = async ({ now = () => FIXED, withRecovery = false, recoveryNow } = 
   const ref = (txId = "tx-1", lineNo = 1) => ({ hospitalId: H, user: tech, txId, lineNo });
   /** Save a draft and return its revision; with `submit` also submit it. */
   const draft = async (values = GOOD, txId = "tx-1", lineNo = 1) => (await results.saveDraft({ ...ref(txId, lineNo), values })).result;
-  return { ...t, recovery, handlers, auditBuilders, store, audit, orders, tests, templates, attributes, sampleTypes, reasons, categories, samples, results, catalogue: catalogueSvc, mk, sample, ref, draft, ctx };
+  return { ...t, recovery, handlers, auditBuilders, store, audit, orders, tests, templates, attributes, sampleTypes, reasons, technicians, categories, samples, results, catalogue: catalogueSvc, mk, sample, ref, draft, ctx };
 };
 
 module.exports = { setup, tx, H, admin, tech, ctx, DEFINITION, FIELD_CONFIG, GOOD, FIXED };

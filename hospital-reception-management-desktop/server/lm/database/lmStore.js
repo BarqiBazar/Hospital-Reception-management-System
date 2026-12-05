@@ -29,7 +29,7 @@ const TYPE_PREFIX = "lms_";
 const DESIGN_ID = "_design/lms";
 // Documents that belong to the SHARED laboratory configuration (see header). Version documents are included: a result
 // refers to the test and template VERSION it was entered against, so every installation must hold the same versions.
-const CONFIG_ID_PREFIXES = ["lms:cat:", "lms:test:", "lms:testver:", "lms:tpl:", "lms:tplver:", "lms:stype:", "lms:reason:", "lms:cfg:", "lms:attr:"];
+const CONFIG_ID_PREFIXES = ["lms:cat:", "lms:test:", "lms:testver:", "lms:tpl:", "lms:tplver:", "lms:stype:", "lms:reason:", "lms:tech:", "lms:pathologist:", "lms:cfg:", "lms:attr:"];
 const CONFIG_VIEWS = ["configByType"];
 const isConfigId = (id) => typeof id === "string" && CONFIG_ID_PREFIXES.some((p) => id.startsWith(p));
 const FORBIDDEN_FIELDS = ["admin", "adminId", "createdBy", "createdAt", "category", "customer", "patient_ref"];
@@ -304,7 +304,18 @@ const createLmStore = ({ db, configDb } = {}) => {
     try { await dbFor(id).remove(cur); return true; } catch (e) { if (isConflict(e) || isNotFound(e)) return false; throw e; }
   };
 
-  return { get, create, update, writeVersion, onWrite, query, viewTotal, searchByPatientRef, countByRef, warmPatientRefs, listConfig, allLmDocs, countLmDocs, removeOperation, removeTestDefinition };
+  /**
+   * Permanent removal of an admin-maintained CONFIGURATION entry (e.g. a laboratory Technician or Pathologist), never a
+   * medical record. `allowedTypes` names the one or two document types the caller may remove this way; the caller (the
+   * named-list service) proves first that the entry is inactive and unused before calling this.
+   */
+  const removeConfigEntry = async (id, allowedTypes) => {
+    const cur = await get(id);
+    if (!cur || !allowedTypes.includes(cur.type)) return false;
+    try { await dbFor(id).remove(cur); return true; } catch (e) { if (isConflict(e) || isNotFound(e)) return false; throw e; }
+  };
+
+  return { get, create, update, writeVersion, onWrite, query, viewTotal, searchByPatientRef, countByRef, warmPatientRefs, listConfig, allLmDocs, countLmDocs, removeOperation, removeTestDefinition, removeConfigEntry };
 };
 
 module.exports = { createLmStore, assertLmDoc, isLmId, isConfigId, CONFIG_ID_PREFIXES, CONFIG_VIEWS, ID_PREFIX, TYPE_PREFIX, DESIGN_ID, FORBIDDEN_FIELDS };

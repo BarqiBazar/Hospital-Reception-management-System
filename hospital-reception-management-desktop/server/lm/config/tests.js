@@ -185,6 +185,12 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
   const countActiveInCategory = (h, code) => countActive(h, (t) => t.categoryCode === code);
   const countActiveUsingTemplate = (h, code) => countActive(h, (t) => t.templateCode === code);
   const countActiveUsingSampleType = (h, code) => countActive(h, (t) => (t.sampleRequirements || []).some((r) => r.sampleTypeCode === code));
+  // "Ever used" (active or not): a deactivated test's setup still names its category/template/sample type, so permanent
+  // deletion of one of those needs this stricter, all-tests count — unlike deactivation, which only checks active tests.
+  const countAny = async (hospitalId, pred) => (await list(hospitalId, { includeInactive: true })).filter(pred).length;
+  const countInCategory = (h, code) => countAny(h, (t) => t.categoryCode === code);
+  const countUsingTemplate = (h, code) => countAny(h, (t) => t.templateCode === code);
+  const countUsingSampleType = (h, code) => countAny(h, (t) => (t.sampleRequirements || []).some((r) => r.sampleTypeCode === code));
 
   /** Build the clean content of a test from `input` (merged over `base`), validating it. */
   const buildContent = async (hospitalId, base, input, { wantActive }) => {
@@ -456,7 +462,7 @@ const createTestService = ({ store, audit, categories, sampleTypes, templates, f
     return { code: t.code, name: t.name };
   };
 
-  return { list, get, getVersion, create, update, priceAllByField, applyResultOptions, setActive, purge, resolveForLine, countActiveInCategory, countActiveUsingTemplate, countActiveUsingSampleType, validateFieldConfig, NUMERIC_TYPES };
+  return { list, get, getVersion, create, update, priceAllByField, applyResultOptions, setActive, purge, resolveForLine, countActiveInCategory, countActiveUsingTemplate, countActiveUsingSampleType, countInCategory, countUsingTemplate, countUsingSampleType, validateFieldConfig, NUMERIC_TYPES };
 };
 
 module.exports = { createTestService, validateFieldConfig };

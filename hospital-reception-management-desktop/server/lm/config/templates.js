@@ -61,7 +61,7 @@ const validateDefinition = (def) => {
 
 const fieldsOf = (definition) => definition.sections.flatMap((s) => s.fields);
 
-const createTemplateService = ({ store, audit, activeTestsUsing, now = () => new Date() }) => {
+const createTemplateService = ({ store, audit, activeTestsUsing, testsEverUsing, now = () => new Date() }) => {
   const idFor = (code) => `lms:tpl:${code}`;
   const verIdFor = (code, n) => `lms:tplver:${code}:${n}`;
 
@@ -154,7 +154,25 @@ const createTemplateService = ({ store, audit, activeTestsUsing, now = () => new
     return doc;
   };
 
-  return { list, get, getVersion, create, createFromStarter, update, setActive, starters: () => JSON.parse(JSON.stringify(STARTERS)) };
+  /**
+   * Delete a template for good: its head and every immutable version document. Allowed ONLY when inactive and never
+   * used by any test, active or not (a deactivated test's setup still pins a template version).
+   */
+  const remove = async ({ hospitalId, user, code: rawCode }) => {
+    const code = normalizeCode(rawCode);
+    const current = await get(hospitalId, code);
+    if (!current) throw new LmError("LMS_NOT_FOUND", "Template not found.", 404);
+    if (current.active) throw new LmError("LMS_STILL_ACTIVE", "This template is still active. Deactivate it first.", 409);
+    const used = testsEverUsing ? await testsEverUsing(hospitalId, code) : 0;
+    if (used > 0) throw new LmError("LMS_IN_USE", `${used} test${used === 1 ? "" : "s"} (active or not) still use this template, so it cannot be deleted for good. Change their template first.`, 409, { uses: used });
+    if (!store.removeConfigEntry) throw new LmError("LMS_UNAVAILABLE", "Deleting is not available.", 503);
+    await store.removeConfigEntry(idFor(code), [TYPE]);
+    for (let n = current.version; n >= 1; n -= 1) await store.removeConfigEntry(verIdFor(code, n), [VERSION_TYPE]);
+    await audit.record({ hospitalId, user, action: "template.delete", target: { type: TYPE, id: code, ref: current.name }, detail: { versions: current.version } });
+    return { code, name: current.name };
+  };
+
+  return { list, get, getVersion, create, createFromStarter, update, setActive, remove, starters: () => JSON.parse(JSON.stringify(STARTERS)) };
 };
 
 module.exports = { createTemplateService, validateDefinition, fieldsOf, STARTERS, FIELD_TYPES };
