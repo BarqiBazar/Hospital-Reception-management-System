@@ -123,12 +123,20 @@ const notes = (b, m) => {
   if (m.flagNote) paragraph(b, m.flagNote);
 };
 
-/** "Performed by" (the sample's technician) and "Verified/Authorised by" (the approval's pathologist); either line is skipped when blank. */
+/**
+ * "Performed by" (the sample's technician) and "Verified/Authorised by" (the approval's pathologist), with their
+ * role in brackets; either line is skipped when blank. Pinned just above the footer: when the result table and
+ * notes left blank space below them (a short report), the line jumps down there instead of floating high on the
+ * page next to the patient block; a long report that already reaches that low simply keeps flowing as normal.
+ */
 const signoff = (b, m) => {
   const parts = [];
-  if (m.performedBy) parts.push(`Performed by: ${m.performedBy}`);
-  if (m.verifiedBy) parts.push(`Verified/Authorised by: ${m.verifiedBy}`);
-  if (parts.length) b.text(parts.join("     "), { size: 8, bold: true, gap: 3, color: GREY });
+  if (m.performedBy) parts.push(`Performed by: ${m.performedBy} (Lab Technician)`);
+  if (m.verifiedBy) parts.push(`Verified/Authorised by: ${m.verifiedBy} (Pathologist)`);
+  if (!parts.length) return;
+  const floor = b.bottom + 14;
+  if (b.pos() > floor) b.setPos(floor);
+  b.text(parts.join("     "), { size: 8, bold: true, gap: 3, color: GREY });
 };
 
 // ---- footers ----------------------------------------------------------------------------------------------------
