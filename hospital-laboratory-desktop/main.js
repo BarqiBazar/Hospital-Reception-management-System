@@ -196,7 +196,7 @@ const ROLL_FEED_MM = 16;
 // Print the given (inline-styled) HTML silently to a chosen printer (no OS dialog). The receipt/slip
 // documents use inline styles, so an offscreen window renders them correctly without the app CSS.
 ipcMain.handle("print-html", async (_evt, payload) => {
-  const { html, deviceName, widthMm } = payload || {};
+  const { html, deviceName, widthMm, silent = true } = payload || {};
   if (!html) return { success: false, reason: "no-content" };
   const rollW = Number(widthMm) === 58 ? 58 : ROLL_W_MM;
   return await new Promise((resolve) => {
@@ -237,7 +237,11 @@ ipcMain.handle("print-html", async (_evt, payload) => {
           ` /@page\\{[^}]*\\}/, '@page{size:${rollW}mm ${h}mm;margin:${ROLL_MARGIN_MM}mm}'), true`
         );
 
-        const opts = { silent: true, printBackground: true, margins: { marginType: "none" } };
+        // No default printer chosen: `silent` is false here, so this shows the OS's own
+        // printer-picker dialog instead of guessing a device. The dialog is native, independent of
+        // this window's (hidden) visibility, and the callback below only fires once the user has
+        // printed or cancelled it.
+        const opts = { silent, printBackground: true, margins: { marginType: "none" } };
         if (deviceName) opts.deviceName = deviceName;
         win.webContents.print(opts, (success, reason) => finish({ success, reason: reason || null }));
       } catch (e) {
@@ -245,7 +249,9 @@ ipcMain.handle("print-html", async (_evt, payload) => {
       }
     });
     win.webContents.once("did-fail-load", (_e, _c, desc) => finish({ success: false, reason: desc || "load-failed" }));
-    setTimeout(() => finish({ success: false, reason: "timeout" }), 12000);
+    // A silent print is fast — 12s catches a genuinely stuck job. A non-silent one waits on the
+    // user to see the dialog, pick a printer and click Print, so it needs minutes, not seconds.
+    setTimeout(() => finish({ success: false, reason: "timeout" }), silent ? 12000 : 5 * 60 * 1000);
   });
 });
 

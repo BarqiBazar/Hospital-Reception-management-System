@@ -25,14 +25,19 @@ export const DoctorPickerModal = ({ visible, onHide, doctors = [], loadMap = {},
   const todayName = DAY_NAMES[now.getDay()];
   const nowMin = now.getHours() * 60 + now.getMinutes();
 
+  // A day can hold several shifts (e.g. a morning shift and a separate evening shift) — check every
+  // one of today's shifts, not just the first. Reception only ever sees doctors "available" right
+  // now (see `list` below), so the other branches here just shape the (unused-for-filtering) tag.
   const availability = (d) => {
     const sched = Array.isArray(d.schedule) ? d.schedule : [];
-    if (!sched.length) return { tone: "info", label: "No schedule", window: "—" };
-    const today = sched.find((s) => s.day === todayName);
-    if (!today) return { tone: "warning", label: "Off today", window: "—" };
-    const within = nowMin >= toMin(today.startTime) && nowMin <= toMin(today.endTime);
-    if (within) return { tone: "success", label: "Available", window: `${today.startTime}–${today.endTime}` };
-    return { tone: "warning", label: nowMin < toMin(today.startTime) ? `Opens ${today.startTime}` : "Closed", window: `${today.startTime}–${today.endTime}` };
+    const today = sched.filter((s) => s.day === todayName).sort((a, b) => toMin(a.startTime) - toMin(b.startTime));
+    if (!sched.length) return { tone: "info", label: "No schedule", window: "—", available: false };
+    if (!today.length) return { tone: "warning", label: "Off today", window: "—", available: false };
+    const current = today.find((s) => nowMin >= toMin(s.startTime) && nowMin <= toMin(s.endTime));
+    if (current) return { tone: "success", label: "Available", window: `${current.startTime}–${current.endTime}`, available: true };
+    const next = today.find((s) => nowMin < toMin(s.startTime));
+    const window = today.map((s) => `${s.startTime}–${s.endTime}`).join(", ");
+    return { tone: "warning", label: next ? `Opens ${next.startTime}` : "Closed", window, available: false };
   };
 
   const specOptions = useMemo(() => {
@@ -44,10 +49,14 @@ export const DoctorPickerModal = ({ visible, onHide, doctors = [], loadMap = {},
     const s = q.trim().toLowerCase();
     return doctors
       .filter((d) => d.status !== "inactive")
+      // Only doctors with a shift covering RIGHT NOW are pickable here — the weekly roster drives
+      // who shows up at registration, not just an informational badge.
+      .filter((d) => availability(d).available)
       .filter((d) => (spec ? d.specialization === spec : true))
       .filter((d) => (s ? `${d.name} ${d.specialization || ""} ${d.opd?.name || ""}`.toLowerCase().includes(s) : true))
       .sort((a, b) => (loadMap[a._id] || 0) - (loadMap[b._id] || 0));
-  }, [doctors, q, spec, loadMap]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doctors, q, spec, loadMap, todayName, nowMin]);
 
   const nameBody = (d) => (
     <div className="flex items-center gap-2">
@@ -93,7 +102,7 @@ export const DoctorPickerModal = ({ visible, onHide, doctors = [], loadMap = {},
         scrollHeight="58vh"
         paginator={list.length > 12}
         rows={12}
-        emptyMessage="No doctors match the filters."
+        emptyMessage="No doctor has a shift covering right now (or none match the filters)."
         rowClassName={(d) => (selectedId === d._id ? "bg-blue-50" : "")}
       >
         <Column header="Doctor" body={nameBody} style={{ minWidth: "14rem" }} sortable sortField="name" />

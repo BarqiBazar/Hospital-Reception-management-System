@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { InputText } from "primereact/inputtext";
 import { InputNumber } from "primereact/inputnumber";
-import { Checkbox } from "primereact/checkbox";
+import { Calendar } from "primereact/calendar";
+import { Button } from "primereact/button";
 
 const DAYS = [
   "Monday",
@@ -20,123 +21,148 @@ const toMinutes = (t) => {
   return h * 60 + m;
 };
 
+// "HH:MM" <-> Date, same convention as the day-end-closing-time picker (features/settings/components/
+// HospitalSetup.jsx) — stored/emitted as a 24-hour string, picked with a 12-hour AM/PM clock.
+const timeToDate = (hm) => {
+  const [h, m] = (TIME_REGEX.test(hm) ? hm : "09:00").split(":").map(Number);
+  const d = new Date();
+  d.setHours(h || 0, m || 0, 0, 0);
+  return d;
+};
+const dateToTime = (d) => {
+  const p = (n) => `${n}`.padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+const EMPTY_SHIFT = { startTime: "09:00", endTime: "17:00", slotLength: 15, label: "" };
+
 /**
- * Weekly schedule builder for a doctor.
+ * Weekly schedule builder for a doctor — a day can hold SEVERAL shifts (e.g. a morning shift and a
+ * separate evening shift on the same day), not just one window.
  *
- * value: array of enabled-day windows — [{ day, startTime, endTime, slotLength }]
- * onChange: receives the updated array (only enabled days are included).
- *
- * Times are "HH:MM" 24-hour strings and slotLength is minutes, matching the
- * conventions used by appointment/settings elsewhere in the app.
+ * value: flat array of shifts — [{ day, startTime, endTime, slotLength, label }]
+ * onChange: receives the updated flat array. Times are "HH:MM" 24-hour strings, slotLength is
+ * minutes, `label` is an optional free-text tag ("Morning" / "Evening" / ...) shown next to the
+ * times — matching the conventions used by appointments/settings elsewhere in the app.
  */
 export const ScheduleEditor = ({ value = [], onChange }) => {
-  // Build a per-day lookup so each row can render its current state.
+  // Each day's shifts, tagged with their index in the flat `value` array so edits/removals target
+  // the right entry without reshuffling the rest.
   const byDay = useMemo(() => {
     const map = {};
-    (value || []).forEach((s) => {
-      if (s?.day) map[s.day] = s;
-    });
+    DAYS.forEach((d) => { map[d] = []; });
+    (value || []).forEach((s, idx) => { if (s?.day && map[s.day]) map[s.day].push({ ...s, idx }); });
     return map;
   }, [value]);
 
-  const rows = DAYS.map((day) => {
-    const existing = byDay[day];
-    return {
-      day,
-      enabled: !!existing,
-      startTime: existing?.startTime ?? "09:00",
-      endTime: existing?.endTime ?? "17:00",
-      slotLength: existing?.slotLength ?? 15,
-    };
-  });
+  const addShift = (day) => onChange?.([...(value || []), { day, ...EMPTY_SHIFT }]);
+  const removeShift = (idx) => onChange?.((value || []).filter((_, i) => i !== idx));
+  const updateShift = (idx, patch) => onChange?.((value || []).map((s, i) => (i === idx ? { ...s, ...patch } : s)));
 
-  // Rebuild the enabled-days array from a full row set and bubble it up.
-  const emit = (nextRows) => {
-    const next = nextRows
-      .filter((r) => r.enabled)
-      .map(({ day, startTime, endTime, slotLength }) => ({
-        day,
-        startTime,
-        endTime,
-        slotLength,
-      }));
-    onChange?.(next);
+  const isBadWindow = (s) =>
+    !TIME_REGEX.test(s.startTime) || !TIME_REGEX.test(s.endTime) || toMinutes(s.startTime) >= toMinutes(s.endTime);
+
+  // Same-day overlap, mirroring the server's own rule, so it's caught here before the save round-trip.
+  const dayOverlaps = (day) => {
+    const shifts = byDay[day]
+      .filter((s) => !isBadWindow(s))
+      .sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
+    for (let i = 1; i < shifts.length; i += 1) {
+      if (toMinutes(shifts[i].startTime) < toMinutes(shifts[i - 1].endTime)) return true;
+    }
+    return false;
   };
-
-  const updateRow = (day, patch) => {
-    emit(rows.map((r) => (r.day === day ? { ...r, ...patch } : r)));
-  };
-
-  const isBadWindow = (r) =>
-    r.enabled &&
-    (!TIME_REGEX.test(r.startTime) ||
-      !TIME_REGEX.test(r.endTime) ||
-      toMinutes(r.startTime) >= toMinutes(r.endTime));
 
   return (
-    <div className="border rounded-sm p-3">
-      <div className="hidden sm:grid grid-cols-12 gap-2 mb-2 text-sm font-semibold text-gray-600">
-        <span className="col-span-3">Day</span>
-        <span className="col-span-3">Start (HH:MM)</span>
-        <span className="col-span-3">End (HH:MM)</span>
-        <span className="col-span-3">Slot (min)</span>
-      </div>
-
-      <div className="flex flex-col gap-2">
-        {rows.map((r) => (
-          <div
-            key={r.day}
-            className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center"
-          >
-            <label className="col-span-2 sm:col-span-3 flex items-center gap-2">
-              <Checkbox
-                checked={r.enabled}
-                onChange={(e) => updateRow(r.day, { enabled: e.checked })}
-              />
-              <span>{r.day}</span>
-            </label>
-
-            <div className="sm:col-span-3">
-              <InputText
-                value={r.startTime}
-                disabled={!r.enabled}
-                placeholder="HH:MM"
-                className={`w-full ${isBadWindow(r) ? "p-invalid" : ""}`}
-                onChange={(e) => updateRow(r.day, { startTime: e.target.value })}
-              />
+    <div className="flex flex-col gap-3">
+      {DAYS.map((day) => {
+        const shifts = byDay[day];
+        const overlap = dayOverlaps(day);
+        return (
+          <div key={day} className="border rounded-sm p-3">
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-semibold">{day}</span>
+              <Button type="button" label="Add shift" icon="pi pi-plus" size="small" text onClick={() => addShift(day)} />
             </div>
 
-            <div className="sm:col-span-3">
-              <InputText
-                value={r.endTime}
-                disabled={!r.enabled}
-                placeholder="HH:MM"
-                className={`w-full ${isBadWindow(r) ? "p-invalid" : ""}`}
-                onChange={(e) => updateRow(r.day, { endTime: e.target.value })}
-              />
-            </div>
+            {shifts.length === 0 ? (
+              <p className="text-sm text-gray-400">Not scheduled</p>
+            ) : (
+              <>
+                <div className="hidden sm:grid grid-cols-12 gap-2 mb-1 text-xs font-semibold text-gray-500">
+                  <span className="col-span-3">Label (optional)</span>
+                  <span className="col-span-3">Start time</span>
+                  <span className="col-span-3">End time</span>
+                  <span className="col-span-2">Slot (min)</span>
+                </div>
+                <div className="flex flex-col gap-2">
+                  {shifts.map((s) => (
+                    <div key={s.idx} className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center">
+                      <div className="col-span-2 sm:col-span-3">
+                        <InputText
+                          value={s.label || ""}
+                          placeholder="e.g. Morning"
+                          className="w-full"
+                          onChange={(e) => updateShift(s.idx, { label: e.target.value })}
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Calendar
+                          value={timeToDate(s.startTime)}
+                          timeOnly
+                          hourFormat="12"
+                          showIcon
+                          icon="pi pi-clock"
+                          className={`w-full ${isBadWindow(s) ? "p-invalid" : ""}`}
+                          onChange={(e) => e.value && updateShift(s.idx, { startTime: dateToTime(e.value) })}
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Calendar
+                          value={timeToDate(s.endTime)}
+                          timeOnly
+                          hourFormat="12"
+                          showIcon
+                          icon="pi pi-clock"
+                          className={`w-full ${isBadWindow(s) ? "p-invalid" : ""}`}
+                          onChange={(e) => e.value && updateShift(s.idx, { endTime: dateToTime(e.value) })}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <InputNumber
+                          value={s.slotLength}
+                          min={5}
+                          max={120}
+                          step={5}
+                          className="w-full"
+                          inputClassName="w-full"
+                          onChange={(e) => updateShift(s.idx, { slotLength: e.value ?? 15 })}
+                        />
+                      </div>
+                      <div className="sm:col-span-1 flex justify-end">
+                        <Button type="button" icon="pi pi-trash" size="small" text severity="danger"
+                          tooltip="Remove shift" tooltipOptions={{ position: "top" }}
+                          onClick={() => removeShift(s.idx)} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
 
-            <div className="sm:col-span-3">
-              <InputNumber
-                value={r.slotLength}
-                disabled={!r.enabled}
-                min={5}
-                max={120}
-                step={5}
-                className="w-full"
-                inputClassName="w-full"
-                onChange={(e) => updateRow(r.day, { slotLength: e.value ?? 15 })}
-              />
-            </div>
+            {shifts.some(isBadWindow) && (
+              <p className="mt-2 text-red-500 text-sm">
+                Each shift's start time must be before its end time.
+              </p>
+            )}
+            {overlap && (
+              <p className="mt-2 text-red-500 text-sm">
+                Shifts on {day} overlap — adjust the times so they don&apos;t overlap.
+              </p>
+            )}
           </div>
-        ))}
-      </div>
-
-      {rows.some(isBadWindow) && (
-        <p className="mt-2 text-red-500 text-sm">
-          Each working day needs a valid start &amp; end time (HH:MM) with start before end.
-        </p>
-      )}
+        );
+      })}
     </div>
   );
 };

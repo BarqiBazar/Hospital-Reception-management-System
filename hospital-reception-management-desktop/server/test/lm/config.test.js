@@ -229,11 +229,26 @@ test("activation needs a complete valid configuration; a draft may be incomplete
     await s.tests.update({ ...ctx, code: "TA", body: { sampleRequirements: [{ sampleTypeCode: "SA" }] } });
     await fails(() => s.tests.setActive({ ...ctx, code: "TA", active: true }), "LMS_VALIDATION");                       // no template
     await s.tests.update({ ...ctx, code: "TA", body: { templateCode: "TPL" } });
-    await fails(() => s.tests.setActive({ ...ctx, code: "TA", active: true }), "LMS_VALIDATION");                       // decimal field has no precision, dropdown no options
-    await s.tests.update({ ...ctx, code: "TA", body: { fieldConfig: complete().fieldConfig } });
+    await fails(() => s.tests.setActive({ ...ctx, code: "TA", active: true }), "LMS_VALIDATION");                       // dropdown (FB) still has no options; the decimal field (FA) no longer blocks this on its own
+    await s.tests.update({ ...ctx, code: "TA", body: { fieldConfig: { FB: { options: ["One", "Two"] } } } });           // leave FA's precision blank: it should default, not block activation
     const on = await s.tests.setActive({ ...ctx, code: "TA", active: true });
     assert.equal(on.active, true);
+    assert.equal(on.fieldConfig.FA.precision, 2, "a decimal field left blank defaults to 2 decimal places instead of failing activation");
     assert.equal((await s.tests.setActive({ ...ctx, code: "TA", active: false })).active, false);
+  } finally { await s.cleanup(); }
+});
+
+test("a numeric field's decimal places default rather than block activation when left blank", async () => {
+  const s = await setup();
+  try {
+    await s.categories.create({ ...ctx, body: { code: "cat", name: "Category" } });
+    await s.sampleTypes.create({ ...ctx, body: { code: "sa", name: "Sample A" } });
+    await s.templates.create({ ...ctx, body: { code: "mix", name: "Mixed", definition: { sections: [{ code: "S", title: "S", fields: [
+      { code: "D", label: "Decimal", type: "decimal" }, { code: "P", label: "Pct", type: "percentage" }] }] } } });
+    const vf = (field, c) => s.tests.validateFieldConfig(field, c, { complete: true });
+    assert.equal(vf({ code: "D", type: "decimal" }, {}).precision, 2);
+    assert.equal(vf({ code: "P", type: "percentage" }, {}).precision, 0);
+    assert.equal(vf({ code: "D", type: "decimal" }, { precision: 3 }).precision, 3, "an explicit value is still honored");
   } finally { await s.cleanup(); }
 });
 

@@ -9,7 +9,7 @@
  */
 
 const express = require("express");
-const { createSettings, getSettings, updateHospitalNiche, updatePrintSettings, updateFeeConfig, updateClosingConfig, getReportAddress, checkReportAddress } = require("../controllers/settings.controller");
+const { createSettings, getSettings, updateHospitalNiche, updatePrintSettings, updateFeeConfig, updateClosingConfig, updateServiceArea, updateReportsLock, verifyReportsLock, getReportAddress, checkReportAddress } = require("../controllers/settings.controller");
 const router = express.Router();
 
 //
@@ -54,6 +54,14 @@ router.post("/settings/feeconfig", updateFeeConfig);
 
 /** @route POST /settings/closing — official day-end closing time (Super Admin + MS) */
 router.post("/settings/closing", updateClosingConfig);
+
+/** @route POST /settings/service-area — Tehsils/Union Councils this hospital registers patients from (Super Admin + MS) */
+router.post("/settings/service-area", updateServiceArea);
+
+/** @route POST /settings/reports-lock — set/reset the Reports password lock (Super Admin only) */
+router.post("/settings/reports-lock", updateReportsLock);
+/** @route POST /settings/reports-lock/verify — check a password attempt against the Reports lock (any authenticated user) */
+router.post("/settings/reports-lock/verify", verifyReportsLock);
 
 //
 // Export Router

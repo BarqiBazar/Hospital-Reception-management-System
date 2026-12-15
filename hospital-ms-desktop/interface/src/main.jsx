@@ -1,3 +1,4 @@
+import "./utils/devBrowserAuthShim.js";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
@@ -13,6 +14,7 @@ import ErrorPage from "./pages/Error/ErrorPage.jsx";
 import { createHashRouter, Navigate, RouterProvider } from "react-router-dom";
 import SettingsProvider from "./providers/SettingsProvider.jsx";
 import { AuthLayout } from "./components/index.js";
+import { ReportsLockGate } from "./features/settings/components/ReportsLockGate.jsx";
 
 import {
   AdminLogin,
@@ -331,7 +333,7 @@ const router = createHashRouter([
             path: "/dashboard",
             element: (
               <AuthLayout path="/dashboard">
-                <DashboardPage />
+                <ReportsLockGate><DashboardPage /></ReportsLockGate>
               </AuthLayout>
             ),
           },
@@ -454,7 +456,7 @@ const router = createHashRouter([
             path: "/emergency-report",
             element: (
               <AuthLayout path="/emergency-report">
-                <EmergencyDailyReport />
+                <ReportsLockGate><EmergencyDailyReport /></ReportsLockGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -463,7 +465,7 @@ const router = createHashRouter([
             path: "/department-reports",
             element: (
               <AuthLayout path="/department-reports">
-                <DepartmentReports />
+                <ReportsLockGate><DepartmentReports /></ReportsLockGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -472,7 +474,7 @@ const router = createHashRouter([
             path: "/patient-list",
             element: (
               <AuthLayout path="/patient-list">
-                <DailyPatientList />
+                <ReportsLockGate><DailyPatientList /></ReportsLockGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -481,7 +483,7 @@ const router = createHashRouter([
             path: "/lab-details",
             element: (
               <AuthLayout path="/lab-details">
-                <LabDetails />
+                <ReportsLockGate><LabDetails /></ReportsLockGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -539,7 +541,7 @@ const router = createHashRouter([
             path: "/report/financial",
             element: (
               <AuthLayout path="/report/financial">
-                <FinancialReport />
+                <ReportsLockGate><FinancialReport /></ReportsLockGate>
               </AuthLayout>
             ),
           },

@@ -7,6 +7,8 @@ import { Column } from "primereact/column";
 import { useSystem } from "../hooks/useSystem";
 import { SettingsForm } from "@/features/settings/components/SettingsForm";
 import { HospitalTypePanel } from "@/features/settings/components/setup/HospitalTypePanel";
+import { TehsilUcPanel } from "@/features/settings/components/setup/TehsilUcPanel";
+import { ReportsLockPanel } from "@/features/settings/components/setup/ReportsLockPanel";
 import { CloudSync } from "./CloudSync";
 import { SyncStatus } from "./SyncStatus";
 import { EnvSelector } from "./EnvSelector";
@@ -27,6 +29,7 @@ const SECTIONS = [
   // "Printer" intentionally absent: printing is configured in ONE place — Hospital Configuration →
   // Printing — so two menus can never disagree about the same settings.
   { key: "devices", label: "Devices & Access", icon: "pi pi-desktop", hint: "LAN monitor" },
+  { key: "reportslock", label: "Reports Lock", icon: "pi pi-lock", hint: "Password-protect Reports" },
   // Only the server app can update the system: it is the one computer that reaches the update website.
   ...(typeof window !== "undefined" && window.electronAPI?.stationUpdates
     ? [{ key: "updates", label: "Updates", icon: "pi pi-download", hint: "New versions" }] : []),
@@ -164,7 +167,7 @@ export const SystemAdmin = () => {
           </div>
 
           {active === "golive" && <ReadinessPanel />}
-          {active === "identity" && <SettingsForm />}
+          {active === "identity" && (<><SettingsForm /><TehsilUcPanel /></>)}
           {active === "niche" && <HospitalTypePanel />}
 
           {active === "data" && (
@@ -246,6 +249,7 @@ export const SystemAdmin = () => {
           )}
 
           {active === "devices" && <DevicesPanel />}
+          {active === "reportslock" && <ReportsLockPanel />}
           {active === "updates" && <UpdatesPanel />}
         </div>
       </div>

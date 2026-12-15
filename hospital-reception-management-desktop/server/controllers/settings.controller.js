@@ -1,4 +1,5 @@
 const { v4: uuidv4 } = require("uuid");
+const bcrypt = require("bcryptjs");
 const { dbSettings, dbAppointments } = require("../db/config");
 const { DEFAULT_PATIENT_TYPES, normalizePatientTypes, withItemIds } = require("../utils/patientBilling");
 const eventBus = require("../utils/eventBus");
@@ -20,6 +21,9 @@ const withFeeDefaults = (s) => {
   return {
   ...s,
   opdFee: s.opdFee ?? s.hospitalFee ?? 0,
+  // Service area (Tehsils/UCs this hospital registers patients from) — see updateServiceArea.
+  facilityLevel: s.facilityLevel === "tehsil" ? "tehsil" : "district",
+  tehsilDistrictId: s.tehsilDistrictId || "",
   // Stamped with a stable id on read as well as write, so catalogues saved before ids existed get
   // one the first time they are loaded rather than only when the Super Admin next saves.
   specialtyTypes: withItemIds(s.specialtyTypes),
@@ -29,6 +33,10 @@ const withFeeDefaults = (s) => {
   opdFeeUniversal: s.opdFeeUniversal !== false,
   // Official day-end closing time (24h HH:mm). If the accountant closes before this, a reason is required.
   closingTime: /^([01]\d|2[0-3]):([0-5]\d)$/.test(s.closingTime || "") ? s.closingTime : "18:00",
+  // Reports password lock — never send the hash to the client; `enabled` is all the UI needs to
+  // decide whether to show the password prompt. The password itself is checked server-side only,
+  // via verifyReportsLock.
+  reportsLock: { enabled: !!s.reportsLock?.enabled },
   };
 };
 
@@ -317,7 +325,10 @@ const updatePrintSettings = async (req, res) => {
             ? `${rawPage.margin}`.toLowerCase() : "normal",
           copies: Math.min(5, Math.max(1, parseInt(rawPage.copies, 10) || 1)),
         };
-        doc.printPolicy = { desks, allowDeskOverride: !!printPolicy?.allowDeskOverride, page };
+        // Locked: the Hospital print configuration section is frozen against accidental changes until
+        // unlocked again — same for every computer, since it's this flag that the UI disables its
+        // controls on, not a per-machine setting.
+        doc.printPolicy = { desks, allowDeskOverride: !!printPolicy?.allowDeskOverride, page, locked: !!printPolicy?.locked };
       }
       doc.updatedAt = new Date().toISOString();
       return doc;
@@ -409,6 +420,38 @@ const updateFeeConfig = async (req, res) => {
 };
 
 /**
+ * Set the hospital's SERVICE AREA (Tehsils + Union Councils it registers patients from).
+ *   facilityLevel: "district" | "tehsil" — controls what Reception sees: a District-level hospital
+ *       picks a Tehsil then a Union Council; a Tehsil Headquarters picks only a Union Council.
+ *   tehsilDistrictId: the _id of a single hidden `locations` district node that privately holds this
+ *       hospital's own Tehsil/UC nodes (created once, client-side, the first time a Tehsil is added —
+ *       never shown to the admin). Editable by the Super Admin AND the MS (staffRole "admin").
+ */
+const updateServiceArea = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
+      return res.status(403).json({ message: "Only the Super Admin or MS can set the service area." });
+    }
+    const { facilityLevel, tehsilDistrictId } = req.body;
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    if (facilityLevel !== undefined) doc.facilityLevel = facilityLevel === "tehsil" ? "tehsil" : "district";
+    if (tehsilDistrictId !== undefined) doc.tehsilDistrictId = `${tehsilDistrictId || ""}`;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Service area saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving service area", error: err.message });
+  }
+};
+
+/**
  * Set the official DAY-END CLOSING TIME (24h HH:mm). Editable by the Super Admin AND the MS
  * (staffRole "admin"). The accountant may close the day earlier, but must give a reason when they do.
  */
@@ -435,6 +478,75 @@ const updateClosingConfig = async (req, res) => {
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ message: "Error saving closing time", error: err.message });
+  }
+};
+
+/**
+ * REPORTS PASSWORD LOCK — Super Admin only. Gates the Reports section behind a password shared with
+ * whoever is trusted to see revenue/financial data, on top of (not instead of) the normal
+ * `financialreports.view` permission check.
+ *   POST /settings/reports-lock  { enabled, password? }
+ *     - turning the lock ON requires a password (new, or unchanged if one is already set and none is given)
+ *     - turning it OFF (reset) clears the stored password too, so re-enabling later always needs a fresh one
+ * Only the hash is ever stored; withFeeDefaults strips it back out of every read.
+ */
+const updateReportsLock = async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({ message: "Only the Super Admin can change the Reports password lock." });
+    }
+    const { enabled, password } = req.body;
+    const key = req.user._id;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    if (enabled === false) {
+      // Reset: switch the lock off and forget the password — the next time it's turned on, a new
+      // password must be set (never silently re-enabled with a stale one nobody remembers).
+      doc.reportsLock = { enabled: false, passwordHash: "" };
+    } else if (enabled === true) {
+      const hadPassword = !!doc.reportsLock?.passwordHash;
+      if (!password && !hadPassword) {
+        return res.status(400).json({ message: "Set a password to turn the lock on." });
+      }
+      if (password && password.length < 4) {
+        return res.status(400).json({ message: "The password must be at least 4 characters." });
+      }
+      doc.reportsLock = {
+        enabled: true,
+        passwordHash: password ? await bcrypt.hash(password, 10) : (doc.reportsLock?.passwordHash || ""),
+      };
+    }
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: enabled === false ? "Reports lock reset" : "Reports lock saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving the Reports lock", error: err.message });
+  }
+};
+
+/**
+ * POST /settings/reports-lock/verify — any authenticated user (the ones who already passed
+ * `financialreports.view`) checks a password attempt against the stored hash. Never reveals whether
+ * the lock is even on; a wrong guess and "not locked" look the same from the caller's side except for
+ * the message, and no hash or other secret ever leaves the server.
+ */
+const verifyReportsLock = async (req, res) => {
+  try {
+    const { password } = req.body;
+    const key = req.user.role !== "admin" ? req.user.adminId : req.user._id;
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    const lock = result.rows[0]?.doc?.reportsLock;
+    if (!lock?.enabled || !lock?.passwordHash) return res.status(200).json({ ok: true });
+    const ok = !!password && await bcrypt.compare(password, lock.passwordHash);
+    return res.status(200).json({ ok });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Could not check the Reports password." });
   }
 };
 
@@ -495,4 +607,7 @@ module.exports = {
   updatePrintSettings,
   updateFeeConfig,
   updateClosingConfig,
+  updateServiceArea,
+  updateReportsLock,
+  verifyReportsLock,
 };

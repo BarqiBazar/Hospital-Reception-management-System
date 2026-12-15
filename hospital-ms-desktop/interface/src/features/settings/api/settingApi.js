@@ -72,4 +72,22 @@ export const settingsApi = {
     const response = await apiClient.post('settings/closing', payload);
     return response.data;
   },
+
+  // Service area (Tehsils/Union Councils this hospital registers patients from) — Super Admin + MS.
+  updateServiceArea: async (payload) => {
+    const response = await apiClient.post('settings/service-area', payload);
+    return response.data;
+  },
+
+  // Set/reset the Reports password lock — Super Admin only. payload: { enabled, password? }.
+  updateReportsLock: async (payload) => {
+    const response = await apiClient.post('settings/reports-lock', payload);
+    return response.data;
+  },
+
+  // Check a password attempt against the Reports lock — any authenticated user. payload: { password }.
+  verifyReportsLock: async (payload) => {
+    const response = await apiClient.post('settings/reports-lock/verify', payload);
+    return response.data;
+  },
 };

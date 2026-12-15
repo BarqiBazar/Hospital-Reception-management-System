@@ -59,18 +59,24 @@ const DoctorForm = ({
     [opds]
   );
 
-  // A schedule day is invalid if its window is malformed or start >= end.
-  const scheduleValid = useMemo(
-    () =>
-      schedule.every(
-        (s) =>
-          TIME_REGEX.test(s.startTime) &&
-          TIME_REGEX.test(s.endTime) &&
-          toMinutes(s.startTime) < toMinutes(s.endTime) &&
-          Number(s.slotLength) > 0
-      ),
-    [schedule]
-  );
+  // A shift is invalid if its window is malformed or start >= end; a day is invalid if two of its
+  // own (otherwise-valid) shifts overlap — mirrors the server's own rule (doctor.controller.js).
+  const scheduleValid = useMemo(() => {
+    const windowsOk = schedule.every(
+      (s) =>
+        TIME_REGEX.test(s.startTime) &&
+        TIME_REGEX.test(s.endTime) &&
+        toMinutes(s.startTime) < toMinutes(s.endTime) &&
+        Number(s.slotLength) > 0
+    );
+    if (!windowsOk) return false;
+    const byDay = {};
+    schedule.forEach((s) => { (byDay[s.day] ||= []).push(s); });
+    return Object.values(byDay).every((shifts) => {
+      const sorted = [...shifts].sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
+      return sorted.every((s, i) => i === 0 || toMinutes(s.startTime) >= toMinutes(sorted[i - 1].endTime));
+    });
+  }, [schedule]);
 
   const isFormValid =
     doctorName.trim() &&
@@ -188,7 +194,8 @@ const DoctorForm = ({
       <div className="flex flex-col gap-2">
         <label className="font-semibold">Weekly Schedule</label>
         <small className="text-gray-500 -mt-1">
-          Tick the days this doctor is available and set the daily window &amp; slot length.
+          Add one or more shifts per day (e.g. a morning shift and a separate evening shift) with
+          their time window &amp; slot length.
         </small>
         <ScheduleEditor value={schedule} onChange={setSchedule} />
       </div>

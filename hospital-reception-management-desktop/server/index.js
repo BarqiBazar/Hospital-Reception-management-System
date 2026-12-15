@@ -70,6 +70,24 @@ const REPORT_PUBLIC_HOST = process.env.REPORT_PUBLIC_HOST || '127.0.0.1';
 let publicReportServer;
 
 app.use(security.securityHeaders);
+// CORS for browser-based clients (the packaged Electron apps aren't subject to this — they load from
+// file:// and are unaffected either way). Scoped to local/LAN origins only, since this server is never
+// meant to be reached from the public internet: localhost/127.0.0.1 (any port, e.g. the Vite dev server
+// on :5173) and private LAN ranges (a desk reached over the hospital network from a browser instead of
+// the Electron app). Auth is a Bearer token, never a cookie, so this carries none of the CSRF risk a
+// cookie-based session would.
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/;
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && LOCAL_ORIGIN.test(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Device-Mac");
+  }
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
 // PUBLIC patient report link (QR code on laboratory receipts). Before the device monitor and authentication: a patient's
 // phone is not a hospital device and has no login. It serves only /r/:txId/:token and checks everything itself.
 app.use(reportRoutes.createReportRouter());

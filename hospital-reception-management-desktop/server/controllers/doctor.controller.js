@@ -14,7 +14,9 @@ const toMinutes = (t) => {
   return h * 60 + m;
 };
 
-// Keep only well-formed day entries with start < end and a positive slot length.
+// Keep only well-formed day entries with start < end and a positive slot length. A day may hold
+// SEVERAL shifts (e.g. a Monday morning shift and a separate Monday evening shift) — `label` is a
+// purely descriptive, optional tag for telling them apart in the UI ("Morning" / "Evening" / ...).
 const sanitizeSchedule = (schedule) => {
   if (!Array.isArray(schedule)) return [];
   return schedule
@@ -31,7 +33,23 @@ const sanitizeSchedule = (schedule) => {
       startTime: s.startTime,
       endTime: s.endTime,
       slotLength: Number(s.slotLength) > 0 ? Number(s.slotLength) : 15,
+      label: typeof s.label === "string" ? s.label.trim().slice(0, 40) : "",
     }));
+};
+
+// A doctor cannot be in two places at once: reject the whole schedule if two shifts on the SAME day
+// overlap in time. Back-to-back shifts (one ending exactly when the next starts) are fine. Expects
+// an already-sanitized schedule (see sanitizeSchedule above). Returns a message string, or null.
+const findScheduleOverlap = (schedule) => {
+  for (const day of SCHEDULE_DAYS) {
+    const shifts = schedule.filter((s) => s.day === day).sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
+    for (let i = 1; i < shifts.length; i += 1) {
+      if (toMinutes(shifts[i].startTime) < toMinutes(shifts[i - 1].endTime)) {
+        return `Shifts on ${day} overlap: ${shifts[i - 1].startTime}-${shifts[i - 1].endTime} and ${shifts[i].startTime}-${shifts[i].endTime}`;
+      }
+    }
+  }
+  return null;
 };
 
 const normalizeStatus = (status) => (status === "inactive" ? "inactive" : "active");
@@ -47,13 +65,19 @@ const createDoctor = async (req, res) => {
         .json({ message: "Doctor name and specialty are required" });
     }
 
+    const cleanSchedule = sanitizeSchedule(schedule);
+    const overlap = findScheduleOverlap(cleanSchedule);
+    if (overlap) {
+      return res.status(400).json({ message: overlap });
+    }
+
     const newDoctor = {
       _id: uuid(),
       name: doctorName.trim(),
       specialization: specialization.trim(),
       doctorFee: Number(doctorFee) || 0,
       status: normalizeStatus(status),
-      schedule: sanitizeSchedule(schedule),
+      schedule: cleanSchedule,
       // OPD/department assignment (government-hospital model). Stored as a snapshot
       // { id, name } so historical records survive later OPD edits; "" if unassigned.
       opd: opd && opd.id ? { id: opd.id, name: opd.name || "" } : null,
@@ -190,6 +214,12 @@ const editDoctor = async (req, res) => {
     const { doctorName, specialization, doctorFee, status, schedule, opd } =
       req.body;
 
+    const nextSchedule = schedule !== undefined ? sanitizeSchedule(schedule) : doctor.schedule || [];
+    const overlap = findScheduleOverlap(nextSchedule);
+    if (overlap) {
+      return res.status(400).json({ message: overlap });
+    }
+
     const updatedDoctor = {
       ...doctor,
       name: doctorName?.trim() || doctor.name,
@@ -197,8 +227,7 @@ const editDoctor = async (req, res) => {
       doctorFee:
         doctorFee !== undefined ? Number(doctorFee) || 0 : doctor.doctorFee ?? 0,
       status: status ? normalizeStatus(status) : doctor.status || "active",
-      schedule:
-        schedule !== undefined ? sanitizeSchedule(schedule) : doctor.schedule || [],
+      schedule: nextSchedule,
       opd:
         opd !== undefined
           ? opd && opd.id
@@ -264,4 +293,6 @@ module.exports = {
   getDoctorById,
   editDoctor,
   deleteDoctor,
+  sanitizeSchedule,
+  findScheduleOverlap,
 };

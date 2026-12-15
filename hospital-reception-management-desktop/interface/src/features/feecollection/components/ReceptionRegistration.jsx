@@ -14,6 +14,7 @@ import { confirmDialog, ConfirmDialog } from "primereact/confirmdialog";
 
 import { feeCollectionApi } from "../api/feeCollectionApi";
 import { useSettings } from "@/hooks/useSettings";
+import { useLocation } from "@/features/locations/hooks/useLocation";
 import { usePatient } from "@/features/patients/hooks/usePatient";
 import { useOpd } from "@/features/opds/hooks/useOpd";
 import { useFeeCollection } from "../hooks/useFeeCollection";
@@ -21,7 +22,8 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useFillViewport } from "@/hooks/useFillViewport";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { ReceiptModal } from "./ReceiptModal";
-import { printTransactionSlip, resolveSlipFormat, pagePrefsOf, pageLayoutOf, SLIP_FORMATS } from "../printSlip";
+import { printTransactionSlip, resolveSlipFormat, pagePrefsOf, pageLayoutOf } from "../printSlip";
+import { looksThermalPrinter } from "@/utils/printReceipt";
 import { PageSlip } from "./PageSlip";
 import { DeskPrinterPicker } from "./DeskPrinterPicker";
 import { OutDoorTicket } from "./OutDoorTicket";
@@ -56,6 +58,7 @@ const AGE_MODES = [{ label: "Age", value: "age" }, { label: "D.O.B", value: "dob
 const LEVELS = ["P1", "P2", "P3", "P4", "P5"].map((v) => ({ label: v, value: v }));
 const ARRIVAL_MODES = ["Walk-in", "Ambulance", "Referred", "Police"].map((v) => ({ label: v, value: v }));
 const DISTRICTS = ["Bagh", "Muzaffarabad", "Poonch (Rawalakot)", "Sudhanoti (Pallandri)", "Haveli (Forward Kahuta)", "Hattian Bala", "Neelum", "Kotli", "Mirpur", "Bhimber"];
+const FORMAT_LABEL = { thermal: "Thermal roll", a5: "A5 page", a4: "A4 page" };
 const pkr = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
 
 // PK mobile: 11 digits starting 03, shown as 03XX-XXXXXXX.
@@ -67,6 +70,8 @@ const isValidPkPhone = (p) => /^03\d{2}-?\d{7}$/.test((p || "").trim());
 
 const emptyForm = {
   name: "", father: "", cnic: "", gender: "", age: null, dob: null, phone: "", email: "", district: "Bagh",
+  // Tehsil/Union Council the patient is linked with (optional — System Config -> Hospital Identity).
+  tehsilId: null, tehsil: "", ucId: null, unionCouncil: "",
   patientType: "", cardNumber: "", cardHolderName: "", cardHolderRelation: "",
   // Government-employee card extras: which department employs the card holder, and their designation.
   employerDepartment: "", employeeDesignation: "",
@@ -124,6 +129,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const deskService = isEmergency ? null : isSpecialist ? "specialist" : isLaboratory ? "laboratory" : "general";
 
   const { settings } = useSettings();
+  const { getChildren: getLocationChildren } = useLocation();
   const opdFee = Number(settings?.opdFee ?? 0);
   // The desk must NEVER be without patient categories: if the hospital's configured list has not
   // arrived yet (cold start, settings still loading), fall back to the standard set. The server
@@ -162,6 +168,9 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const [search, setSearch] = useState("");
   const debounced = useDebounce(search, 400);
   const [results, setResults] = useState([]);
+  // Specialist/Laboratory's patient list (below): closed by default, open only while the search box
+  // is actually in use — it used to render permanently open on every visit to the desk.
+  const [searchFocused, setSearchFocused] = useState(false);
   const [saved, setSaved] = useState(null);
   // The last visit actually written — kept only so a jammed or torn slip can be reprinted.
   const [lastSlip, setLastSlip] = useState(null);
@@ -173,12 +182,25 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const [doneBusy, setDoneBusy] = useState(false);
   const [phoneMatches, setPhoneMatches] = useState(null); // patients found on the same phone (dialog)
   const [showPreview, setShowPreview] = useState(true);    // slip receipt shown by default
-  // The desk's CONFIGURED slip format (central policy + allowed local override) and the format the
-  // operator has ACTIVE for the next registration. `deskFormat` drives both the live preview and
-  // the print; it defaults to the configured format and can be switched (Thermal / A5 / A4) for
-  // this session on the preview toolbar without changing the saved policy.
-  const [configuredFormat, setConfiguredFormat] = useState("thermal");
+  // The desk's CONFIGURED slip format (central policy, from Hospital Setup -> Printing). Drives both
+  // the live preview and the print — no override control on this screen.
   const [deskFormat, setDeskFormat] = useState("thermal");
+  // The A5/A4 preview scales to whatever room this box actually has (both width AND height), so the
+  // whole page is always visible without scrolling — scrolling it made the page look like it was
+  // sliding away under the header bar above. Measured live (ResizeObserver): the box's real height
+  // changes with the window, the patient type (taller/shorter "Amount to collect"), etc.
+  const previewBoxRef = useRef(null);
+  const [previewBoxSize, setPreviewBoxSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = previewBoxRef.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setPreviewBoxSize({ w: width, h: height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showPreview, deskFormat]);
   const [catalogueRows, setCatalogueRows] = useState(null);   // laboratory catalogue (group / subgroup / code), null until loaded
   const [catalogueTick, setCatalogueTick] = useState(0);        // bumped when the shared laboratory configuration changes (here or on another computer)
   useLiveRefresh("lm-config", () => setCatalogueTick((t) => t + 1));
@@ -230,13 +252,56 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
 
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
 
+  // Tehsil/Union Council this hospital registers patients from (System Config -> Hospital Identity ->
+  // Tehsils & Union Councils). Both optional; the dropdown(s) are hidden entirely until configured.
+  const serviceDistrictId = settings?.tehsilDistrictId || "";
+  const isTehsilHq = settings?.facilityLevel === "tehsil";
+  const [serviceTehsils, setServiceTehsils] = useState([]); // [{ _id, name }]
+  const [serviceUcs, setServiceUcs] = useState({}); // { [tehsilId]: [{ _id, name }] }
+
+  useEffect(() => {
+    if (!serviceDistrictId) { setServiceTehsils([]); setServiceUcs({}); return; }
+    (async () => {
+      const ts = await getLocationChildren("tehsil", serviceDistrictId);
+      setServiceTehsils(ts);
+      // Tehsil Headquarters: one flat Union Council dropdown merged across every Tehsil, so preload all.
+      if (isTehsilHq) {
+        const entries = await Promise.all(ts.map(async (t) => [t._id, await getLocationChildren("uc", t._id)]));
+        setServiceUcs(Object.fromEntries(entries));
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serviceDistrictId, isTehsilHq]);
+
+  // District level: fetch a Tehsil's Union Councils only once it is actually picked.
+  useEffect(() => {
+    if (isTehsilHq || !form.tehsilId || serviceUcs[form.tehsilId]) return;
+    (async () => {
+      const ucs = await getLocationChildren("uc", form.tehsilId);
+      setServiceUcs((p) => ({ ...p, [form.tehsilId]: ucs }));
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.tehsilId, isTehsilHq]);
+
+  const pickTehsil = (tehsilId) => {
+    const tehsil = serviceTehsils.find((t) => t._id === tehsilId)?.name || "";
+    set({ tehsilId: tehsilId || null, tehsil, ucId: null, unionCouncil: "" });
+  };
+  const pickUc = (ucId, tehsilIdOverride) => {
+    const tId = tehsilIdOverride !== undefined ? tehsilIdOverride : form.tehsilId;
+    const uc = (serviceUcs[tId] || []).find((u) => u._id === ucId);
+    set(tehsilIdOverride !== undefined
+      ? { tehsilId: tId, tehsil: serviceTehsils.find((t) => t._id === tId)?.name || "", ucId: ucId || null, unionCouncil: uc?.name || "" }
+      : { ucId: ucId || null, unionCouncil: uc?.name || "" });
+  };
+
   useEffect(() => { focusName(); }, []); // start typing the patient name immediately
 
   useEffect(() => {
     let alive = true;
     (async () => {
       const f = await resolveSlipFormat(settings, desk.code);
-      if (alive) { setConfiguredFormat(f); setDeskFormat(f); }
+      if (alive) setDeskFormat(f);
     })();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -469,6 +534,8 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       name: p.name || "", father: p.fatherHusbandName || "", cnic: p.cnic || "", gender: p.gender || "",
       age: p.age ?? null, dob: p.dob ? new Date(p.dob) : null, phone: p.phone || "", email: p.email || "",
       district: p.location?.district || "",
+      tehsilId: p.location?.tehsilId || null, tehsil: p.location?.tehsil || "",
+      ucId: p.location?.ucId || null, unionCouncil: p.location?.unionCouncil || "",
       // Auto-select the category the patient was last registered under — but only if it is still a
       // configured one (a retired category, e.g. the old "Free", falls back to the default; the retired
       // "Service Card" resolves to "Government Employee", which now carries the service card).
@@ -548,7 +615,9 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       patientName: form.name.trim(), patientPhone: form.phone.trim(), email: (form.email || "").trim(), fatherHusbandName: form.father.trim(),
       cnic: form.cnic.trim(),
       gender: form.gender, age, dob,
-      location: form.district ? { district: form.district, tehsil: "", unionCouncil: "", village: "" } : (existing?.location || null),
+      location: (form.district || form.tehsilId)
+        ? { district: form.district, tehsilId: form.tehsilId || null, tehsil: form.tehsil || "", ucId: form.ucId || null, unionCouncil: form.unionCouncil || "", village: "" }
+        : (existing?.location || null),
       patientType: form.patientType, cardNumber: needsCard ? form.cardNumber.trim() : "",
       cardHolderName: needsCard ? form.cardHolderName.trim() : "",
       cardHolderRelation: needsCard ? form.cardHolderRelation.trim() : "",
@@ -716,6 +785,32 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       const { transaction: slip, warning } = await attachReportLink(txn, settings);
       if (slip !== txn) setSaved((cur) => (cur && cur._id === slip._id ? slip : cur));
       if (warning) showGlobalToast({ severity: "warn", summary: "No report QR", detail: warning, life: 6000 });
+
+      // This desk's assigned format (System Config -> Printing) vs. the printer this MACHINE is
+      // actually set to use — flag it loudly right as the print fires, not only as a small badge in
+      // the picker above that's easy to miss mid-registration. Never blocks the print: the patient
+      // still needs their slip even if it comes out on the wrong device; the desk fixes the printer
+      // in the picker above for next time.
+      try {
+        const cs = await window.electronAPI?.getClientSettings?.();
+        const printerName = cs?.defaultPrinter || "";
+        if (printerName) {
+          const printers = (await window.electronAPI?.getPrinters?.()) || [];
+          const chosen = printers.find((p) => p.name === printerName);
+          if (chosen) {
+            const wantThermal = deskFormat === "thermal";
+            const mismatch = wantThermal ? !looksThermalPrinter(chosen) : looksThermalPrinter(chosen);
+            if (mismatch) {
+              showGlobalToast({
+                severity: "warn", summary: "Printer doesn't match this desk's format",
+                detail: `This desk prints ${FORMAT_LABEL[deskFormat]}, but "${chosen.displayName}" looks like a ${wantThermal ? "page" : "receipt"} printer — the slip may come out wrong. Pick a ${wantThermal ? "receipt" : "page"} printer above.`,
+                life: 7000,
+              });
+            }
+          }
+        }
+      } catch { /* non-fatal — the print still goes ahead below */ }
+
       // Let the offscreen slip render with the saved record before asking the browser to print it.
       await new Promise((r) => setTimeout(r, 50));
       const printed = await printTransactionSlip(slip, settings, {
@@ -932,6 +1027,12 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
   const fWide = "col-span-1";  // one cell — the grid is wide, so a single cell is a comfortable field
   const fPair = "col-span-2";  // two cells, for controls with several side-by-side options
 
+  // Tehsil Headquarters: one flat Union Council list merged across every configured Tehsil — each
+  // option carries its own Tehsil id so picking it can set both at once.
+  const flatUcOptions = Object.entries(serviceUcs)
+    .flatMap(([tId, list]) => list.map((u) => ({ label: u.name, value: u._id, tId })))
+    .sort((a, b) => a.label.localeCompare(b.label));
+
   // ===== Patient category + card details =====
   // Every billed desk needs these — General/Emergency capture them with the rest of the patient's
   // details, Specialist & Laboratory inherit them from the record and may correct them. Card details
@@ -1036,7 +1137,35 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                   onChange={(e) => set({ district: e.value })} editable placeholder="Select or type" showClear className="w-full" pt={{ input: { style: bigInput } }} />
               </div>
 
-              <div className={`flex flex-col gap-1.5 ${fPair}`}>
+              {/* Tehsil / Union Council — optional, hidden until the hospital configures its service area
+                  (System Config -> Hospital Identity -> Tehsils & Union Councils). Tehsil Headquarters
+                  shows just the Union Council; a District-level hospital picks the Tehsil first. */}
+              {serviceTehsils.length > 0 && !isTehsilHq && (
+                <div className="flex flex-col gap-1.5">
+                  <label className={label}>Tehsil <span className="text-gray-400 font-normal">(optional)</span></label>
+                  <Dropdown value={form.tehsilId} options={serviceTehsils.map((t) => ({ label: t.name, value: t._id }))}
+                    onChange={(e) => pickTehsil(e.value)} placeholder="Select tehsil" showClear className="w-full" pt={{ input: { style: bigInput } }} />
+                </div>
+              )}
+              {serviceTehsils.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <label className={label}>Union Council <span className="text-gray-400 font-normal">(optional)</span></label>
+                  {isTehsilHq ? (
+                    <Dropdown value={form.ucId} options={flatUcOptions}
+                      onChange={(e) => pickUc(e.value, flatUcOptions.find((o) => o.value === e.value)?.tId || null)}
+                      placeholder="Select union council" showClear className="w-full" pt={{ input: { style: bigInput } }} />
+                  ) : (
+                    <Dropdown value={form.ucId} options={(serviceUcs[form.tehsilId] || []).map((u) => ({ label: u.name, value: u._id }))}
+                      onChange={(e) => pickUc(e.value)} placeholder={form.tehsilId ? "Select union council" : "Select a tehsil first"}
+                      disabled={!form.tehsilId} showClear className="w-full" pt={{ input: { style: bigInput } }} />
+                  )}
+                </div>
+              )}
+
+              {/* D.O.B mode needs room for a calendar + the calculated-age badge side by side (fPair); plain
+                  Age mode is just one number field, so it keeps the single-cell width every other
+                  field uses instead of stretching across two for no reason. */}
+              <div className={`flex flex-col gap-1.5 ${ageMode === "dob" ? fPair : fWide}`}>
                 <div className="flex items-center justify-between">
                   <label className={label}>Age</label>
                   <SelectButton value={ageMode} options={AGE_MODES} onChange={(e) => e.value && setAgeMode(e.value)} allowEmpty={false} pt={{ button: { className: "py-1 px-3 text-xs" } }} />
@@ -1247,27 +1376,42 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
           <div className="text-[11px] text-gray-500 whitespace-nowrap">{isEmergency ? "Free · Patient History Sheet" : isLaboratory ? "Laboratory Test Slip" : "Out-Door Patient Ticket"} · <b>Enter</b>/<b>↓</b> next, <b>↑</b> back</div>
         </div>
 
-        <div className="flex-1 min-w-0 rounded-lg border px-2 py-1 flex items-center gap-2" style={{ borderColor: "#bfdbfe", background: "#f0f9ff" }}>
+        {/* Fixed, modest width — a scan bar is a short code, not a sentence, and letting it stretch to
+            fill the header row (flex-1) left it dwarfing everything else on screen. */}
+        <div className="w-full max-w-xs min-w-0 shrink rounded-lg border px-2 py-1 flex items-center gap-2" style={{ borderColor: "#bfdbfe", background: "#f0f9ff" }}>
           <i className={`pi ${scanning ? "pi-spin pi-spinner" : "pi-qrcode"}`} style={{ color: accent, fontSize: "1rem" }} />
           <InputText ref={scanRef} value={scanCode}
             onChange={(e) => setScanCode(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); scanPatient(e.currentTarget.value); } }}
-            placeholder={scanning ? "Looking up patient…" : "Just scan a patient's ticket QR anywhere on this screen  ·  or press F2 to type a code"}
-            className="flex-1" style={{ padding: "0.3rem 0.55rem", fontSize: "0.85rem" }} />
+            placeholder={scanning ? "Looking up…" : "Scan ticket · F2"}
+            className="flex-1 min-w-0" style={{ padding: "0.3rem 0.55rem", fontSize: "0.85rem" }} />
           {scanning
             ? <span className="text-xs font-medium text-blue-600 flex items-center gap-1.5 pr-1 shrink-0"><i className="pi pi-spin pi-spinner" /> Looking up…</span>
             : scanCode ? <Button label="Find" icon="pi pi-search" size="small" onClick={() => scanPatient(scanCode)} /> : null}
         </div>
 
-        {isLaboratory && (
-          <Button className="shrink-0" size="small" outlined severity="warning" icon="pi pi-wallet" label="Collect balance"
-            tooltip="Receive an unpaid lab fee by its receipt number" tooltipOptions={{ position: "bottom" }}
-            onClick={() => setCollecting({ transaction: null })} />
+        {/* Live preview + printer picker moved up here from their own row below: once the format
+            buttons were removed, that row was just these two things with empty space on both sides.
+            Up here they fill the gap this row already had between the scan box and the right-side
+            buttons, instead of sitting below in a near-empty strip of their own. */}
+        {showPreview && (
+          <div className="flex items-center gap-2 text-xs text-gray-500 min-w-0">
+            <i className="pi pi-eye shrink-0" /> <span className="shrink-0">Live preview</span>
+            <DeskPrinterPicker format={deskFormat} />
+          </div>
         )}
-        <Button className="shrink-0" size="small" outlined
-          icon={showPreview ? "pi pi-eye-slash" : "pi pi-eye"}
-          label={showPreview ? "Hide preview" : "Show preview"}
-          onClick={() => setShowPreview((v) => !v)} />
+
+        <div className="flex items-center gap-2 ml-auto shrink-0">
+          {isLaboratory && (
+            <Button className="shrink-0" size="small" outlined severity="warning" icon="pi pi-wallet" label="Collect balance"
+              tooltip="Receive an unpaid lab fee by its receipt number" tooltipOptions={{ position: "bottom" }}
+              onClick={() => setCollecting({ transaction: null })} />
+          )}
+          <Button className="shrink-0" size="small" outlined
+            icon={showPreview ? "pi pi-eye-slash" : "pi pi-eye"}
+            label={showPreview ? "Hide preview" : "Show preview"}
+            onClick={() => setShowPreview((v) => !v)} />
+        </div>
       </div>
 
       {/* ===== BODY — fills whatever height is left; only this area may scroll, and only if a desk's
@@ -1294,12 +1438,21 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                 a compact dropdown for the register desks (where a new patient is usually being added). */}
             {searchOnly ? (
               <div className="rounded-lg border overflow-hidden" style={{ borderColor: "#cbd5e1" }}>
-                <div className="p-2" style={{ borderBottom: "1px solid #eef2f6", background: "#f8fafc" }}>
+                <div className="p-2" style={{ borderBottom: searchFocused ? "1px solid #eef2f6" : "none", background: "#f8fafc" }}>
                   <IconField iconPosition="left" className="w-full block">
                     <InputIcon className="pi pi-search" />
-                    <InputText value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search patient by ID, name or phone" className="w-full" autoFocus />
+                    <InputText value={search} onChange={(e) => setSearch(e.target.value)}
+                      onFocus={() => setSearchFocused(true)}
+                      // A delay, not an immediate hide: a click on a result below fires AFTER this
+                      // blur — hiding the list straight away would unmount that button before its own
+                      // click is ever processed, so nothing would ever get picked.
+                      onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
+                      placeholder="Search patient by ID, name or phone" className="w-full" />
                   </IconField>
                 </div>
+                {/* Closed by default — open only while the box is actually in use (focused, or holding
+                    a search), not left permanently expanded on every visit to this desk. */}
+                {(searchFocused || search.trim()) && (
                 <div className="overflow-y-auto" style={{ maxHeight: "13rem" }}>
                   {results.length === 0 ? (
                     <div className="p-3 text-sm text-gray-400">{search.trim() ? "No registered patient found." : "Type to find a patient registered at the General OPD."}</div>
@@ -1317,6 +1470,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                     ))
                   )}
                 </div>
+                )}
               </div>
             ) : (
               <>
@@ -1535,35 +1689,33 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               // Column layout: the slip takes the space that is left and scrolls inside its own frame
               // if the sheet is taller than the screen, while the amount + action stay pinned below it.
               <div className="flex-1 min-h-0 flex flex-col">
-                <div className="flex items-center gap-2 mb-1.5 text-xs text-gray-500 shrink-0 flex-wrap">
-                  <i className="pi pi-eye" /> Live preview
-                  {/* The operator PICKS the paper here — Thermal / A5 / A4. It drives both this
-                      preview and the print; the configured default is only the starting point. */}
-                  <SelectButton
-                    value={deskFormat}
-                    onChange={(e) => e.value && setDeskFormat(e.value)}
-                    allowEmpty={false}
-                    options={SLIP_FORMATS.map((f) => ({
-                      label: f === "thermal" ? "Thermal" : f.toUpperCase(),
-                      value: f,
-                    }))}
-                    pt={{ button: { className: "py-0.5 px-2.5 text-xs" } }}
-                  />
-                  <span className="px-1.5 py-0.5 rounded font-medium" style={{ background: deskFormat === "thermal" ? "#eff6ff" : "#fffbeb", color: deskFormat === "thermal" ? "#2563eb" : "#b45309" }}>
-                    {deskFormat === "a4" ? "A4 · 210×297 mm" : deskFormat === "a5" ? "A5 · 148×210 mm" : "Thermal roll"}
-                  </span>
-                  {deskFormat !== configuredFormat && (
-                    <span className="text-[11px] text-amber-600">this print only · desk default: {configuredFormat === "thermal" ? "Thermal" : configuredFormat.toUpperCase()}</span>
-                  )}
-                  {/* The printer this desk prints to — pick the LIVE one here so Register & Print
-                      goes to the right device instead of the OS default (often an offline printer). */}
-                  <span className="ml-auto"><DeskPrinterPicker format={deskFormat} /></span>
-                </div>
+                {/* Live preview label + printer picker now live in the header row above, next to the
+                    scan box — this panel starts straight at the receipt. */}
                 {/* The preview follows the OPERATOR'S pick: roll-width sheet for thermal, a
-                    true-proportion page for A5/A4 — the desk always sees what will print. */}
-                <div className="rounded-xl flex-1 min-h-0 overflow-y-auto flex justify-center" style={{ background: "#eef2f6", padding: "12px" }}>
+                    true-proportion page for A5/A4 — the desk always sees what will print.
+                    No `flex-1` here on purpose: that forced this box to fill ALL space left in the
+                    column, stranding a short thermal receipt in a tall grey box with the amount/register
+                    button pushed far below it. Without it, the box's height is the receipt's own height
+                    (flex-basis: auto) — the Register button sits right under it — and it still SHRINKS
+                    and scrolls internally (flex-shrink's default + min-h-0) if a tall A4/A5 sheet
+                    genuinely doesn't fit, so that case is no worse than before. */}
+                {/* `items-start` (never `items-center`) on the scroll axis: centering vertically here
+                    hides the start of anything taller than the box with no way to scroll back to it. */}
+                {/* `flex-1` ONLY for A4/A5: that format scales its page to fit this box's MEASURED size
+                    (ResizeObserver, below), so the box's own height must come from the surrounding
+                    layout, not from its content — otherwise content-size <-> measured-size is a circular
+                    dependency (each render's new scale changes the content size, which changes what gets
+                    measured, which changes the scale again), and it flickers/"blinks" forever. Thermal
+                    isn't measured for scaling, so it keeps hugging its own content (no flex-1) instead —
+                    that was the earlier fix for the box leaving empty grey space below a short receipt. */}
+                <div ref={previewBoxRef} className={`rounded-xl min-h-0 overflow-y-auto flex items-start justify-center ${deskFormat === "thermal" ? "" : "flex-1"}`} style={{ background: "#eef2f6", padding: "12px" }}>
                   {deskFormat === "thermal" ? (
-                    <div className="doc-sheet self-start" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 6, padding: "14px 12px", width: "100%", maxWidth: 330 }}>
+                    // Deliberately NOT centered (no `m-auto`/`align-items:center`): on a tall A4/A5 sheet
+                    // that overflows this scrollable box, centering makes the browser scroll the content
+                    // to the MIDDLE by default, clipping the top out of view with no way to scroll up to
+                    // it. Left at the top-start default, a short receipt just leaves plain grey below it
+                    // (harmless) and a tall one is reachable in full by scrolling down from the top.
+                    <div className="doc-sheet" style={{ background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 6, padding: "14px 12px", width: "100%", maxWidth: 330 }}>
                       <Slip transaction={previewTxn} preview compact />
                     </div>
                   ) : (() => {
@@ -1571,9 +1723,21 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                     // screen by one px-per-mm factor — so an A4 desk visibly gets the bigger sheet
                     // in true proportion, carrying the DEDICATED PageSlip form the printer produces.
                     const layout = pageLayoutOf(deskFormat, pagePrefsOf(settings));
-                    const k = Math.min(2, 430 / layout.pageW); // screen px per physical mm
+                    // Fit BOTH dimensions to the box's real measured size (padding already subtracted),
+                    // not just width — a page that fits sideways but not vertically still had to scroll
+                    // before. Falls back to a fixed width guess before the first ResizeObserver tick.
+                    const availW = previewBoxSize.w > 0 ? previewBoxSize.w - 24 : 430;
+                    const availH = previewBoxSize.h > 0 ? previewBoxSize.h - 24 : 9999;
+                    const kw = Math.min(2, availW / layout.pageW);
+                    const kh = availH / layout.pageH;
+                    // Shrinking to fit the box's height is only worth it down to a size that is still
+                    // readable without zooming in. Below that, legibility wins: keep the readable size
+                    // and let the (rare, short-window) overflow scroll — that beats everyone squinting
+                    // at a postage-stamp preview on every normal-sized screen.
+                    const MIN_READABLE_K = 1.5;
+                    const k = kh >= MIN_READABLE_K ? Math.min(kw, kh) : kw; // screen px per physical mm
                     return (
-                      <div className="doc-sheet self-start" style={{
+                      <div className="doc-sheet" style={{
                         background: "#fff", boxShadow: "0 8px 30px rgba(15,23,42,0.14)", borderRadius: 4,
                         width: Math.round(layout.pageW * k), minWidth: Math.round(layout.pageW * k),
                         height: Math.round(layout.pageH * k), boxSizing: "border-box",

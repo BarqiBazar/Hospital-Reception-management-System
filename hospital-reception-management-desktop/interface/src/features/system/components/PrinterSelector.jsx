@@ -104,6 +104,10 @@ const policyDraftOf = (settings) => ({
   desks: { ...DEFAULT_DESKS, ...(settings?.printPolicy?.desks || {}) },
   allowDeskOverride: !!settings?.printPolicy?.allowDeskOverride,
   page: { ...DEFAULT_PAGE, ...(settings?.printPolicy?.page || {}) },
+  // Once everything is set the way the hospital wants it, lock this section against accidental
+  // changes (a stray click reassigning a desk's format mid-shift). A server-side flag, not local to
+  // one computer — it should read the same "locked" on every machine, same as the policy it guards.
+  locked: !!settings?.printPolicy?.locked,
 });
 
 export const PrinterSelector = () => {
@@ -193,6 +197,27 @@ export const PrinterSelector = () => {
     } finally { setBusy(false); }
   };
   const discardAll = () => { setMachine(machineSaved); setPolicyDraft(policySaved); };
+
+  // ---- Lock / unlock the hospital print configuration — takes effect immediately (not part of the
+  // draft/Save flow above): locking must freeze the section right away, and unlocking must open it
+  // back up right away, neither waiting on nor bundled with an unrelated pending edit.
+  const toggleLock = async (next) => {
+    setBusy(true);
+    try {
+      const nextPolicy = { ...policyDraft, locked: next };
+      const res = await settingsApi.updatePrint({ printPolicy: nextPolicy });
+      setSettings?.((prev) => ({ ...(prev || {}), ...(res?.settings || {}) }));
+      setPolicyDraft(nextPolicy);
+      setPolicySaved(nextPolicy);
+      showGlobalToast({
+        severity: "success", summary: next ? "Locked" : "Unlocked",
+        detail: next ? "Print configuration is locked — unlock it to make the next change." : "Print configuration unlocked — make your change, then lock it again when done.",
+        life: 2800,
+      });
+    } catch (e) {
+      showGlobalToast({ severity: "error", summary: "Error", detail: e?.response?.data?.message || "Could not change the lock.", life: 3500 });
+    } finally { setBusy(false); }
+  };
 
   // ---- Test THIS desk's full pipeline (assigned format + chosen printer) ----
   const printTestSlip = async () => {
@@ -307,13 +332,28 @@ export const PrinterSelector = () => {
       <div className="rounded-xl border p-4" style={{ borderColor: canEditPolicy ? "#bfdbfe" : "#e5e7eb", background: canEditPolicy ? "#f8fafc" : "#fff" }}>
         <SectionTitle icon="pi pi-shield"
           right={canEditPolicy
-            ? <Tag value="Super Admin" severity="info" icon="pi pi-lock" />
+            ? (
+              <div className="flex items-center gap-2">
+                {policyDraft.locked
+                  ? <Tag value="Locked" severity="warning" icon="pi pi-lock" />
+                  : <Tag value="Super Admin" severity="info" icon="pi pi-lock-open" />}
+                <Button label={policyDraft.locked ? "Unlock" : "Lock"}
+                  icon={policyDraft.locked ? "pi pi-lock-open" : "pi pi-lock"}
+                  size="small" outlined={!policyDraft.locked} severity={policyDraft.locked ? "warning" : undefined}
+                  onClick={() => toggleLock(!policyDraft.locked)}
+                  disabled={busy || (!policyDraft.locked && dirty)}
+                  tooltip={!policyDraft.locked && dirty ? "Save your changes first, then lock." : (policyDraft.locked ? "Unlock to make the next change" : "Lock once everything is set, to prevent an accidental change")}
+                  tooltipOptions={{ position: "bottom" }} />
+              </div>
+            )
             : <Tag value="Assigned by the administrator" severity="secondary" icon="pi pi-lock" />}>
           Hospital print configuration
         </SectionTitle>
         <div className="text-xs text-gray-500 mb-3">
           {canEditPolicy
-            ? "Assign each desk the DOC TYPE its form prints on — one click per desk, then Save. Applied to every desk immediately."
+            ? (policyDraft.locked
+              ? "Locked — unlock it above to reassign a desk's doc type or change the page settings below."
+              : "Assign each desk the DOC TYPE its form prints on — one click per desk, then Save. Applied to every desk immediately.")
             : "Which form each desk prints, and on which doc type — set centrally by the Super Admin. Your desk follows the highlighted row automatically."}
         </div>
 
@@ -337,6 +377,7 @@ export const PrinterSelector = () => {
                     options={FORMAT_CHOICES}
                     onChange={(e) => e.value && setDesk(r.key, e.value)}
                     allowEmpty={false}
+                    disabled={policyDraft.locked}
                   />
                 ) : (
                   <Tag value={`${FORMAT_LABEL[val]} · ${val === "thermal" ? "80 mm" : val === "a5" ? "148×210 mm" : "210×297 mm"}`}
@@ -354,7 +395,7 @@ export const PrinterSelector = () => {
         {canEditPolicy && (
           <>
             <div className="flex items-center gap-2 pt-3">
-              <InputSwitch checked={policyDraft.allowDeskOverride}
+              <InputSwitch checked={policyDraft.allowDeskOverride} disabled={policyDraft.locked}
                 onChange={(e) => setPolicyDraft((p) => ({ ...p, allowDeskOverride: !!e.value }))} />
               <span className="text-sm">Allow a desk to pick a different format on its own Printer screen</span>
             </div>
@@ -363,19 +404,19 @@ export const PrinterSelector = () => {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
                   <div className="text-xs font-medium mb-1">Orientation</div>
-                  <SelectButton value={policyDraft.page.orientation} allowEmpty={false}
+                  <SelectButton value={policyDraft.page.orientation} allowEmpty={false} disabled={policyDraft.locked}
                     onChange={(e) => e.value && setPage({ orientation: e.value })}
                     options={[{ label: "Portrait", value: "portrait" }, { label: "Landscape", value: "landscape" }]} />
                 </div>
                 <div>
                   <div className="text-xs font-medium mb-1">Margins</div>
-                  <SelectButton value={policyDraft.page.margin} allowEmpty={false}
+                  <SelectButton value={policyDraft.page.margin} allowEmpty={false} disabled={policyDraft.locked}
                     onChange={(e) => e.value && setPage({ margin: e.value })}
                     options={[{ label: "None", value: "none" }, { label: "Small", value: "small" }, { label: "Normal", value: "normal" }]} />
                 </div>
                 <div>
                   <div className="text-xs font-medium mb-1">Copies per print</div>
-                  <Dropdown value={policyDraft.page.copies}
+                  <Dropdown value={policyDraft.page.copies} disabled={policyDraft.locked}
                     onChange={(e) => setPage({ copies: e.value ?? 1 })}
                     options={[1, 2, 3, 4, 5].map((n) => ({ label: `${n}`, value: n }))} className="w-full" />
                 </div>

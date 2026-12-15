@@ -59,9 +59,9 @@ export const DoctorScheduleView = () => {
   }, [doctors, q, spec]);
 
   const availableToday = (d) => {
-    const s = (d.schedule || []).find((x) => x.day === todayName);
-    if (!s) return null;
-    return nowMin >= toMin(s.startTime) && nowMin <= toMin(s.endTime);
+    const today = (d.schedule || []).filter((x) => x.day === todayName);
+    if (!today.length) return null;
+    return today.some((s) => nowMin >= toMin(s.startTime) && nowMin <= toMin(s.endTime));
   };
 
   const nameBody = (d) => {
@@ -78,10 +78,20 @@ export const DoctorScheduleView = () => {
   };
 
   const dayBody = (d, day) => {
-    const s = (d.schedule || []).find((x) => x.day === day);
-    if (!s) return <span className="text-gray-300">—</span>;
+    const shifts = (d.schedule || [])
+      .filter((x) => x.day === day)
+      .sort((a, b) => toMin(a.startTime) - toMin(b.startTime));
+    if (!shifts.length) return <span className="text-gray-300">—</span>;
     const isToday = day === todayName;
-    return <span className="text-sm" style={{ fontWeight: isToday ? 700 : 500, color: isToday ? "#1e40af" : "#334155", whiteSpace: "nowrap" }}>{s.startTime}–{s.endTime}</span>;
+    return (
+      <div className="flex flex-col items-center gap-0.5">
+        {shifts.map((s, i) => (
+          <span key={i} className="text-sm" style={{ fontWeight: isToday ? 700 : 500, color: isToday ? "#1e40af" : "#334155", whiteSpace: "nowrap" }}>
+            {s.label ? `${s.label}: ` : ""}{s.startTime}–{s.endTime}
+          </span>
+        ))}
+      </div>
+    );
   };
   const dayHeader = (day) => (
     <span style={{ color: day === todayName ? "#2563eb" : undefined, fontWeight: day === todayName ? 700 : 600 }}>

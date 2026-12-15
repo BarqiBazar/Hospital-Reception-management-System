@@ -29,6 +29,9 @@ const TYPE = "lms_test";
 const VERSION_TYPE = "lms_test_version";
 const NUMERIC_TYPES = ["numeric", "decimal", "percentage"];
 const MAX_SAMPLE_REQUIREMENTS = 5;
+// Decimal places, left blank: most lab values are fine at these, so activation no longer forces this field open to type a number.
+const DEFAULT_DECIMAL_PRECISION = 2;
+const DEFAULT_PERCENTAGE_PRECISION = 0;
 const RESULT_OPTIONS_MARKER = "lms:cfg:resultoptions";      // which tests the suggested-options helper has already processed (shared configuration)
 
 const norm = (s) => String(s || "").trim().toLowerCase();
@@ -53,8 +56,9 @@ const validateFieldConfig = (tplField, raw, { complete }) => {
       out.precision = 0;
     } else if (cfg.precision !== undefined) {
       out.precision = int(cfg.precision, `${at}.precision`, { min: tplField.type === "decimal" ? 1 : 0, max: 10 });
-    } else if (complete) {
-      throw bad(`${at}.precision`, `Field ${tplField.code} needs its number of decimal places.`);
+    } else {
+      // Left blank: default rather than force every numeric field open just to type a number most tests would pick anyway.
+      out.precision = tplField.type === "decimal" ? DEFAULT_DECIMAL_PRECISION : DEFAULT_PERCENTAGE_PRECISION;
     }
     // "Lowest / highest allowed value" no longer exist: an older request or stored setting that still carries `validation` is accepted
     // and ignored (never saved, never enforced), so nothing breaks and the value cannot block an entry.

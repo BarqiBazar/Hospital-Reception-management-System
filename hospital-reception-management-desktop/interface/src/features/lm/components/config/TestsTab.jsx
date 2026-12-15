@@ -28,20 +28,34 @@ import { IconAction, TABLE_PROPS, withSerial } from "../LabPage";
 const GENDERS = [{ label: "Any gender", value: "any" }, { label: "Male", value: "male" }, { label: "Female", value: "female" }];
 const emptyRange = () => ({ gender: "any", ageMinYears: "", ageMaxYears: "", low: "", high: "", text: "", criticalLow: "", criticalHigh: "", provisional: true, basis: "" });
 
+// Shown in the Decimal places box when the admin leaves it blank: that is also exactly what gets saved (see server/lm/config/tests.js).
+const DEFAULT_PRECISION_OF = { decimal: "2", percentage: "0" };
+
 /** One template field's test-specific settings: label, unit, decimals, limits, options, text note, age/gender ranges. */
-const FieldSettings = ({ field, ui, onChange, price = "", priceError = "", onPrice }) => {
+const FieldSettings = ({ field, ui, onChange, price = "", priceError = "", onPrice, expanded, onToggle }) => {
   const numeric = isNumericType(field.type);
   const set = (patch) => onChange({ ...ui, ...patch });
   const setRange = (i, patch) => set({ ranges: ui.ranges.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
   const priced = String(price).trim() !== "" && !priceError;
+  const summary = [
+    ui.unit && `Unit ${ui.unit}`,
+    (field.type === "decimal" || field.type === "percentage") && `${String(ui.precision).trim() || DEFAULT_PRECISION_OF[field.type]} decimal${(String(ui.precision).trim() || DEFAULT_PRECISION_OF[field.type]) === "1" ? "" : "s"}`,
+    (field.type === "dropdown" || field.type === "multiselect") && `${parseOptions(ui.optionsText).length} option${parseOptions(ui.optionsText).length === 1 ? "" : "s"}`,
+    ui.ranges.length > 0 && `${ui.ranges.length} reference range${ui.ranges.length === 1 ? "" : "s"}`,
+  ].filter(Boolean).join(" · ");
   return (
     <div className="border rounded p-3 space-y-2" data-testid={`field-card-${field.code}`}>
-      <div className="flex flex-wrap items-center gap-2">
+      <button type="button" onClick={onToggle} className="flex flex-wrap items-center gap-2 w-full text-left" aria-expanded={expanded} data-testid={`field-toggle-${field.code}`}>
+        <i className={`pi ${expanded ? "pi-chevron-down" : "pi-chevron-right"} text-xs text-gray-400`} />
         <span className="font-mono text-xs bg-gray-100 rounded px-1">{field.code}</span>
         <span className="font-medium">{field.label || field.code}</span>
         <Tag value={typeLabel(field.type)} severity="info" />{field.required && <Tag value="Required" severity="secondary" />}
         {priced && <Tag value={`Orderable · PKR ${Number(parseFieldPrice(price).value).toLocaleString("en-PK", { maximumFractionDigits: 2 })}`} severity="success" />}
-      </div>
+        {priceError && <Tag value="Price needs fixing" severity="danger" />}
+        {!expanded && summary && <span className="text-xs text-gray-500">{summary}</span>}
+        {!expanded && <span className="text-xs text-blue-600 ml-auto">Edit details</span>}
+      </button>
+      {!expanded ? null : <>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         <div className="md:col-span-2"><label className="block text-xs text-gray-500">Label shown for this test (optional)</label><InputText value={ui.label} onChange={(e) => set({ label: e.target.value })} className="w-full" /></div>
         {isCommentField(field) ? <div className="md:col-span-2 text-xs text-gray-500 self-end" data-testid={`comment-note-${field.code}`}>Optional for every test. No price: the lab may add a comment when entering results.</div> : <div>
@@ -50,7 +64,7 @@ const FieldSettings = ({ field, ui, onChange, price = "", priceError = "", onPri
           {priceError && <small className="text-red-600" role="alert">{priceError}</small>}
         </div>}
         {numeric && <div><label className="block text-xs text-gray-500">Unit</label><InputText value={ui.unit} onChange={(e) => set({ unit: e.target.value })} className="w-full" maxLength={20} /></div>}
-        {(field.type === "decimal" || field.type === "percentage") && <div><label className="block text-xs text-gray-500">Decimal places</label><InputText value={ui.precision} onChange={(e) => set({ precision: e.target.value })} className="w-full" inputMode="numeric" /></div>}
+        {(field.type === "decimal" || field.type === "percentage") && <div><label className="block text-xs text-gray-500">Decimal places</label><InputText value={ui.precision} onChange={(e) => set({ precision: e.target.value })} className="w-full" inputMode="numeric" placeholder={DEFAULT_PRECISION_OF[field.type]} /><small className="text-gray-500">Leave blank for {DEFAULT_PRECISION_OF[field.type]}.</small></div>}
         {field.type === "text" && <div><label className="block text-xs text-gray-500">Maximum length</label><InputText value={ui.maxLength} onChange={(e) => set({ maxLength: e.target.value })} className="w-full" inputMode="numeric" /></div>}
       </div>
       {numeric && (
@@ -113,6 +127,7 @@ const FieldSettings = ({ field, ui, onChange, price = "", priceError = "", onPri
           </table>
         )}
       </div>
+      </>}
     </div>
   );
 };
@@ -127,6 +142,7 @@ export const TestsTab = () => {
   const [tplDef, setTplDef] = useState(null);       // the pinned template version's structure
   const [error, setError] = useState("");
   const [preview, setPreview] = useState(false);
+  const [expandedFields, setExpandedFields] = useState(() => new Set());
   const [priceItem, setPriceItem] = useState(null);
   const [query, setQuery] = useState("");
   const [catFilter, setCatFilter] = useState("");
@@ -168,15 +184,16 @@ export const TestsTab = () => {
   const askRemove = useRemoveTests(load);
   const gone = removable(rows);
 
-  const openNew = () => { setError(""); setPreview(false); setForm({ isNew: true, priceMode: "existing", price: "", confirmZero: false, origPrice: null, code: "", name: "", description: "", container: "", collectionInstructions: "", processingMethod: "", turnaroundHours: "", categoryCode: "", hmsTestId: "", sampleTypeCodes: [], templateCode: "", templateVersion: null, ui: {}, prices: {}, minPct: "", active: false, version: null }); };
+  const toggleField = (code) => setExpandedFields((s) => { const next = new Set(s); if (next.has(code)) next.delete(code); else next.add(code); return next; });
+  const openNew = () => { setError(""); setPreview(false); setExpandedFields(new Set()); setForm({ isNew: true, priceMode: "existing", price: "", confirmZero: false, origPrice: null, code: "", name: "", description: "", container: "", collectionInstructions: "", processingMethod: "", turnaroundHours: "", categoryCode: "", hmsTestId: "", sampleTypeCodes: [], templateCode: "", templateVersion: null, ui: {}, prices: {}, minPct: "", active: false, version: null }); };
   const openEdit = (t) => {
-    setError(""); setPreview(false);
+    setError(""); setPreview(false); setExpandedFields(new Set());
     const cat = lists.catalogue.find((x) => x.id === t.hmsTestId);
     setForm({ isNew: false, priceMode: "existing", price: cat ? String(cat.price) : "", confirmZero: false, origPrice: cat ? cat.price : null, code: t.code, name: t.name, description: t.description || "", container: t.container || "", collectionInstructions: t.collectionInstructions || "", processingMethod: t.processingMethod || "", turnaroundHours: t.turnaroundHours ?? "", categoryCode: t.categoryCode || "", hmsTestId: t.hmsTestId, hmsTestName: t.hmsTestName, sampleTypeCodes: (t.sampleRequirements || []).map((r) => r.sampleTypeCode), templateCode: t.templateCode || "", templateVersion: t.templateVersion || null, ui: toUiFieldConfigs(t.fieldConfig), prices: toUiPrices(t.fieldPrices), minPct: toUiMinPercent(t.minPricePercent), active: !!t.active, version: t.version });
   };
   const patch = (p) => setForm((f) => ({ ...f, ...p }));
   // A different template means different fields: their settings AND prices start empty (a version change of the same template keeps both).
-  const pickTemplate = (code) => { const h = lists.templates.find((t) => t.code === code); patch({ templateCode: code, templateVersion: h ? h.version : null, ui: {}, prices: {} }); };
+  const pickTemplate = (code) => { const h = lists.templates.find((t) => t.code === code); setExpandedFields(new Set()); patch({ templateCode: code, templateVersion: h ? h.version : null, ui: {}, prices: {} }); };
   const setPrice = (code, text) => setForm((f) => ({ ...f, prices: { ...(f.prices || {}), [code]: text } }));
 
   const priceParsed = parsePrice(form?.price);
@@ -302,7 +319,14 @@ export const TestsTab = () => {
 
             {fields.length > 0 && (
               <div className="space-y-2">
-                <div className="flex items-center justify-between"><h4 className="font-semibold">Field settings for this test</h4><Button label={preview ? "Hide preview" : "Preview form"} icon="pi pi-eye" text onClick={() => setPreview((p) => !p)} /></div>
+                <div className="flex items-center justify-between">
+                  <h4 className="font-semibold">Field settings for this test</h4>
+                  <div className="flex items-center gap-2">
+                    <Button label={expandedFields.size === fields.length ? "Collapse all" : "Expand all"} text size="small" onClick={() => setExpandedFields(expandedFields.size === fields.length ? new Set() : new Set(fields.map((f) => f.code)))} data-testid="toggle-all-fields" />
+                    <Button label={preview ? "Hide preview" : "Preview form"} icon="pi pi-eye" text onClick={() => setPreview((p) => !p)} />
+                  </div>
+                </div>
+                <p className="text-xs text-gray-500" data-testid="fields-collapsed-hint">Each field starts collapsed below — defaults (like 2 decimal places) are used unless you open a field and change them.</p>
                 <div className="rounded border p-3 space-y-2" style={{ background: "#f0f9ff", borderColor: "#e2e8f0" }} data-testid="field-pricing-panel">
                   <div className="font-semibold text-sm">Pricing by field</div>
                   <p className="text-xs text-gray-600">Type a price in a field's <b>Price (PKR)</b> box and that field becomes orderable at registration: every priced field starts ticked, the receptionist can untick any of them, and the patient is billed for the ticked fields. A field with no price is not offered and the technician is not asked for it (0 = free but still offered). A test with no priced field is billed as a whole at its Hospital Setup price.</p>
@@ -323,7 +347,7 @@ export const TestsTab = () => {
                     </div>
                   ) : <div className="text-xs text-gray-500" data-testid="no-priced-fields">No field has a price yet: this test is billed as a whole.</div>}
                 </div>
-                {fields.map((f) => <FieldSettings key={f.code} field={f} ui={form.ui[f.code] || toUiFieldConfig({})} onChange={(u) => patch({ ui: { ...form.ui, [f.code]: u } })} price={(form.prices || {})[f.code] ?? ""} priceError={priceErrs[f.code] || ""} onPrice={(text) => setPrice(f.code, text)} />)}
+                {fields.map((f) => <FieldSettings key={f.code} field={f} ui={form.ui[f.code] || toUiFieldConfig({})} onChange={(u) => patch({ ui: { ...form.ui, [f.code]: u } })} price={(form.prices || {})[f.code] ?? ""} priceError={priceErrs[f.code] || ""} onPrice={(text) => setPrice(f.code, text)} expanded={expandedFields.has(f.code) || !!priceErrs[f.code]} onToggle={() => toggleField(f.code)} />)}
               </div>
             )}
             {preview && tplDef && <div><h4 className="font-semibold mb-2">Preview (what the technician will see)</h4><FormRenderer definition={tplDef} fieldConfig={builtConfig} /></div>}
