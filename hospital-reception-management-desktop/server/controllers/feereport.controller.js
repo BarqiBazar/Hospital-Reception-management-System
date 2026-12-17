@@ -92,6 +92,7 @@ const getFeeReport = async (req, res) => {
         totals: { ...r.totals, refunds: rf.amount, refundCount: rf.count, net: (Number(r.totals?.revenue) || 0) - rf.amount },
         byCategory: r.byCategory, byDesk: r.byDesk, byOpd: r.byOpd,
         byReceptionist: r.byReceptionist, byDoctor: [], byPaymentMethod: r.byPaymentMethod,
+        byUnionCouncil: r.byUnionCouncil || [],
         // Per-day [{ date, revenue, visits }] so the dashboard can plot a trend and re-bucket by week/month.
         series: r.series,
       });
@@ -133,6 +134,7 @@ const getFeeReport = async (req, res) => {
     const byReceptionist = {};
     const byDoctor = {};
     const byMethod = {};
+    const byUnionCouncil = {};
     let revenue = 0, cash = 0, digital = 0, program = 0, later = 0, outstanding = 0;
 
     // Desk type comes from the category CODE, which is always set correctly (general/emergency/
@@ -167,6 +169,7 @@ const getFeeReport = async (req, res) => {
         amount, method, programAmt, collected, due);
       if (t.doctor?.id) bump(byDoctor, t.doctor.id, t.doctor?.name || "Doctor", amount, method, programAmt, collected, due);
       bump(byMethod, method, method, amount, method, programAmt, collected, due);
+      bump(byUnionCouncil, t.patient_union_council || "none", t.patient_union_council || "Not linked", amount, method, programAmt, collected, due);
     }
 
     // Balances received in the window, filtered by who RECEIVED them (and the visit's OPD).
@@ -231,6 +234,7 @@ const getFeeReport = async (req, res) => {
       byReceptionist: sortDesc(byReceptionist),
       byDoctor: sortDesc(byDoctor),
       byPaymentMethod: sortDesc(byMethod),
+      byUnionCouncil: Object.values(byUnionCouncil).sort((a, b) => b.count - a.count),
       series,
     });
   } catch (err) {

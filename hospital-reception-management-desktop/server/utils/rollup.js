@@ -35,7 +35,9 @@ const rid = (adminId, date) => `rollup:${adminId}:${date}`;
 //   3 → per-row cash/program split now comes from fee.programme / fee.collected instead of being
 //       inferred from the payment method. Days rolled up under v2 put a mixed bill's WHOLE amount in
 //       one bucket, overstating a receptionist's expected cash — so every cached day must rebuild.
-const ROLLUP_VERSION = 3;
+//   4 → added `byUnionCouncil` (patient visits grouped by the Union Council snapshotted on the
+//       transaction), for the Home dashboard's "Patient Visits by Union Council" chart.
+const ROLLUP_VERSION = 4;
 
 // bump a {key -> {key,name,count,total,cash,digital,program,paidCash}} aggregate map.
 // `cash` is the cash-method BILLED total; `paidCash` is what was actually taken at the desk — they
@@ -87,7 +89,7 @@ async function buildDay(adminId, date, attempt = 0) {
     .filter((t) => t && t.category && t.status !== "delete" && t.status !== "void")
     .filter((t) => { const ms = new Date(t.createdAt || 0).getTime(); return ms >= start && ms <= end; });
 
-  const byCategory = {}, byDesk = {}, byOpd = {}, byReceptionist = {}, byMethod = {};
+  const byCategory = {}, byDesk = {}, byOpd = {}, byReceptionist = {}, byMethod = {}, byUnionCouncil = {};
   let revenue = 0, cash = 0, digital = 0, program = 0, later = 0, outstanding = 0;
   // Emergency P-level × outcome matrix (for the Daily Progress Report).
   const emergency = { total: 0, byLevel: {} };
@@ -117,6 +119,10 @@ async function buildDay(adminId, date, attempt = 0) {
     bump(byOpd, t.opd?.id || "none", t.opd?.name || "Unassigned", amount, method, paidCash, programAmt, collected, due);
     bump(byReceptionist, t.createdByUser?._id || t.createdBy || "unknown", t.createdByUser?.name || "Unknown", amount, method, paidCash, programAmt, collected, due);
     bump(byMethod, method, method, amount, method, paidCash, programAmt, collected, due);
+    // Patient turnout by Union Council — "none" for a patient with no UC linked (walk-in, or
+    // registered before the Tehsil/UC feature existed), shown as its own visible bucket rather than
+    // silently dropped, so the chart also reflects how much of the patient base is still unlinked.
+    bump(byUnionCouncil, t.patient_union_council || "none", t.patient_union_council || "Not linked", amount, method, paidCash, programAmt, collected, due);
 
     if (deskCode === "emergency") {
       emergency.total += 1;
@@ -143,7 +149,7 @@ async function buildDay(adminId, date, attempt = 0) {
   const doc = {
     _id: rid(adminId, date), type: "rollup", adminId, date, version: ROLLUP_VERSION,
     totals: { revenue, cash, digital, program, visits: txns.length, later, outstanding },
-    byCategory, byDesk, byOpd, byReceptionist, byMethod, emergency,
+    byCategory, byDesk, byOpd, byReceptionist, byMethod, byUnionCouncil, emergency,
     builtAt: new Date().toISOString(),
   };
   // Something was written for this day while it was being read: read it again rather than cache stale money.
@@ -207,7 +213,7 @@ const eachDay = (startDate, endDate) => {
 async function getRange(adminId, startDate, endDate) {
   const days = eachDay(startDate, endDate);
   const totals = { revenue: 0, cash: 0, digital: 0, program: 0, visits: 0, later: 0, outstanding: 0 };
-  const byCategory = {}, byDesk = {}, byOpd = {}, byReceptionist = {}, byMethod = {};
+  const byCategory = {}, byDesk = {}, byOpd = {}, byReceptionist = {}, byMethod = {}, byUnionCouncil = {};
   const emergency = { total: 0, byLevel: {} };
   const series = [];
 
@@ -230,6 +236,7 @@ async function getRange(adminId, startDate, endDate) {
     totals.later += num(r.totals.later); totals.outstanding += num(r.totals.outstanding);
     mergeMap(byCategory, r.byCategory); mergeMap(byDesk, r.byDesk); mergeMap(byOpd, r.byOpd);
     mergeMap(byReceptionist, r.byReceptionist); mergeMap(byMethod, r.byMethod);
+    mergeMap(byUnionCouncil, r.byUnionCouncil);
     if (r.emergency) {
       emergency.total += num(r.emergency.total);
       for (const l of Object.keys(r.emergency.byLevel || {})) {
@@ -247,6 +254,8 @@ async function getRange(adminId, startDate, endDate) {
     totals,
     byCategory: sortDesc(byCategory), byDesk: sortDesc(byDesk), byOpd: sortDesc(byOpd),
     byReceptionist: sortDesc(byReceptionist), byPaymentMethod: sortDesc(byMethod),
+    // Sorted by VISIT COUNT, not total revenue — this breakdown answers "how many patients", not "how much money".
+    byUnionCouncil: Object.values(byUnionCouncil).sort((a, b) => b.count - a.count),
     emergency, series,
   };
 }

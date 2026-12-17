@@ -1120,7 +1120,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className={label}>Email <span className="text-gray-400 font-normal">(optional - the lab report link is sent here)</span></label>
+                <label className={label}>Email <span className="text-gray-400 font-normal">(optional - the report is accessed via the QR code on the printed receipt, not emailed)</span></label>
                 <InputText value={form.email || ""} onChange={(e) => set({ email: e.target.value })} type="email" inputMode="email" maxLength={120} placeholder="name@example.com" className="w-full"
                   style={{ ...bigInput, ...(!emailOk ? { borderColor: "#ef4444" } : {}) }} />
                 {!emailOk ? <small className="text-red-500">Enter a valid email address, or leave it empty</small> : null}

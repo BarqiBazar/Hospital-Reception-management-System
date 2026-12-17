@@ -211,6 +211,10 @@ export const TestsTab = () => {
       const priceErrs = validateFieldPrices(fields, form.prices);
       if (Object.keys(priceErrs).length) { const code = Object.keys(priceErrs)[0]; const f = fields.find((x) => x.code === code); setError(`Price of ${f ? f.label || f.code : code}: ${priceErrs[code]}`); return; }
       if (pricing.minError) { setError(pricing.minError); return; }
+      // Checked here, before anything is written: the backend requires a category too, but only after the
+      // billable-test/price-list entry below is already created, which left an orphaned priced entry with no
+      // test behind it whenever this was missing.
+      if (!form.categoryCode) { setError("Choose a category."); return; }
       let hmsTestId = form.hmsTestId;
       if (addingToSetup) {
         if (!form.name.trim()) { setError("Enter the test name."); return; }
@@ -305,7 +309,7 @@ export const TestsTab = () => {
                 <div className="text-xs text-gray-500 mt-1">Or price the fields below: then the test price becomes their sum.</div>
               </div>
               )}
-              <div><label className="block text-sm font-medium mb-1">Category</label><Dropdown value={form.categoryCode} options={catOptions} onChange={(e) => patch({ categoryCode: e.value })} placeholder="Choose" className="w-full" /></div>
+              <div><label className="block text-sm font-medium mb-1">Category *</label><Dropdown value={form.categoryCode} options={catOptions} onChange={(e) => patch({ categoryCode: e.value })} placeholder="Choose" className="w-full" /></div>
               <div className="md:col-span-3"><label className="block text-sm font-medium mb-1">Description (optional)</label><InputText value={form.description} onChange={(e) => patch({ description: e.target.value })} className="w-full" /></div>
               <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Required sample container (optional)</label><InputText value={form.container} onChange={(e) => patch({ container: e.target.value })} className="w-full" maxLength={200} /></div>
               <div><label className="block text-sm font-medium mb-1">Turnaround time (hours)</label><InputText value={form.turnaroundHours} onChange={(e) => patch({ turnaroundHours: e.target.value })} className="w-full" inputMode="numeric" /></div>

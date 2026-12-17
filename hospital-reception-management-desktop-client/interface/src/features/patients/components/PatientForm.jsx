@@ -173,7 +173,7 @@ export const PatientForm = ({
           </div>
           <div className="flex flex-col gap-2">
             <label htmlFor="newPatientEmail" className="font-semibold">
-              Email <span className="text-xs font-normal text-gray-500">(optional - the laboratory report link is sent here)</span>
+              Email <span className="text-xs font-normal text-gray-500">(optional - the report is accessed via the QR code on the printed receipt, not emailed)</span>
             </label>
             <InputText
               id="newPatientEmail"

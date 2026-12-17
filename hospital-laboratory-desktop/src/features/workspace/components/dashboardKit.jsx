@@ -91,6 +91,25 @@ export const barOptsH = {
   scales: { x: { beginAtZero: true, ticks: { callback: (v) => compact(v) }, grid: { color: "#eef2f7" } }, y: { grid: { display: false } } },
 };
 
+/** Horizontal bar plotting a plain COUNT (e.g. patient visits), not money — for breakdowns that answer
+ * "how many", not "how much". */
+export const barDataHCount = (rows) => ({
+  labels: rows.map((r) => r.name),
+  datasets: [{
+    data: rows.map((r) => r.count ?? 0),
+    borderRadius: 6, maxBarThickness: 30, minBarLength: 3,
+    backgroundColor: rows.map((_, i) => PALETTE[i % PALETTE.length]),
+  }],
+});
+export const barOptsHCount = {
+  indexAxis: "y", maintainAspectRatio: false,
+  plugins: {
+    legend: { display: false },
+    tooltip: { callbacks: { label: (c) => ` ${c.raw} visit${c.raw === 1 ? "" : "s"}` } },
+  },
+  scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: "#eef2f7" } }, y: { grid: { display: false } } },
+};
+
 /** Trend line (e.g. revenue over the last N days) with a soft fill. */
 export const lineData = (labels, values, color = "#2563eb") => ({
   labels,

@@ -13,7 +13,7 @@ import { useLiveRefresh } from "@/hooks/useLiveRefresh";
 import { BrandedLoader } from "@/components";
 import {
   pkr, compact, toISODate, tint, Tile, SectionHeader, barDataH, barOptsH,
-  lineData, lineOpts, doughnutData, doughnutOpts, LegendRow,
+  barDataHCount, barOptsHCount, lineData, lineOpts, doughnutData, doughnutOpts, LegendRow,
 } from "./dashboardKit";
 
 const fmtTime = (iso) => { if (!iso) return "—"; try { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); } catch { return "—"; } };
@@ -82,6 +82,9 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
   // Desk breakdown from the fee report's category-code grouping (accurate for every desk type,
   // including Laboratory — the staff-overview byOpd could mis-attribute lab to General).
   const byDesk = day?.byDesk || [];
+  // Patient turnout by Union Council — "Not linked" (no UC on the patient's record) is kept visible
+  // rather than filtered out, so the chart also shows adoption of the Tehsil/UC feature over time.
+  const byUnionCouncil = day?.byUnionCouncil || [];
   const avg = money.visits ? money.revenue / money.visits : 0;
 
   // Super-Admin extras: staff collections + role distribution.
@@ -227,6 +230,29 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
                   <Column field="name" header="OPD Desk" />
                   <Column field="count" header="Visits" style={{ width: "5rem" }} />
                   <Column header="Total" body={(r) => <span className="font-semibold">{pkr(r.total)}</span>} />
+                </DataTable>
+              </div>
+            </div>
+          </div>
+
+          {/* Row 2.5 — Patient turnout by Union Council: how many patients visited from each UC (a
+              COUNT breakdown, unlike the money-based charts above/below it) + a small table alongside. */}
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
+            <div className="card p-4 xl:col-span-2 flex flex-col">
+              <SectionHeader icon="pi pi-map-marker" title="Patient Visits by Union Council"
+                hint={byUnionCouncil.length ? `${byUnionCouncil.reduce((s, r) => s + (r.count || 0), 0)} visits` : ""} />
+              <div className="flex-1 flex items-center" style={{ minHeight: 240 }}>
+                {byUnionCouncil.length
+                  ? <div style={{ height: Math.max(220, byUnionCouncil.length * 46), width: "100%" }}><Chart type="bar" data={barDataHCount(byUnionCouncil)} options={barOptsHCount} style={{ height: "100%" }} /></div>
+                  : <div className="w-full text-center text-gray-400 text-sm">No visits for this day.</div>}
+              </div>
+            </div>
+            <div className="card p-4 xl:col-span-1 flex flex-col">
+              <SectionHeader icon="pi pi-list" title="Union Council Breakdown" hint={byUnionCouncil.length ? `${byUnionCouncil.length} UCs` : ""} />
+              <div className="flex-1">
+                <DataTable value={byUnionCouncil} size="small" stripedRows emptyMessage="No visits for this day">
+                  <Column field="name" header="Union Council" />
+                  <Column field="count" header="Visits" style={{ width: "5rem" }} />
                 </DataTable>
               </div>
             </div>

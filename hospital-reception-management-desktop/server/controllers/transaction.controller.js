@@ -219,6 +219,7 @@ const createTransaction = async (req, res) => {
       patient_name: "Walk-in", patient_phone: "", patient_ref: "", patient_cnic: "",
       patient_father: "", patient_age: null, patient_gender: "",
       patient_type: "", patient_card: "", patient_card_holder: "", patient_card_relation: "", patient_district: "",
+      patient_tehsil: "", patient_union_council: "",
     };
     let patientDoc = null;
     if (patient_id && patient_id !== "walk-in") {
@@ -245,6 +246,10 @@ const createTransaction = async (req, res) => {
         patient_card_holder: p?.cardHolderName || "",
         patient_card_relation: p?.cardHolderRelation || "",
         patient_district: p?.location?.district || "",
+        // Snapshotted at visit time (like district above) so a dashboard breakdown by Tehsil/UC is
+        // never recomputed from the patient's CURRENT location, which can change after the visit.
+        patient_tehsil: p?.location?.tehsil || "",
+        patient_union_council: p?.location?.unionCouncil || "",
       };
     }
 

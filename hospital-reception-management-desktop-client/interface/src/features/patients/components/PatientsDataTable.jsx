@@ -159,7 +159,7 @@ export const PatientsDataTable = () => {
     >
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead>
-          <tr>{["#", "Patient ID", "Name", "Father/Husband", "Age/Sex", "Category", "District", "Phone", "Registered"].map((h) => {
+          <tr>{["#", "Patient ID", "Name", "Father/Husband", "Age/Sex", "Category", "District", "Tehsil / UC", "Phone", "Registered"].map((h) => {
             const st = sheetStyles(false);
             return <th key={h} style={st.th}>{h}</th>;
           })}</tr>
@@ -176,6 +176,7 @@ export const PatientsDataTable = () => {
                 <td style={st.td}>{[p.age != null ? p.age : "", p.gender ? p.gender[0].toUpperCase() : ""].filter((x) => x !== "").join(" / ")}</td>
                 <td style={st.td}>{p.patientType || ""}</td>
                 <td style={st.td}>{p.location?.district || ""}</td>
+                <td style={st.td}>{[p.location?.tehsil, p.location?.unionCouncil].filter(Boolean).join(" / ")}</td>
                 <td style={st.td}>{p.phone || ""}</td>
                 <td style={st.td}>{p.createdAt ? new Date(p.createdAt).toLocaleDateString("en-PK") : ""}</td>
               </tr>
@@ -243,6 +244,7 @@ export const PatientsDataTable = () => {
           <Column header="Age / Sex" body={(p) => [p.age != null ? p.age : "", p.gender ? p.gender[0].toUpperCase() : ""].filter((x) => x !== "").join(" / ") || "—"} />
           <Column field="patientType" header="Category" body={(p) => p.patientType || "—"} />
           <Column header="District" body={(p) => p.location?.district || "—"} />
+          <Column header="Tehsil / UC" body={(p) => [p.location?.tehsil, p.location?.unionCouncil].filter(Boolean).join(" / ") || "—"} />
           <Column field="phone" header="Phone" body={(p) => p.phone || "—"} />
           <Column header="Registered" body={(p) => p.createdAt ? new Date(p.createdAt).toLocaleDateString("en-PK", { day: "2-digit", month: "short", year: "numeric" }) : "—"} />
           <Column header="Actions" body={(rowData) => (
