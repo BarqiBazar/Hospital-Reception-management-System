@@ -71,7 +71,7 @@ const isValidPkPhone = (p) => /^03\d{2}-?\d{7}$/.test((p || "").trim());
 const emptyForm = {
   name: "", father: "", cnic: "", gender: "", age: null, dob: null, phone: "", email: "", district: "Bagh",
   // Tehsil/Union Council the patient is linked with (optional — System Config -> Hospital Identity).
-  tehsilId: null, tehsil: "", ucId: null, unionCouncil: "",
+  tehsilId: null, tehsil: "", ucId: null, unionCouncil: "", village: "",
   patientType: "", cardNumber: "", cardHolderName: "", cardHolderRelation: "",
   // Government-employee card extras: which department employs the card holder, and their designation.
   employerDepartment: "", employeeDesignation: "",
@@ -536,6 +536,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       district: p.location?.district || "",
       tehsilId: p.location?.tehsilId || null, tehsil: p.location?.tehsil || "",
       ucId: p.location?.ucId || null, unionCouncil: p.location?.unionCouncil || "",
+      village: p.location?.village || "",
       // Auto-select the category the patient was last registered under — but only if it is still a
       // configured one (a retired category, e.g. the old "Free", falls back to the default; the retired
       // "Service Card" resolves to "Government Employee", which now carries the service card).
@@ -616,7 +617,7 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
       cnic: form.cnic.trim(),
       gender: form.gender, age, dob,
       location: (form.district || form.tehsilId)
-        ? { district: form.district, tehsilId: form.tehsilId || null, tehsil: form.tehsil || "", ucId: form.ucId || null, unionCouncil: form.unionCouncil || "", village: "" }
+        ? { district: form.district, tehsilId: form.tehsilId || null, tehsil: form.tehsil || "", ucId: form.ucId || null, unionCouncil: form.unionCouncil || "", village: form.village.trim() }
         : (existing?.location || null),
       patientType: form.patientType, cardNumber: needsCard ? form.cardNumber.trim() : "",
       cardHolderName: needsCard ? form.cardHolderName.trim() : "",
@@ -1161,6 +1162,11 @@ export const ReceptionRegistration = ({ deskType = "general" }) => {
                   )}
                 </div>
               )}
+
+              <div className="flex flex-col gap-1.5">
+                <label className={label}>Village <span className="text-gray-400 font-normal">(optional)</span></label>
+                <InputText value={form.village} onChange={(e) => set({ village: e.target.value })} placeholder="Village name" className="w-full" style={bigInput} />
+              </div>
 
               {/* D.O.B mode needs room for a calendar + the calculated-age badge side by side (fPair); plain
                   Age mode is just one number field, so it keeps the single-cell width every other

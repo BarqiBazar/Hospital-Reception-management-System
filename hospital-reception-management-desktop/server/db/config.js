@@ -266,9 +266,10 @@ syncDatabase(dbExpenses, "expenses");
 syncDatabase(dbExpenseCategories, "expensecategories");
 syncDatabase(dbProducts, "products");
 syncDatabase(dbStock, "stock");
-syncDatabase(dbStockHistory, "stockHistory");
+// Remote name is snake_case, unlike the local one: CouchDB rejects a database name with capital letters.
+syncDatabase(dbStockHistory, "stock_history");
 syncDatabase(dbRefund, "refund");
-syncDatabase(dbRefundRef, "refundRef");
+syncDatabase(dbRefundRef, "refund_ref");
 syncDatabase(dbDoctors, "doctor")
 syncDatabase(dbOpds, "opds");
 syncDatabase(dbVisitCategories, "visitcategories");

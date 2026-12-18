@@ -9,6 +9,7 @@ import { ReportTab } from "./config/ReportTab";
 import { PortalTab } from "./config/PortalTab";
 import { ReportDesignsPanel } from "./config/ReportDesignsPanel";
 import { PriceListTab } from "./config/PriceListTab";
+import { DefaultsBanner } from "./config/DefaultsBanner";
 import { LabTabs } from "./LabPage";
 import { LabCatalogueTree } from "./LabCatalogueTree";
 
@@ -40,6 +41,8 @@ const SECTIONS = [
  */
 export const LabConfiguration = ({ embedded = false }) => {
   const [tab, setTab] = useState("tests");
+  // Bumped after "Apply defaults" so the open tab remounts and shows the newly-added data straight away.
+  const [refreshToken, setRefreshToken] = useState(0);
   return (
     <div className={embedded ? "space-y-3" : "p-4 space-y-3"}>
       {/* Inside Hospital Configuration the card header already names the section, so only the hint is repeated. */}
@@ -49,8 +52,9 @@ export const LabConfiguration = ({ embedded = false }) => {
           <p className="text-sm text-gray-500">Set up categories, sample types, rejection reasons, result templates and tests. Suggested order: categories, sample types, rejection reasons, templates, then tests.</p>
         </div>
       )}
+      <DefaultsBanner onApplied={() => setRefreshToken((n) => n + 1)} />
       <LabTabs label="Laboratory configuration sections" testId="lab-config-tabs" tabs={SECTIONS} value={tab} onChange={setTab} />
-      <div data-testid={`lab-config-${tab}`}>
+      <div data-testid={`lab-config-${tab}`} key={refreshToken}>
         {tab === "tests" && <TestsTab />}
         {tab === "prices" && <PriceListTab refreshKey={tab} />}
         {tab === "categories" && <CategoriesTab />}

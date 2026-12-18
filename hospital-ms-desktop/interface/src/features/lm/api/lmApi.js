@@ -150,6 +150,10 @@ export const lmApi = {
         addCatalogueItem: async (name, price, confirmZero = false) => (await apiClient.post("lms/config/catalogue", { name, price, confirmZero })).data.item,
         removeCatalogueItem: async (id) => (await apiClient.delete(`lms/config/catalogue/${enc(id)}`)).data.removed,
         deleteTest: async (code) => (await apiClient.delete(`lms/config/tests/${enc(code)}`)).data.removed,
+        /** The default laboratory package (categories, sample types, templates, tests, priced catalogue): what's missing vs. installed. */
+        defaultsStatus: async () => (await apiClient.get("lms/config/defaults")).data,
+        /** Adds whatever the default package has that this hospital is missing. Never changes or removes anything that already exists. */
+        applyDefaults: async (dryRun = false) => (await apiClient.post("lms/config/defaults/apply", { dryRun })).data,
     },
 
     // ---- Super Admin: backup monitoring and control ----

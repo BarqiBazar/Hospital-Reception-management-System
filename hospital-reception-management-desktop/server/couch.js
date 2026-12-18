@@ -14,7 +14,7 @@ const baseDatabases = [
     // transaction/appointment/reports controllers; they are removed when those are rewritten (Phase 4/5).
     'products',
     'stock',
-    'stockHistory',
+    'stock_history',
     'patients',
     'patients_id',
     'transactions',
@@ -23,7 +23,7 @@ const baseDatabases = [
     'expenses',
     'expensecategories',
     'refund',
-    'refundRef',
+    'refund_ref',
     'doctor',
     // Government-hospital configuration DBs (Phase 3): departments, billing categories, lab test catalog.
     'opds',

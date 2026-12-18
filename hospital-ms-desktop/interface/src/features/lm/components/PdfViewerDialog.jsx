@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "primereact/button";
 import { Dialog } from "primereact/dialog";
 
@@ -9,11 +9,20 @@ import { Dialog } from "primereact/dialog";
  * `blob:` URL, so the old "open in a new tab" and print-js paths could not work inside the app: "View" fell back to a file download and
  * "Print" did nothing. The PDF is shown here in a frame instead (the policy allows `blob:` frames only), and printing prints that frame.
  *
+ * The blob URL is created AND revoked inside the same effect (not split between a `useMemo` and a separate cleanup effect): creating
+ * one is a side effect, not a pure computation, and only this shape stays correct if the effect ever runs twice for the same `blob` —
+ * which the earlier `useMemo`-for-the-url version got wrong, leaving the iframe pointed at an already-revoked URL (a blank/broken preview).
+ *
  * props: blob (PDF Blob), filename, title, autoPrint (print as soon as the PDF has loaded), onDownload(), onHide()
  */
 export const PdfViewerDialog = ({ blob, filename, title = "Laboratory report", autoPrint = false, onDownload, onHide }) => {
-  const url = useMemo(() => (blob ? URL.createObjectURL(new Blob([blob], { type: "application/pdf" })) : null), [blob]);
-  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    if (!blob) { setUrl(null); return undefined; }
+    const next = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [blob]);
   const frame = useRef(null);
   const [loaded, setLoaded] = useState(false);
   const [note, setNote] = useState("");

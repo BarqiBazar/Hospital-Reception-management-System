@@ -119,7 +119,7 @@ test("REPLICATION: the laboratory records (labtests), their report PDFs (labfile
   assert.ok(active.includes("labconfig"), "labconfig (tests, categories, templates: no patient data) must be synchronised");
   assert.ok(/^syncDatabase\(dbLabTests/m.test(src));
   const expected = ["staff", "admin", "appointments", "patients", "patients_id", "settings", "transactions", "expenses", "expensecategories",
-    "products", "stock", "stockHistory", "refund", "refundRef", "doctor", "opds", "visitcategories", "procedures", "locations", "closings", "ledger", "claims", "rollups", "audit", "labconfig", "labtests", "labfiles"];
+    "products", "stock", "stock_history", "refund", "refund_ref", "doctor", "opds", "visitcategories", "procedures", "locations", "closings", "ledger", "claims", "rollups", "audit", "labconfig", "labtests", "labfiles"];
   assert.deepEqual([...active].sort(), [...expected].sort(), "the 24 previously synced databases plus the shared laboratory configuration, the laboratory records and the report PDFs");
 });
 
