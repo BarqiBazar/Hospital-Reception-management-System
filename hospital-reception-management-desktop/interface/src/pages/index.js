@@ -28,6 +28,7 @@ import StaffOverviewPage from "./staff-overview";
 import SystemPage from "./system";
 import CollectionsPage from "./collections";
 import ConfigurationPage from "./configuration";
+import AmbulancePage from "./ambulance";
 
 
 export {
@@ -61,4 +62,5 @@ export {
     SystemPage,
     CollectionsPage,
     ConfigurationPage,
+    AmbulancePage,
 }

@@ -119,8 +119,8 @@ test("REPLICATION: the laboratory records (labtests), their report PDFs (labfile
   assert.ok(active.includes("labconfig"), "labconfig (tests, categories, templates: no patient data) must be synchronised");
   assert.ok(/^syncDatabase\(dbLabTests/m.test(src));
   const expected = ["staff", "admin", "appointments", "patients", "patients_id", "settings", "transactions", "expenses", "expensecategories",
-    "products", "stock", "stock_history", "refund", "refund_ref", "doctor", "opds", "visitcategories", "procedures", "locations", "closings", "ledger", "claims", "rollups", "audit", "labconfig", "labtests", "labfiles"];
-  assert.deepEqual([...active].sort(), [...expected].sort(), "the 24 previously synced databases plus the shared laboratory configuration, the laboratory records and the report PDFs");
+    "products", "stock", "stock_history", "refund", "refund_ref", "doctor", "opds", "visitcategories", "procedures", "locations", "closings", "ledger", "claims", "rollups", "audit", "labconfig", "labtests", "labfiles", "ambulance"];
+  assert.deepEqual([...active].sort(), [...expected].sort(), "the 24 previously synced databases plus the shared laboratory configuration, the laboratory records, the report PDFs and the ambulance module");
 });
 
 test("temp databases used by these tests are cleaned up", async () => {

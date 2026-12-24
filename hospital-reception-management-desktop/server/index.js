@@ -194,6 +194,8 @@ const routes = [
   './routes/public.routes',
   // Laboratory Module (LM) (everything under /lms); permission-guarded in server/lm
   './routes/lm.routes',
+  // Ambulance module: fleet, drivers, dispatch tokens
+  './routes/ambulance.routes',
 ];
 
 routes.forEach(route => app.use('/', requireFromBase(route)));

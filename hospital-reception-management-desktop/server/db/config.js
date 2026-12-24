@@ -185,6 +185,9 @@ const dbClaims = openLocal("claims");
 // Precomputed DAILY ROLLUP summaries (one doc per day per hospital) — the materialized aggregates that
 // let reports/dashboards read O(days) instead of scanning O(transactions). Invalidated on each write.
 const dbRollups = openLocal("rollups");
+// Ambulance module: vehicles, drivers and trips (the dispatch token), one db for all three — see
+// designDocs/ambulance.design.js for how they share it.
+const dbAmbulance = openLocal("ambulance");
 
 
 /**
@@ -287,6 +290,7 @@ syncDatabase(dbLedger, "ledger");
 syncDatabase(dbClaims, "claims");
 syncDatabase(dbRollups, "rollups");
 syncDatabase(dbAudit, "audit");
+syncDatabase(dbAmbulance, "ambulance");
 if (SYNC_ENABLED && syncSettings.mode !== "live") syncScheduler.start();
 
 
@@ -340,4 +344,5 @@ module.exports = {
   dbClaims,
   dbRollups,
   dbAudit,
+  dbAmbulance,
 }
