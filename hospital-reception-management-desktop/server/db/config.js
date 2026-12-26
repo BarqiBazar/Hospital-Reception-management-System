@@ -188,6 +188,9 @@ const dbRollups = openLocal("rollups");
 // Ambulance module: vehicles, drivers and trips (the dispatch token), one db for all three — see
 // designDocs/ambulance.design.js for how they share it.
 const dbAmbulance = openLocal("ambulance");
+// Pharmacy module: categories, medicines, suppliers, stock batches (more types added in later
+// phases) — one db for all of them, same shape as dbAmbulance. See designDocs/pharmacy.design.js.
+const dbPharmacy = openLocal("pharmacy");
 
 
 /**
@@ -291,6 +294,7 @@ syncDatabase(dbClaims, "claims");
 syncDatabase(dbRollups, "rollups");
 syncDatabase(dbAudit, "audit");
 syncDatabase(dbAmbulance, "ambulance");
+syncDatabase(dbPharmacy, "pharmacy");
 if (SYNC_ENABLED && syncSettings.mode !== "live") syncScheduler.start();
 
 
@@ -345,4 +349,5 @@ module.exports = {
   dbRollups,
   dbAudit,
   dbAmbulance,
+  dbPharmacy,
 }

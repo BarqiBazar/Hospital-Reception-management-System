@@ -17,6 +17,7 @@ const ROLE_LABELS = {
   accountant: "Accountant",
   receptionist: "Receptionist",
   lab_technician: "Laboratory Technician",
+  pharmacist: "Pharmacist",
 };
 
 export default function Navbar() {
@@ -220,6 +221,10 @@ export default function Navbar() {
       if (hasPermission("financialreports", "view")) items.push(nav("Departments", "pi pi-building", "/department-reports"));
       if (hasPermission("transactions", "view")) items.push(nav("Transactions", "pi pi-money-bill", "/transactions"));
       if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
+      if (hasPermission("ambulance", "view")) items.push(nav("Ambulance", "pi pi-car", "/ambulance"));
+      if (hasAnyPerm("pharmacycatalog", ["view", "manage"]) || hasAnyPerm("pharmacydispense", ["view", "create"])) {
+        items.push(nav("Pharmacy", "pi pi-box", "/pharmacy"));
+      }
       return items.filter(Boolean);
     }
 
@@ -251,6 +256,10 @@ export default function Navbar() {
     if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
     if (isReception) items.push(nav("Day List", "pi pi-list", "/patient-list"));
     if (isReception) items.push(nav("My Ledger", "pi pi-wallet", "/my-ledger"));
+    if (hasPermission("ambulance", "view")) items.push(nav("Ambulance", "pi pi-car", "/ambulance"));
+    if (hasAnyPerm("pharmacycatalog", ["view", "manage"]) || hasAnyPerm("pharmacydispense", ["view", "create"])) {
+      items.push(nav("Pharmacy", "pi pi-box", "/pharmacy"));
+    }
 
     const reports = [
       hasPermission("financialreports", "view") && nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"),

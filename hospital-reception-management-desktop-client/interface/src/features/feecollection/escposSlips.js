@@ -1,5 +1,4 @@
 import { Escpos, COLS, CHAR_W, LINE_H, ascii, wrap } from "@/utils/escpos";
-import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { testLabel } from "@/utils/testLabel";
 import { tokenReferralLines } from "@/features/lm/utils/referredBy";
 import { DOONKHAV_NAME, DOONKHAV_PHONE } from "@/components/common/SlipBrandFooter";
@@ -325,9 +324,7 @@ export const erSheetEscpos = (t, settings, options) => {
   return footer(p, settings).build();
 };
 
-const money = (n) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
-
-/** LABORATORY RECEIPT — ordered tests with the price charged for each, and the payment summary. No laboratory status, no results. */
+/** LABORATORY RECEIPT — ordered tests by name only, no price and no payment summary. No laboratory status, no results. */
 export const labReceiptEscpos = (t, settings, options) => {
   const opts = { ...LAYOUT, ...(options || {}) };
   const p = new Escpos();
@@ -355,23 +352,10 @@ export const labReceiptEscpos = (t, settings, options) => {
   } else {
     tests.forEach((x, i) => {
       const num = `${i + 1}.`.padEnd(4, " ");
-      const price = money(x?.price);
-      const parts = wrap(testLabel(x), COLS - 4 - price.length - 1);
-      p.text(num + (parts[0] || "").padEnd(COLS - 4 - price.length) + price);
+      const parts = wrap(testLabel(x), COLS - 4);
+      p.text(num + (parts[0] || ""));
       parts.slice(1).forEach((l) => p.text("    " + l));
     });
-    const pay = paymentSummary(t);
-    if (pay) {
-      p.ruleOnce("-");
-      const kv = (k, v) => p.text(`${k}`.padEnd(Math.max(1, COLS - v.length)) + v);
-      kv("Total charges (PKR)", money(pay.totalCharges)); kv("Discount", money(pay.discount));
-      p.bold(true); kv("Net payable", money(pay.netPayable)); p.bold(false);
-      if (pay.coveredByProgramme > 0) kv("Covered by Health Card", money(pay.coveredByProgramme));
-      kv("Amount paid", money(pay.amountPaid));
-      p.bold(true); kv("Remaining balance", money(pay.outstanding)); p.bold(false);
-      kv("Payment status", ascii(PAYMENT_LABELS[pay.status] || pay.status).toUpperCase());
-      if (pay.receivedBy) p.text(`Received by: ${ascii(pay.receivedBy)}`);
-    }
   }
 
   p.center().font(1).text("results collected at the laboratory").font(0).left();

@@ -47,6 +47,7 @@ import {
   CollectionsPage,
   ConfigurationPage,
   AmbulancePage,
+  PharmacyPage,
 } from "./pages/index.js";
 import Layout from "./Layout.jsx";
 import CreateExpenseCategoryPage from "./pages/expensecategories/create.jsx";
@@ -159,6 +160,69 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/ambulance">
                 <AmbulancePage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Bare "/pharmacy" is the single nav link other roles (Super Admin, Accountant, a
+            // receptionist with the permission) get; the Pharmacist's own navbar links straight to
+            // each /pharmacy/<section> below (see components/Navbar.jsx).
+            path: "/pharmacy",
+            element: <Navigate to="/pharmacy/dashboard" replace />,
+          },
+          {
+            path: "/pharmacy/dashboard",
+            element: (
+              <AuthLayout path="/pharmacy/dashboard">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/dispense",
+            element: (
+              <AuthLayout path="/pharmacy/dispense">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/stock",
+            element: (
+              <AuthLayout path="/pharmacy/stock">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/medicines",
+            element: (
+              <AuthLayout path="/pharmacy/medicines">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/suppliers",
+            element: (
+              <AuthLayout path="/pharmacy/suppliers">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/categories",
+            element: (
+              <AuthLayout path="/pharmacy/categories">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/reports",
+            element: (
+              <AuthLayout path="/pharmacy/reports">
+                <PharmacyPage />
               </AuthLayout>
             ),
           },

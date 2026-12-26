@@ -196,6 +196,9 @@ const routes = [
   './routes/lm.routes',
   // Ambulance module: fleet, drivers, dispatch tokens
   './routes/ambulance.routes',
+  // Pharmacy module: catalogue (medicines/suppliers), stock, dispense/sell counter; permission-guarded
+  // in server/pharmacy/authorization
+  './routes/pharmacy.routes',
 ];
 
 routes.forEach(route => app.use('/', requireFromBase(route)));

@@ -46,6 +46,8 @@ import {
   SystemPage,
   CollectionsPage,
   ConfigurationPage,
+  AmbulancePage,
+  PharmacyPage,
 } from "./pages/index.js";
 import Layout from "./Layout.jsx";
 import CreateExpenseCategoryPage from "./pages/expensecategories/create.jsx";
@@ -150,6 +152,22 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/doctor-schedule">
                 <DoctorSchedulePage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/ambulance",
+            element: (
+              <AuthLayout path="/ambulance">
+                <AmbulancePage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy",
+            element: (
+              <AuthLayout path="/pharmacy">
+                <PharmacyPage />
               </AuthLayout>
             ),
           },

@@ -1,0 +1,100 @@
+import { useContext, useEffect, useState } from "react";
+import { Chart } from "primereact/chart";
+import { Tile, SectionHeader, pkr } from "@/features/workspace/components/dashboardKit";
+import { usePharmacy } from "../hooks/usePharmacy";
+import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+
+const GRANULARITIES = [
+  { key: "daily", label: "Day" },
+  { key: "monthly", label: "Month" },
+  { key: "yearly", label: "Year" },
+];
+
+const trendChart = (trend) => ({
+  data: {
+    labels: trend.map((t) => t.label),
+    datasets: [
+      { label: "Stock In", data: trend.map((t) => t.stockIn), backgroundColor: "#16a34a", borderRadius: 4, maxBarThickness: 24 },
+      { label: "Stock Out", data: trend.map((t) => t.stockOut), backgroundColor: "#ef4444", borderRadius: 4, maxBarThickness: 24 },
+    ],
+  },
+  options: {
+    maintainAspectRatio: false,
+    plugins: { legend: { position: "bottom", labels: { boxWidth: 10, usePointStyle: true } } },
+    scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: "#eef2f7" } } },
+  },
+});
+
+/** The Pharmacy "home page": KPIs, a stock in/out trend chart (day/month/year), and the top-dispensed medicines. */
+export const DashboardPanel = () => {
+  const { getDashboard, isLoading } = usePharmacy();
+  const { showGlobalToast } = useContext(GlobalToastContext);
+  const [granularity, setGranularity] = useState("daily");
+  const [data, setData] = useState(null);
+
+  const load = async (g) => {
+    try {
+      const r = await getDashboard({ granularity: g });
+      setData(r);
+    } catch (error) {
+      showGlobalToast({ severity: "error", summary: "Error", detail: error?.response?.data?.message || "Failed to load the dashboard", life: 4000 });
+    }
+  };
+  useEffect(() => { load(granularity); }, [granularity]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const kpis = data?.kpis || { remainingPacks: 0, lowStockCount: 0, dispensesToday: 0, revenueToday: 0 };
+  const hospitalType = data?.hospitalType || "government";
+  const chart = trendChart(data?.trend || []);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Tile label="Remaining Stock (packs)" value={kpis.remainingPacks} tone="#2563eb" icon="pi pi-box" />
+        <Tile label="Low Stock Items" value={kpis.lowStockCount} tone="#f59e0b" icon="pi pi-exclamation-triangle" hint={kpis.lowStockCount > 0 ? "Needs reordering" : "All good"} />
+        <Tile label="Dispensed Today" value={kpis.dispensesToday} tone="#8b5cf6" icon="pi pi-send" />
+        {hospitalType === "private" ? (
+          <Tile label="Revenue Today" value={pkr(kpis.revenueToday)} tone="#16a34a" icon="pi pi-wallet" />
+        ) : (
+          <Tile label="Hospital Type" value="Government" tone="#16a34a" icon="pi pi-building" hint="Medicines dispensed free" />
+        )}
+      </div>
+
+      <div className="card p-4">
+        <div className="flex items-center justify-between mb-2">
+          <SectionHeader icon="pi pi-chart-bar" title="Stock In vs Stock Out" />
+          <div role="radiogroup" aria-label="Trend period" className="flex gap-1 bg-gray-100 rounded-lg p-1">
+            {GRANULARITIES.map((g) => (
+              <button key={g.key} type="button" role="radio" aria-checked={granularity === g.key}
+                onClick={() => setGranularity(g.key)}
+                className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${granularity === g.key ? "bg-white shadow text-blue-700" : "text-gray-500 hover:text-gray-700"}`}>
+                {g.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div style={{ height: 260, width: "100%" }}>
+          {isLoading && !data ? <div className="text-sm text-gray-400 py-10 text-center">Loading…</div> : <Chart type="bar" data={chart.data} options={chart.options} style={{ height: "100%" }} />}
+        </div>
+      </div>
+
+      <div className="card p-4">
+        <SectionHeader icon="pi pi-star" title="Most Dispensed Medicines (last 30 days)" />
+        {!data?.topMedicines?.length ? (
+          <div className="text-sm text-gray-500">No medicines dispensed yet.</div>
+        ) : (
+          <table className="w-full text-sm">
+            <tbody>
+              {data.topMedicines.map((m, i) => (
+                <tr key={m.product_id} className="border-t border-gray-100 first:border-0">
+                  <td className="py-1.5 text-gray-400 w-6">{i + 1}</td>
+                  <td className="py-1.5">{m.name}</td>
+                  <td className="py-1.5 text-right tabular-nums font-semibold">{m.units} units</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+};

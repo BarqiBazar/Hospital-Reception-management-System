@@ -35,6 +35,7 @@ const {
   dbClaims,
   dbAudit,
   dbAmbulance,
+  dbPharmacy,
 } = require("../db/config");
 
 const { appointmentDesignDoc } = require("../designDocs/appointment.design");
@@ -64,6 +65,7 @@ const { claimDesignDoc } = require("../designDocs/claim.design");
 const { auditDesignDoc } = require("../designDocs/audit.design");
 const { collectionsDesignDoc } = require("../designDocs/collections.design");
 const { ambulanceDesignDoc } = require("../designDocs/ambulance.design");
+const { pharmacyDesignDoc } = require("../designDocs/pharmacy.design");
 const { logInfo, logError } = require("./logger");
 
 /**
@@ -102,6 +104,7 @@ async function setupDesignDocs() {
     { db: dbClaims, doc: claimDesignDoc },
     { db: dbAudit, doc: auditDesignDoc },
     { db: dbAmbulance, doc: ambulanceDesignDoc },
+    { db: dbPharmacy, doc: pharmacyDesignDoc },
   ];
 
   // Process each database and its corresponding design document

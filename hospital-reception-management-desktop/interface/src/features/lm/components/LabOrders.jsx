@@ -12,7 +12,6 @@ import { lmApi, errorText } from "../api/lmApi";
 import { OrderDetailDialog } from "./OrderDetailDialog";
 import { classifyQuery, knownTotal } from "../utils/lmSearch";
 import { PaymentTag } from "./PaymentSummary";
-import { pkr } from "../utils/priceListHelpers";
 import { orderedByName, orderedByRole, accountCodeOf, orderedByTitle } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 import { orderStatusInfo } from "../utils/templateHelpers";
@@ -130,9 +129,7 @@ export const LabOrders = ({ canSync = false, can = {} }) => {
         <Column header="Ordered by" body={orderedByBody} />
         <Column header="Referred by" body={(o) => <span className="whitespace-nowrap" title={referredByTitle(o.referredBy)}>{referredByText(o.referredBy)}</span>} />
         <Column header="Ordered" body={(o) => <span className="whitespace-nowrap">{fmtDateTime(o.orderedAt)}</span>} />
-        <Column header="Payment" body={(o) => (
-          <div className="flex flex-col gap-1"><PaymentTag payment={o.payment} />
-            {o.payment && <div className="text-xs text-gray-500">{pkr(o.payment.netPayable)} · paid {pkr(o.payment.amountPaid)}{o.payment.outstanding > 0 ? <span className="text-red-700"> · due {pkr(o.payment.outstanding)}</span> : null}</div>}</div>)} />
+        <Column header="Payment" body={(o) => <PaymentTag payment={o.payment} />} />
         <Column header="Laboratory status" body={statusBody} />
         <Column header="Actions" body={(o) => <IconAction icon="pi-eye" tip="Open order" onClick={() => setOpenTx(o.hmsTransactionId)} />} />
       </DataTable>

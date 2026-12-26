@@ -27,6 +27,8 @@ const STAFF_ROLE_OPTIONS = [
   { label: "Accountant", value: "accountant" },
   // Laboratory module: only the Super Admin can assign this role (the server enforces it too).
   { label: "Laboratory Technician", value: "lab_technician", superAdminOnly: true },
+  // Pharmacy module: only the Super Admin can assign this role (the server enforces it too).
+  { label: "Pharmacist", value: "pharmacist", superAdminOnly: true },
 ];
 
 // Modules that exist in the new flow (old catalogs — lab/procedure/OPD/doctor/appointments — are gone).
@@ -48,6 +50,14 @@ const MODULES = [
   // Laboratory module. `roles` limits which role's matrix shows the row (the server enforces the same rules).
   { key: "laborders", label: "Laboratory: Orders & Samples (Create = register samples, Edit = receive/process/reject)", actions: ["view", "create", "edit"], roles: ["lab_technician"] },
   { key: "labreports", label: "Laboratory: Final Reports (Edit = confirm receipt)", actions: ["view", "edit"], roles: ["lab_technician", "receptionist"] },
+  // Pharmacy module. "manage" = add/edit/delete medicines, categories, suppliers and stock batches
+  // (including the sale price, mandatory only in a private hospital) — never the Super Admin's job,
+  // per project decision (development-utils/Pharmacy-Module-Plan.md). Purchase price / trade price /
+  // the supplier ledger have NO row here at all: they cannot be granted to any staff account, ever —
+  // see server/pharmacy/authorization/access.js.
+  { key: "pharmacycatalog", label: "Pharmacy: Medicines, Categories & Stock (no price visibility beyond the sale price they enter)", actions: ["view", "manage"], roles: ["pharmacist"] },
+  { key: "pharmacydispense", label: "Pharmacy: Dispense / Sell Counter", actions: ["view", "create"], roles: ["pharmacist"] },
+  { key: "pharmacyreports", label: "Pharmacy: Reports (consumption / sales, no cost or profit)", actions: ["view"], roles: ["pharmacist"] },
   // No "settings" module: hospital identity / fees / appointment configuration is Super-Admin-only
   // (the server refuses staff writes), and the Super Admin bypasses this matrix entirely. It used to
   // be listed here AND force-granted to everyone, which made the System Settings screen the landing
@@ -64,6 +74,8 @@ const ROLE_PRESETS = {
   accountant: { transactions: ["view"], reconciliation: ["create", "view"], financialreports: ["create", "view"], salesummary: ["create", "view"], expenses: ["create", "view", "edit", "delete"], healthcard: ["create", "view"], dashboard: ["view"], ambulance: ["view"] },
   // The technician works only in the Laboratory module: no billing, no desk, no patient registration.
   lab_technician: { laborders: ["view", "create", "edit"], labreports: ["view"] },
+  // The pharmacist works only in the Pharmacy module: no billing, no desk, no patient registration.
+  pharmacist: { pharmacycatalog: ["view", "manage"], pharmacydispense: ["view", "create"], pharmacyreports: ["view"] },
 };
 
 /**

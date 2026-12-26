@@ -17,6 +17,7 @@ const ROLE_LABELS = {
   accountant: "Accountant",
   receptionist: "Receptionist",
   lab_technician: "Laboratory Technician",
+  pharmacist: "Pharmacist",
 };
 
 export default function Navbar() {
@@ -59,11 +60,12 @@ export default function Navbar() {
   const handleNavigate = (url) => navigate(url);
 
   // Build identity from the preload: "server" (blue), "client" = Reception Desk (amber), "laboratory" = Laboratory Desk
-  // (green), "ms" = Medical Superintendent app (pink).
+  // (green), "ms" = Medical Superintendent app (pink), "pharmacy" = Pharmacy Desk (orange).
   const appMode = ((typeof window !== "undefined" && window.electronAPI?.appMode) || "").toLowerCase();
   const isClientApp = appMode === "client";
   const isLabApp = appMode === "laboratory";
   const isMsApp = appMode === "ms";
+  const isPharmacyApp = appMode === "pharmacy";
 
   const handleLogout = async () => {
     clearAuthCache();
@@ -205,6 +207,21 @@ export default function Navbar() {
     // this is only a backstop) gets no links; the Super Admin's Laboratory pages are the Laboratory menu of the Server Station.
     if (isLabApp) return [];
 
+    // Pharmacist → a FLAT bar, same idea as the Laboratory Technician above: each screen is its own
+    // top-level item (not tabs nested inside one "Pharmacy" page), so Dashboard/Dispense/Reports read
+    // the same way Dashboard/Lab Orders/Samples/Results/Reports do for the lab.
+    if (staffRole === "pharmacist") {
+      if (hasAnyPerm("pharmacyreports", ["view"]) || hasAnyPerm("pharmacydispense", ["view", "create"]) || hasAnyPerm("pharmacycatalog", ["view", "manage"]))
+        items.push(nav("Dashboard", "pi pi-chart-bar", "/pharmacy/dashboard"));
+      if (hasAnyPerm("pharmacydispense", ["view", "create"])) items.push(nav("Dispense", "pi pi-send", "/pharmacy/dispense"));
+      if (hasAnyPerm("pharmacycatalog", ["view", "manage"])) items.push(nav("Stock", "pi pi-box", "/pharmacy/stock"));
+      if (hasAnyPerm("pharmacycatalog", ["view", "manage"])) items.push(nav("Medicines", "pi pi-heart", "/pharmacy/medicines"));
+      if (hasAnyPerm("pharmacycatalog", ["view", "manage"])) items.push(nav("Suppliers", "pi pi-truck", "/pharmacy/suppliers"));
+      if (hasAnyPerm("pharmacycatalog", ["view", "manage"])) items.push(nav("Categories", "pi pi-tags", "/pharmacy/categories"));
+      if (hasAnyPerm("pharmacyreports", ["view"]) || hasAnyPerm("pharmacycatalog", ["view", "manage"])) items.push(nav("Reports", "pi pi-file", "/pharmacy/reports"));
+      return items.filter(Boolean);
+    }
+
     // Accountant → a FLAT top bar (no dropdowns): they have a small, focused set of screens, with the
     // Daily Closing (cash reconciliation) front and centre. Everything is one click, nothing nested.
     if (staffRole === "accountant") {
@@ -221,6 +238,9 @@ export default function Navbar() {
       if (hasPermission("transactions", "view")) items.push(nav("Transactions", "pi pi-money-bill", "/transactions"));
       if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
       if (hasPermission("ambulance", "view")) items.push(nav("Ambulance", "pi pi-car", "/ambulance"));
+      if (hasAnyPerm("pharmacycatalog", ["view", "manage"]) || hasAnyPerm("pharmacydispense", ["view", "create"])) {
+        items.push(nav("Pharmacy", "pi pi-box", "/pharmacy"));
+      }
       return items.filter(Boolean);
     }
 
@@ -253,6 +273,9 @@ export default function Navbar() {
     if (isReception) items.push(nav("Day List", "pi pi-list", "/patient-list"));
     if (isReception) items.push(nav("My Ledger", "pi pi-wallet", "/my-ledger"));
     if (hasPermission("ambulance", "view")) items.push(nav("Ambulance", "pi pi-car", "/ambulance"));
+    if (hasAnyPerm("pharmacycatalog", ["view", "manage"]) || hasAnyPerm("pharmacydispense", ["view", "create"])) {
+      items.push(nav("Pharmacy", "pi pi-box", "/pharmacy"));
+    }
 
     const reports = [
       hasPermission("financialreports", "view") && nav("Revenue Dashboard", "pi pi-chart-bar", "/dashboard"),
@@ -302,12 +325,14 @@ export default function Navbar() {
       ? { short: "Laboratory", icon: "pi-flask", bar: "#059669", tint: "#ecfdf5", border: "#059669" }
       : isMsApp
         ? { short: "MS", icon: "pi-user-edit", bar: "#be185d", tint: "#fdf2f8", border: "#be185d" }
-        : { short: "Server", icon: "pi-server", bar: "#2563eb", tint: "#eff6ff", border: "#2563eb" };
+        : isPharmacyApp
+          ? { short: "Pharmacy", icon: "pi-box", bar: "#ea580c", tint: "#fff7ed", border: "#ea580c" }
+          : { short: "Server", icon: "pi-server", bar: "#2563eb", tint: "#eff6ff", border: "#2563eb" };
 
   const start = (
     <div className="flex items-center gap-2.5 pl-1 pr-3">
       {/* Subtle station identifier: a colored ring + tiny corner dot on the logo (server = blue, client = amber, MS = pink). */}
-      <div className="relative shrink-0" title={isClientApp ? "Reception Desk (Client)" : isLabApp ? "Laboratory Desk" : isMsApp ? "Medical Superintendent App" : "Server Station"}>
+      <div className="relative shrink-0" title={isClientApp ? "Reception Desk (Client)" : isLabApp ? "Laboratory Desk" : isMsApp ? "Medical Superintendent App" : isPharmacyApp ? "Pharmacy Desk" : "Server Station"}>
         <div
           className="flex items-center justify-center h-10 w-10 rounded-xl bg-white"
           style={{ boxShadow: "0 2px 8px rgba(30,58,138,0.15)", border: `2px solid ${station.bar}` }}
@@ -353,8 +378,10 @@ export default function Navbar() {
     : (nameWords[0] || "U").slice(0, 2)
   ).toUpperCase();
 
-  // Account dropdown — password change is available to EVERY role; account edit + system config are
-  // Super-Admin-only. Keeps a single tidy menu instead of a row of loose icon buttons.
+  // Account dropdown — password change is available to every role EXCEPT the Pharmacist, by project
+  // decision: only the Super Admin may change a pharmacist's password (User Management > Staff >
+  // Reset Password), never the pharmacist themselves. Account edit + system config are Super-Admin-only.
+  // Keeps a single tidy menu instead of a row of loose icon buttons.
   const accountMenuModel = [
     { template: () => (
         <div className="px-4 pt-4 pb-3" style={{ background: "linear-gradient(135deg,#eff6ff,#e0e7ff)" }}>
@@ -383,13 +410,13 @@ export default function Navbar() {
             <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide"
               style={{ background: station.tint, color: station.bar, border: `1px solid ${station.border}33` }}>
               <i className={`pi ${station.icon}`} style={{ fontSize: "0.65rem" }} />
-              {station.short} {isClientApp || isLabApp || isMsApp ? "Desk" : "Station"}
+              {station.short} {isClientApp || isLabApp || isMsApp || isPharmacyApp ? "Desk" : "Station"}
             </span>
           </div>
         </div>
       ) },
     { separator: true },
-    { label: "Change Password", icon: "pi pi-key", command: () => setShowChangePw(true) },
+    ...(staffRole !== "pharmacist" ? [{ label: "Change Password", icon: "pi pi-key", command: () => setShowChangePw(true) }] : []),
     ...(isAdmin ? [{ label: "My Account", icon: "pi pi-user-edit", command: () => setShowMyAccount(true) }] : []),
     ...(isAdmin && !isLabApp ? [{ label: "System Configuration", icon: "pi pi-cog", command: handleSetting }] : []),
     { label: "Refresh Page", icon: "pi pi-refresh", command: handleRefresh },
