@@ -21,7 +21,8 @@ export const DistributorsPanel = ({ canCreate, canEdit, canDelete }) => {
   const refresh = async () => {
     try {
       const res = await getDistributors();
-      setDistributors(res?.distributors || []);
+      const sorted = [...(res?.distributors || [])].sort((a, b) => a.title.localeCompare(b.title));
+      setDistributors(sorted);
     } catch (error) {
       showGlobalToast({ severity: "error", summary: "Error", detail: error?.response?.data?.message || "Failed to load suppliers", life: 4000 });
     }
@@ -78,6 +79,7 @@ export const DistributorsPanel = ({ canCreate, canEdit, canDelete }) => {
         {canCreate && <Button label="Add Supplier" icon="pi pi-plus" size="small" onClick={openCreate} />}
       </div>
       <DataTable value={distributors} loading={isLoading} paginator rows={10} emptyMessage="No suppliers yet.">
+        <Column body={(_, o) => o.rowIndex + 1} header="S. No" style={{ width: "5rem" }} />
         <Column field="title" header="Supplier" />
         <Column field="phone" header="Phone" />
         {(canEdit || canDelete) && <Column header="Actions" body={actionsBody} style={{ width: "8rem" }} />}

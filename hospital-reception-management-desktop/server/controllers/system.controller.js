@@ -6,7 +6,7 @@ const bcrypt = require("bcryptjs");
 const {
   dbStaff, dbAdmin, dbAppointments, dbPatients, dbPatientsId, dbSettings,
   dbTransactions, dbTransactionsRef, dbExpenses, dbExpenseCategories, dbDoctors,
-  dbOpds, dbVisitCategories, dbLabTests, dbLocations, dbClosings,
+  dbOpds, dbVisitCategories, dbLabTests, dbLocations, dbClosings, dbPharmacy,
   HMS_ENV, COUCH_DB_URI, SYNC_ENABLED,
 } = require("../db/config");
 const { logError } = require("../utils/logger");
@@ -20,7 +20,8 @@ const bootstrap = require("../utils/bootstrap");
 const { withoutLmDocs, isLmDocId, cloudPushOptions } = require("../lm/database/exclusions");
 
 // System administration (Super Admin surface, Phase 11). Backup/restore covers the HRMS core
-// data databases (the legacy pharmacy plumbing DBs are intentionally excluded — Phase 10b removes them).
+// data databases (the legacy pharmacy plumbing DBs are intentionally excluded — Phase 10b removes them;
+// `pharmacy` below is the NEW Pharmacy module's own db, unrelated to that legacy plumbing).
 const CORE_DBS = {
   staff: dbStaff,
   admin: dbAdmin,
@@ -38,6 +39,7 @@ const CORE_DBS = {
   labtests: dbLabTests,
   locations: dbLocations,
   closings: dbClosings,
+  pharmacy: dbPharmacy,
 };
 
 let appVersion = "1.0.0";

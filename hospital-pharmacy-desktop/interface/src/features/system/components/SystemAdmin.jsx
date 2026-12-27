@@ -9,6 +9,7 @@ import { SettingsForm } from "@/features/settings/components/SettingsForm";
 import { HospitalTypePanel } from "@/features/settings/components/setup/HospitalTypePanel";
 import { TehsilUcPanel } from "@/features/settings/components/setup/TehsilUcPanel";
 import { ReportsLockPanel } from "@/features/settings/components/setup/ReportsLockPanel";
+import { FinancialVisibilityPanel } from "@/features/settings/components/setup/FinancialVisibilityPanel";
 import { CloudSync } from "./CloudSync";
 import { SyncStatus } from "./SyncStatus";
 import { EnvSelector } from "./EnvSelector";
@@ -43,6 +44,13 @@ export const SystemAdmin = () => {
   const [savedServer, setSavedServer] = useState("");
   const [active, setActive] = useState("identity");
   const fileRef = useRef(null);
+
+  // The Reports Lock panel (password fields + the Dashboard Money Tiles toggle) stays hidden behind a
+  // small, deliberately unlabelled eye icon until clicked — someone glancing over a Super Admin's
+  // shoulder in Settings shouldn't see the lock password controls or the dashboard-visibility switch
+  // by default. Remembered per browser so it doesn't reset on every visit.
+  const [revealReportsLock, setRevealReportsLock] = useState(() => localStorage.getItem("sysadmin_reveal_reportslock") === "1");
+  useEffect(() => { localStorage.setItem("sysadmin_reveal_reportslock", revealReportsLock ? "1" : "0"); }, [revealReportsLock]);
 
   useEffect(() => {
     (async () => {
@@ -157,7 +165,15 @@ export const SystemAdmin = () => {
               <i className={activeSection.icon} style={{ fontSize: "1.05rem" }} />
             </span>
             <div className="min-w-0">
-              <div className="font-bold text-lg leading-tight truncate">{activeSection.label}</div>
+              <div className="font-bold text-lg leading-tight truncate flex items-center gap-2">
+                {activeSection.label}
+                {active === "reportslock" && (
+                  <i className={`pi ${revealReportsLock ? "pi-eye" : "pi-eye-slash"} cursor-pointer`}
+                    style={{ fontSize: "0.75rem", color: "#cbd5e1" }}
+                    title={revealReportsLock ? "Hide" : "Show"}
+                    onClick={() => setRevealReportsLock((v) => !v)} />
+                )}
+              </div>
               <div className="text-xs text-gray-400 truncate">{activeSection.hint}</div>
             </div>
             <span className="ml-auto text-[11px] font-semibold rounded-full px-2.5 py-1 shrink-0 hidden sm:block"
@@ -249,7 +265,16 @@ export const SystemAdmin = () => {
           )}
 
           {active === "devices" && <DevicesPanel />}
-          {active === "reportslock" && <ReportsLockPanel />}
+          {active === "reportslock" && (
+            revealReportsLock ? (
+              <><ReportsLockPanel /><div className="border-t mt-6 pt-6"><FinancialVisibilityPanel /></div></>
+            ) : (
+              <div className="flex flex-col items-center gap-2 py-10 text-gray-400">
+                <i className="pi pi-eye-slash" style={{ fontSize: "1.5rem" }} />
+                <span className="text-sm">Hidden — click the eye icon above to show.</span>
+              </div>
+            )
+          )}
           {active === "updates" && <UpdatesPanel />}
         </div>
       </div>

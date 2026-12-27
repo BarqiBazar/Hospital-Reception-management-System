@@ -6,14 +6,15 @@
  */
 const { can } = require("../authorization/access");
 
-const COST_FIELDS = ["purchasePrice", "tradePrice", "decreaseSalePercent", "withHoldingTax"];
+const COST_FIELDS = ["purchasePrice", "tradePrice", "decreaseSalePercent", "withHoldingTax", "purchaseDate"];
 
 const stripCost = (value) => {
   if (Array.isArray(value)) return value.map(stripCost);
   if (value && typeof value === "object") {
     const out = {};
     for (const [k, v] of Object.entries(value)) {
-      if (COST_FIELDS.includes(k) || k === "ledger") continue; // ledger = distributor financial ledger
+      // ledger/outstandingBalance = the distributor's financial ledger and its running balance
+      if (COST_FIELDS.includes(k) || k === "ledger" || k === "outstandingBalance") continue;
       out[k] = stripCost(v);
     }
     return out;

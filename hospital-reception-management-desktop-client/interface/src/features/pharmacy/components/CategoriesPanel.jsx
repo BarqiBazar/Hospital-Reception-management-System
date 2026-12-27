@@ -18,7 +18,8 @@ export const CategoriesPanel = ({ canCreate, canEdit, canDelete }) => {
   const refresh = async () => {
     try {
       const res = await getCategories();
-      setCategories(res?.categories || []);
+      const sorted = [...(res?.categories || [])].sort((a, b) => a.name.localeCompare(b.name));
+      setCategories(sorted);
     } catch (error) {
       showGlobalToast({ severity: "error", summary: "Error", detail: error?.response?.data?.message || "Failed to load categories", life: 4000 });
     }
@@ -74,6 +75,7 @@ export const CategoriesPanel = ({ canCreate, canEdit, canDelete }) => {
         {canCreate && <Button label="Add Category" icon="pi pi-plus" size="small" onClick={openCreate} />}
       </div>
       <DataTable value={categories} loading={isLoading} paginator rows={10} emptyMessage="No categories yet.">
+        <Column body={(_, o) => o.rowIndex + 1} header="S. No" style={{ width: "5rem" }} />
         <Column field="name" header="Category" />
         {(canEdit || canDelete) && <Column header="Actions" body={actionsBody} style={{ width: "8rem" }} />}
       </DataTable>

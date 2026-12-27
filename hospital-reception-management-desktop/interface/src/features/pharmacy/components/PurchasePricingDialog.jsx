@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { Dialog } from "primereact/dialog";
 import { InputNumber } from "primereact/inputnumber";
+import { Calendar } from "primereact/calendar";
 import { Button } from "primereact/button";
 import { usePharmacy } from "../hooks/usePharmacy";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
@@ -11,7 +12,7 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
  * form and never gating it. This is the one screen in the whole module the pharmacist never sees.
  */
 export const PurchasePricingDialog = ({ visible, stock, onHide, onSuccess }) => {
-  const [form, setForm] = useState({ purchasePrice: 0, tradePrice: 0, decreaseSalePercent: 0, withHoldingTax: 0 });
+  const [form, setForm] = useState({ purchasePrice: 0, tradePrice: 0, decreaseSalePercent: 0, withHoldingTax: 0, purchaseDate: null });
   const { setStockPurchase, isLoading } = usePharmacy();
   const { showGlobalToast } = useContext(GlobalToastContext);
 
@@ -20,6 +21,8 @@ export const PurchasePricingDialog = ({ visible, stock, onHide, onSuccess }) => 
       setForm({
         purchasePrice: stock.purchasePrice || 0, tradePrice: stock.tradePrice || 0,
         decreaseSalePercent: stock.decreaseSalePercent || 0, withHoldingTax: stock.withHoldingTax || 0,
+        // Defaults to today on a batch priced for the first time — most purchases are logged same-day.
+        purchaseDate: stock.purchaseDate ? new Date(stock.purchaseDate) : new Date(),
       });
     }
   }, [visible, stock]);
@@ -29,7 +32,8 @@ export const PurchasePricingDialog = ({ visible, stock, onHide, onSuccess }) => 
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      const res = await setStockPurchase(stock._id, form);
+      const payload = { ...form, purchaseDate: form.purchaseDate ? form.purchaseDate.toISOString().slice(0, 10) : null };
+      const res = await setStockPurchase(stock._id, payload);
       showGlobalToast({ severity: "success", summary: "Success", detail: res?.message, life: 3000 });
       onSuccess?.();
       onHide();
@@ -43,6 +47,11 @@ export const PurchasePricingDialog = ({ visible, stock, onHide, onSuccess }) => 
       modal draggable={false} onHide={onHide}>
       <form onSubmit={handleSubmit} className="space-y-4 pt-2">
         <div className="text-sm text-gray-500">Batch {stock?.batchNumber} · Super Admin only — never shown to the pharmacist.</div>
+        <div className="flex flex-col gap-2">
+          <label htmlFor="purchaseDate">Purchase Date</label>
+          <Calendar id="purchaseDate" value={form.purchaseDate} onChange={(e) => set({ purchaseDate: e.value })}
+            dateFormat="dd M yy" showIcon maxDate={new Date()} />
+        </div>
         <div className="flex flex-col gap-2">
           <label htmlFor="purchasePrice">Purchase Price (per pack)</label>
           <InputNumber id="purchasePrice" value={form.purchasePrice} min={0} mode="currency" currency="PKR" locale="en-PK"

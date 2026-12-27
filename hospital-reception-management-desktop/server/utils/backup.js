@@ -28,6 +28,10 @@ const getCoreDbs = () => {
     expenses: db.dbExpenses, expensecategories: db.dbExpenseCategories, doctor: db.dbDoctors,
     opds: db.dbOpds, visitcategories: db.dbVisitCategories, labtests: db.dbLabTests,
     locations: db.dbLocations, closings: db.dbClosings,
+    // The Pharmacy module's own db (categories/medicines/suppliers/stock/dispense/refund/stockhistory,
+    // all type-tagged in one db) — added here because, unlike Laboratory, it has no separate backup
+    // cycle of its own and was otherwise never captured by any backup at all.
+    pharmacy: db.dbPharmacy,
   };
   return _coreDbs;
 };

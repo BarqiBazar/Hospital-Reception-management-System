@@ -14,7 +14,7 @@ const DOSAGE_FORM_OPTIONS = [
 
 const EMPTY = {
   name: "", category_id: "", formula: "", company: "", packing: 1, doses: "",
-  strength: "", dosageForm: "", scheduleFlag: false, barcode: "", shelfNumber: "",
+  strength: "", dosageForm: "", scheduleFlag: false, barcode: "", qrCode: "", shelfNumber: "",
 };
 
 /** Add/Edit medicine (or injection) dialog. `product` present = edit mode. No price field here —
@@ -31,7 +31,7 @@ export const ProductFormDialog = ({ visible, product, categories, onHide, onSucc
         name: product.name || "", category_id: product.category_id || "", formula: product.formula || "",
         company: product.company || "", packing: product.packing ?? 1, doses: product.doses || "",
         strength: product.strength || "", dosageForm: product.dosageForm || "", scheduleFlag: !!product.scheduleFlag,
-        barcode: product.barcode || "", shelfNumber: product.shelfNumber || "",
+        barcode: product.barcode || "", qrCode: product.qrCode || "", shelfNumber: product.shelfNumber || "",
       } : EMPTY);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -98,6 +98,10 @@ export const ProductFormDialog = ({ visible, product, categories, onHide, onSucc
           <div className="flex flex-col gap-2">
             <label htmlFor="pBarcode">Barcode</label>
             <InputText id="pBarcode" value={form.barcode} onChange={(e) => set({ barcode: e.target.value })} />
+          </div>
+          <div className="flex flex-col gap-2">
+            <label htmlFor="pQrCode">QR Code</label>
+            <InputText id="pQrCode" value={form.qrCode} onChange={(e) => set({ qrCode: e.target.value })} />
           </div>
           <div className="flex flex-col gap-2">
             <label htmlFor="pShelf">Shelf Number</label>

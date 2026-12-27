@@ -20,6 +20,12 @@ const PERMISSIONS = {
   "pharmacy.dispense.view": { section: "pharmacydispense", action: "view" },
   "pharmacy.dispense.create": { section: "pharmacydispense", action: "create" },
   "pharmacy.reports.view": { section: "pharmacyreports", action: "view" },
+  // Pharmacy's own running costs (rent, utilities, salaries) — separate from HMS's own "expenses"
+  // module, which belongs to the OPD/accountant side; see pharmacyExpenses.controller.js.
+  "pharmacy.expenses.view": { section: "pharmacyexpenses", action: "view" },
+  "pharmacy.expenses.create": { section: "pharmacyexpenses", action: "create" },
+  "pharmacy.expenses.edit": { section: "pharmacyexpenses", action: "edit" },
+  "pharmacy.expenses.delete": { section: "pharmacyexpenses", action: "delete" },
 };
 
 /** @param {string} permission one of the PERMISSIONS keys above */

@@ -8,6 +8,7 @@ import { StockPanel } from "@/features/pharmacy/components/StockPanel";
 import { DashboardPanel } from "@/features/pharmacy/components/DashboardPanel";
 import { DispensePanel } from "@/features/pharmacy/components/DispensePanel";
 import { ReportsPanel } from "@/features/pharmacy/components/ReportsPanel";
+import { ExpensesPanel } from "@/features/pharmacy/components/ExpensesPanel";
 
 const SECTIONS = [
   { key: "dashboard", label: "Dashboard", icon: "pi pi-chart-bar" },
@@ -17,6 +18,7 @@ const SECTIONS = [
   { key: "suppliers", label: "Suppliers", icon: "pi pi-truck" },
   { key: "categories", label: "Categories", icon: "pi pi-tags" },
   { key: "reports", label: "Reports", icon: "pi pi-file" },
+  { key: "expenses", label: "Expenses", icon: "pi pi-wallet" },
 ];
 
 /**
@@ -41,12 +43,23 @@ const PharmacyPage = () => {
     ? location.pathname.split("/")[2]
     : "dashboard";
 
-  const hospitalType = settings?.hospitalType === "private" ? "private" : "government";
+  // Super Admin's pharmacy billing override (System Config → Hospital type) takes precedence over the
+  // hospital's own niche, for pharmacy specifically — e.g. a COVID/government hospital that still
+  // needs to sell certain medicines for a price. "auto" (default) just follows the niche below.
+  const hospitalType =
+    settings?.pharmacyBillingMode === "paid" ? "private"
+    : settings?.pharmacyBillingMode === "free" ? "government"
+    : settings?.hospitalType === "private" ? "private" : "government";
 
   // Deliberately NOT bypassed by isAdmin: catalogue management is the pharmacist's job only.
   const canManageCatalog = !!userPermissions?.pharmacycatalog?.manage;
   // The one deliberate admin-only bypass in this module, by design.
   const canManagePurchase = isAdmin;
+  // The pharmacy's own running costs — pharmacist-managed, same as catalogue; the Super Admin can
+  // still view everything here (they bypass permission checks server-side) but has no UI to add one.
+  const canCreateExpense = !!userPermissions?.pharmacyexpenses?.create;
+  const canEditExpense = !!userPermissions?.pharmacyexpenses?.edit;
+  const canDeleteExpense = !!userPermissions?.pharmacyexpenses?.delete;
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -95,10 +108,13 @@ const PharmacyPage = () => {
         <ProductsPanel canCreate={canManageCatalog} canEdit={canManageCatalog} canDelete={canManageCatalog} />
       )}
       {section === "suppliers" && (
-        <DistributorsPanel canCreate={canManageCatalog} canEdit={canManageCatalog} canDelete={canManageCatalog} />
+        <DistributorsPanel canCreate={canManageCatalog} canEdit={canManageCatalog} canDelete={canManageCatalog} canManagePurchase={canManagePurchase} />
       )}
       {section === "categories" && (
         <CategoriesPanel canCreate={canManageCatalog} canEdit={canManageCatalog} canDelete={canManageCatalog} />
+      )}
+      {section === "expenses" && (
+        <ExpensesPanel canCreate={canCreateExpense} canEdit={canEditExpense} canDelete={canDeleteExpense} />
       )}
     </div>
   );

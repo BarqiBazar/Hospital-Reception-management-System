@@ -37,6 +37,15 @@ const withFeeDefaults = (s) => {
   // decide whether to show the password prompt. The password itself is checked server-side only,
   // via verifyReportsLock.
   reportsLock: { enabled: !!s.reportsLock?.enabled },
+  // Pharmacy billing override (Super Admin only, see updatePharmacyBillingMode): "auto" follows
+  // hospitalType as before; "paid"/"free" force the pharmacy to charge or waive regardless of it —
+  // e.g. a COVID/government hospital that still needs to sell certain medicines for a price.
+  pharmacyBillingMode: ["paid", "free"].includes(s.pharmacyBillingMode) ? s.pharmacyBillingMode : "auto",
+  // Whether the Hospital Overview and Revenue Dashboard show their money tiles (Revenue, Cash,
+  // Digital/Bank, Health Card, Employee dues) at all, for every signed-in user — a Super Admin/MS
+  // configuration choice, not a per-browser preference. Hidden until explicitly turned on, since those
+  // screens can be glanced at by whoever is nearby. See updateFinancialVisibility.
+  showFinancialFigures: s.showFinancialFigures === true,
   };
 };
 
@@ -255,6 +264,38 @@ const updateHospitalNiche = async (req, res) => {
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ message: "Error saving hospital type", error: err.message });
+  }
+};
+
+/**
+ * Override whether the PHARMACY specifically charges money, independent of the hospital's own niche.
+ * "auto" (default) follows hospitalType exactly as before. "paid"/"free" force it either way — e.g. a
+ * COVID/government hospital (free OPD) that still needs to sell certain medicines for a price, or a
+ * private hospital running a free-medicine camp. SUPER ADMIN ONLY, same as the niche itself.
+ */
+const updatePharmacyBillingMode = async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({ message: "Only the Super Admin can control pharmacy billing." });
+    }
+    const { pharmacyBillingMode } = req.body;
+    if (!["auto", "paid", "free"].includes(pharmacyBillingMode)) {
+      return res.status(400).json({ message: "pharmacyBillingMode must be auto, paid, or free." });
+    }
+    const key = req.user._id;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    doc.pharmacyBillingMode = pharmacyBillingMode;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Pharmacy billing mode saved", settings: doc });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving pharmacy billing mode", error: err.message });
   }
 };
 
@@ -481,6 +522,29 @@ const updateClosingConfig = async (req, res) => {
   }
 };
 
+/** Show/hide the money tiles on Hospital Overview and Revenue Dashboard, for every signed-in user. */
+const updateFinancialVisibility = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
+      return res.status(403).json({ message: "Only the Super Admin or MS can change this." });
+    }
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    doc.showFinancialFigures = req.body.showFinancialFigures === true;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving setting", error: err.message });
+  }
+};
+
 /**
  * REPORTS PASSWORD LOCK — Super Admin only. Gates the Reports section behind a password shared with
  * whoever is trusted to see revenue/financial data, on top of (not instead of) the normal
@@ -604,9 +668,11 @@ module.exports = {
   createSettings,
   getSettings,
   updateHospitalNiche,
+  updatePharmacyBillingMode,
   updatePrintSettings,
   updateFeeConfig,
   updateClosingConfig,
+  updateFinancialVisibility,
   updateServiceArea,
   updateReportsLock,
   verifyReportsLock,

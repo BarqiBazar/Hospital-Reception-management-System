@@ -219,6 +219,7 @@ export default function Navbar() {
       if (hasAnyPerm("pharmacycatalog", ["view", "manage"])) items.push(nav("Suppliers", "pi pi-truck", "/pharmacy/suppliers"));
       if (hasAnyPerm("pharmacycatalog", ["view", "manage"])) items.push(nav("Categories", "pi pi-tags", "/pharmacy/categories"));
       if (hasAnyPerm("pharmacyreports", ["view"]) || hasAnyPerm("pharmacycatalog", ["view", "manage"])) items.push(nav("Reports", "pi pi-file", "/pharmacy/reports"));
+      if (hasAnyPerm("pharmacyexpenses", ["view", "create", "edit", "delete"])) items.push(nav("Expenses", "pi pi-wallet", "/pharmacy/expenses"));
       return items.filter(Boolean);
     }
 

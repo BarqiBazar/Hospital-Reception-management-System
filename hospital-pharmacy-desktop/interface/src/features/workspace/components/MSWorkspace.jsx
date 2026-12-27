@@ -10,6 +10,7 @@ import { useStaffOverview } from "@/features/reports/hooks/useStaffOverview";
 import { useFeeReport } from "@/features/reports/hooks/useFeeReport";
 import { useLedger } from "@/features/reports/hooks/useLedger";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { useSettings } from "@/hooks/useSettings";
 import { BrandedLoader } from "@/components";
 import {
   pkr, compact, toISODate, tint, Tile, SectionHeader, barDataH, barOptsH,
@@ -53,6 +54,13 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
   const [day, setDay] = useState(null);     // selected day's fee totals (payment mix)
   const [trend, setTrend] = useState(null); // 7-day revenue/visits ending on the selected day
   const [dues, setDues] = useState({ totalOutstanding: 0, owingCount: 0 }); // employee cash owed
+
+  // Whether the money tiles (Revenue/Cash/Digital/Health Card/Employee dues) appear at all — a Super
+  // Admin/MS configuration choice (System Config → Dashboard Money Tiles), not a per-browser toggle:
+  // this screen can be glanced at by whoever is nearby, and exact collection amounts aren't meant for
+  // that. Off by default until explicitly turned on. See FinancialVisibilityPanel.jsx.
+  const { settings } = useSettings();
+  const showFinancials = !!settings?.showFinancialFigures;
 
   const load = async (d = date) => {
     setData(null); setDay(null); setTrend(null);
@@ -142,11 +150,15 @@ export const MSWorkspace = ({ quickActions = [], extended = false }) => {
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-4 gap-3 auto-rows-fr">
             <Tile label="Staff Accounts" value={`${snap.staffTotal}`} tone="#16a34a" icon="pi pi-users" hint="users who can sign in" />
             <Tile label="Visits" value={money.visits} tone="#a855f7" icon="pi pi-ticket" hint={`${snap.activeOpds} active OPDs`} />
-            <Tile label="Revenue (collected)" value={pkr(money.revenue)} tone="#2563eb" icon="pi pi-wallet" hint={`Avg ${pkr(avg)}/visit`} />
-            <Tile label="Cash" value={pkr(money.cash)} tone="#0891b2" icon="pi pi-money-bill" />
-            <Tile label="Digital / Bank" value={pkr(money.digital)} tone="#06b6d4" icon="pi pi-credit-card" />
-            <Tile label="Health Card" value={pkr(money.program)} tone="#f59e0b" icon="pi pi-id-card" hint="program-paid" />
-            <Tile label="Employee dues" value={pkr(dues.totalOutstanding)} tone="#dc2626" icon="pi pi-book" hint={dues.owingCount ? `${dues.owingCount} owing · view ledger` : "all clear"} onClick={() => navigate("/ledger")} />
+            {showFinancials && (
+              <>
+                <Tile label="Revenue (collected)" value={pkr(money.revenue)} tone="#2563eb" icon="pi pi-wallet" hint={`Avg ${pkr(avg)}/visit`} />
+                <Tile label="Cash" value={pkr(money.cash)} tone="#0891b2" icon="pi pi-money-bill" />
+                <Tile label="Digital / Bank" value={pkr(money.digital)} tone="#06b6d4" icon="pi pi-credit-card" />
+                <Tile label="Health Card" value={pkr(money.program)} tone="#f59e0b" icon="pi pi-id-card" hint="program-paid" />
+                <Tile label="Employee dues" value={pkr(dues.totalOutstanding)} tone="#dc2626" icon="pi pi-book" hint={dues.owingCount ? `${dues.owingCount} owing · view ledger` : "all clear"} onClick={() => navigate("/ledger")} />
+              </>
+            )}
             <Tile label="Active OPDs" value={snap.activeOpds} tone="#0ea5e9" icon="pi pi-building" />
           </div>
 

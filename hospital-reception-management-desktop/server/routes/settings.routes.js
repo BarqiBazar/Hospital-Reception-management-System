@@ -9,7 +9,7 @@
  */
 
 const express = require("express");
-const { createSettings, getSettings, updateHospitalNiche, updatePrintSettings, updateFeeConfig, updateClosingConfig, updateServiceArea, updateReportsLock, verifyReportsLock, getReportAddress, checkReportAddress } = require("../controllers/settings.controller");
+const { createSettings, getSettings, updateHospitalNiche, updatePharmacyBillingMode, updatePrintSettings, updateFeeConfig, updateClosingConfig, updateFinancialVisibility, updateServiceArea, updateReportsLock, verifyReportsLock, getReportAddress, checkReportAddress } = require("../controllers/settings.controller");
 const router = express.Router();
 
 //
@@ -46,6 +46,9 @@ router.post("/settings", createSettings);
 /** @route POST /settings/niche — set hospital type (government/private) + private extras (Super Admin only) */
 router.post("/settings/niche", updateHospitalNiche);
 
+/** @route POST /settings/pharmacy-billing — override whether the pharmacy charges, independent of hospitalType (Super Admin only) */
+router.post("/settings/pharmacy-billing", updatePharmacyBillingMode);
+
 /** @route POST /settings/print — update receipt / slip print text (Super Admin + MS) */
 router.post("/settings/print", updatePrintSettings);
 
@@ -54,6 +57,9 @@ router.post("/settings/feeconfig", updateFeeConfig);
 
 /** @route POST /settings/closing — official day-end closing time (Super Admin + MS) */
 router.post("/settings/closing", updateClosingConfig);
+
+/** @route POST /settings/financial-visibility — show/hide money tiles on Hospital Overview + Revenue Dashboard (Super Admin + MS) */
+router.post("/settings/financial-visibility", updateFinancialVisibility);
 
 /** @route POST /settings/service-area — Tehsils/Union Councils this hospital registers patients from (Super Admin + MS) */
 router.post("/settings/service-area", updateServiceArea);

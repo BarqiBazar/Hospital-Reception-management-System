@@ -3,6 +3,7 @@ import { Chart } from "primereact/chart";
 import { Tile, SectionHeader, pkr } from "@/features/workspace/components/dashboardKit";
 import { usePharmacy } from "../hooks/usePharmacy";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
+import { useSettings } from "@/hooks/useSettings";
 
 const GRANULARITIES = [
   { key: "daily", label: "Day" },
@@ -29,8 +30,12 @@ const trendChart = (trend) => ({
 export const DashboardPanel = () => {
   const { getDashboard, isLoading } = usePharmacy();
   const { showGlobalToast } = useContext(GlobalToastContext);
+  const { settings } = useSettings();
   const [granularity, setGranularity] = useState("daily");
   const [data, setData] = useState(null);
+
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   const load = async (g) => {
     try {
@@ -42,18 +47,30 @@ export const DashboardPanel = () => {
   };
   useEffect(() => { load(granularity); }, [granularity]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const kpis = data?.kpis || { remainingPacks: 0, lowStockCount: 0, dispensesToday: 0, revenueToday: 0 };
+  const kpis = data?.kpis || { remainingPacks: 0, lowStockCount: 0, dispensesToday: 0, revenueToday: 0, outstandingDue: 0 };
   const hospitalType = data?.hospitalType || "government";
   const chart = trendChart(data?.trend || []);
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div>
+        <h2 className="hms-page-title">{greeting}</h2>
+        <p className="hms-page-subtitle">
+          {settings?.clinicName || "Hospital Management System"} ·{" "}
+          {new Date().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
+        </p>
+      </div>
+
+      <div className={`grid grid-cols-2 ${hospitalType === "private" ? "md:grid-cols-5" : "md:grid-cols-4"} gap-3`}>
         <Tile label="Remaining Stock (packs)" value={kpis.remainingPacks} tone="#2563eb" icon="pi pi-box" />
         <Tile label="Low Stock Items" value={kpis.lowStockCount} tone="#f59e0b" icon="pi pi-exclamation-triangle" hint={kpis.lowStockCount > 0 ? "Needs reordering" : "All good"} />
         <Tile label="Dispensed Today" value={kpis.dispensesToday} tone="#8b5cf6" icon="pi pi-send" />
         {hospitalType === "private" ? (
-          <Tile label="Revenue Today" value={pkr(kpis.revenueToday)} tone="#16a34a" icon="pi pi-wallet" />
+          <>
+            <Tile label="Revenue Today" value={pkr(kpis.revenueToday)} tone="#16a34a" icon="pi pi-wallet" />
+            <Tile label="Outstanding Due" value={pkr(kpis.outstandingDue)} tone="#dc2626" icon="pi pi-credit-card"
+              hint={kpis.outstandingDue > 0 ? "Khata balance" : "Nothing owed"} />
+          </>
         ) : (
           <Tile label="Hospital Type" value="Government" tone="#16a34a" icon="pi pi-building" hint="Medicines dispensed free" />
         )}

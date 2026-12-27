@@ -227,6 +227,14 @@ const router = createHashRouter([
             ),
           },
           {
+            path: "/pharmacy/expenses",
+            element: (
+              <AuthLayout path="/pharmacy/expenses">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
             path: "/hospital-setup",
             element: (
               <AuthLayout path="/hospital-setup">

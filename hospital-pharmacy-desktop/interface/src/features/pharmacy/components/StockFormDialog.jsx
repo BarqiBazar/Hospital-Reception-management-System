@@ -24,10 +24,25 @@ const toIso = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
  */
 export const StockFormDialog = ({ visible, stock, products, distributors, hospitalType, onHide, onSuccess }) => {
   const [form, setForm] = useState(EMPTY);
+  const [scanBarcodeInput, setScanBarcodeInput] = useState("");
+  const [scanQrInput, setScanQrInput] = useState("");
   const { createStock, updateStock, isLoading } = usePharmacy();
   const { showGlobalToast } = useContext(GlobalToastContext);
   const isEdit = !!stock?._id;
   const isPrivate = hospitalType === "private";
+
+  // Scanning the medicine's OWN barcode or QR code (new stock only — the medicine can't be changed
+  // once a batch exists) selects the Medicine field instantly, same mechanism as the Dispense screen's
+  // scan box. Two separate boxes because a medicine may carry either or both codes.
+  const handleScan = (field, value, clear) => {
+    const code = value.trim();
+    if (!code) return;
+    const match = products.find((p) => p[field] && p[field] === code);
+    if (match) { set({ product_id: match._id }); clear(); }
+    else showGlobalToast({ severity: "warn", summary: "No match", detail: `No medicine found for that ${field === "barcode" ? "barcode" : "QR code"}.`, life: 3500 });
+  };
+  const handleScanBarcodeEnter = (e) => { if (e.key === "Enter") handleScan("barcode", scanBarcodeInput, () => setScanBarcodeInput("")); };
+  const handleScanQrEnter = (e) => { if (e.key === "Enter") handleScan("qrCode", scanQrInput, () => setScanQrInput("")); };
 
   useEffect(() => {
     if (visible) {
@@ -38,12 +53,14 @@ export const StockFormDialog = ({ visible, stock, products, distributors, hospit
         stockWarning: stock.stockWarning ?? 0, barcode: stock.barcode || "", qrCode: stock.qrCode || "",
         retailPrice: stock.retailPrice || null,
       } : EMPTY);
+      setScanBarcodeInput("");
+      setScanQrInput("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, stock]);
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
-  const isValid = !!form.product_id && !!form.distributor_id && form.batchNumber.trim().length > 0
+  const isValid = !!form.product_id && (!isPrivate || !!form.distributor_id) && form.batchNumber.trim().length > 0
     && !!form.expiryDate && (!isPrivate || Number(form.retailPrice) > 0);
 
   const handleSubmit = async (e) => {
@@ -65,6 +82,26 @@ export const StockFormDialog = ({ visible, stock, products, distributors, hospit
     <Dialog visible={visible} style={{ width: "42rem" }} breakpoints={{ "960px": "90vw" }}
       header={isEdit ? "Edit Stock" : "Add Stock"} modal draggable={false} onHide={onHide}>
       <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+        {!isEdit && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="flex flex-col gap-2">
+              <label htmlFor="sScanBarcode" className="flex items-center gap-1.5">
+                <i className="pi pi-barcode" style={{ fontSize: "0.8rem" }} />
+                Scan Barcode
+              </label>
+              <InputText id="sScanBarcode" value={scanBarcodeInput} onChange={(e) => setScanBarcodeInput(e.target.value)}
+                onKeyDown={handleScanBarcodeEnter} placeholder="Scan the medicine's barcode to select it…" />
+            </div>
+            <div className="flex flex-col gap-2">
+              <label htmlFor="sScanQr" className="flex items-center gap-1.5">
+                <i className="pi pi-qrcode" style={{ fontSize: "0.8rem" }} />
+                Scan QR Code
+              </label>
+              <InputText id="sScanQr" value={scanQrInput} onChange={(e) => setScanQrInput(e.target.value)}
+                onKeyDown={handleScanQrEnter} placeholder="Scan the medicine's QR code to select it…" />
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="flex flex-col gap-2">
             <label htmlFor="sProduct">Medicine *</label>
@@ -72,9 +109,10 @@ export const StockFormDialog = ({ visible, stock, products, distributors, hospit
               placeholder="Select a medicine" filter disabled={isEdit} onChange={(e) => set({ product_id: e.value })} />
           </div>
           <div className="flex flex-col gap-2">
-            <label htmlFor="sDistributor">Supplier *</label>
+            <label htmlFor="sDistributor">Supplier{isPrivate ? " *" : ""}</label>
             <Dropdown id="sDistributor" value={form.distributor_id} options={distributors} optionLabel="title" optionValue="_id"
-              placeholder="Select a supplier" filter onChange={(e) => set({ distributor_id: e.value })} />
+              placeholder={isPrivate ? "Select a supplier" : "Select a supplier (optional)"} filter showClear={!isPrivate}
+              onChange={(e) => set({ distributor_id: e.value ?? "" })} />
           </div>
           <div className="flex flex-col gap-2">
             <label htmlFor="sBatch">Batch Number *</label>

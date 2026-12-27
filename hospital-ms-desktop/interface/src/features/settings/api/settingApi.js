@@ -73,6 +73,12 @@ export const settingsApi = {
     return response.data;
   },
 
+  // Show/hide the money tiles on Hospital Overview + Revenue Dashboard, for every user — Super Admin + MS.
+  updateFinancialVisibility: async (showFinancialFigures) => {
+    const response = await apiClient.post('settings/financial-visibility', { showFinancialFigures });
+    return response.data;
+  },
+
   // Service area (Tehsils/Union Councils this hospital registers patients from) — Super Admin + MS.
   updateServiceArea: async (payload) => {
     const response = await apiClient.post('settings/service-area', payload);

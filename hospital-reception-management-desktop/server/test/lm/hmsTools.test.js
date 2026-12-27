@@ -59,7 +59,7 @@ class AllDocsDb extends FakeDb {
 const loadSystem = (labtestsDocs) => {
   const dbLabTests = new AllDocsDb().seed(labtestsDocs);
   const others = {};
-  for (const n of ["dbStaff", "dbAdmin", "dbAppointments", "dbPatients", "dbPatientsId", "dbSettings", "dbTransactions", "dbTransactionsRef", "dbExpenses", "dbExpenseCategories", "dbDoctors", "dbOpds", "dbVisitCategories", "dbLocations", "dbClosings"]) others[n] = new AllDocsDb();
+  for (const n of ["dbStaff", "dbAdmin", "dbAppointments", "dbPatients", "dbPatientsId", "dbSettings", "dbTransactions", "dbTransactionsRef", "dbExpenses", "dbExpenseCategories", "dbDoctors", "dbOpds", "dbVisitCategories", "dbLocations", "dbClosings", "dbPharmacy"]) others[n] = new AllDocsDb();
   mockDbConfig({ ...others, dbLabTests, HMS_ENV: "production", COUCH_DB_URI: "", SYNC_ENABLED: false });
   const controller = freshRequire("controllers/system.controller");
   return { controller, dbLabTests };
@@ -119,7 +119,7 @@ test("REPLICATION: the laboratory records (labtests), their report PDFs (labfile
   assert.ok(active.includes("labconfig"), "labconfig (tests, categories, templates: no patient data) must be synchronised");
   assert.ok(/^syncDatabase\(dbLabTests/m.test(src));
   const expected = ["staff", "admin", "appointments", "patients", "patients_id", "settings", "transactions", "expenses", "expensecategories",
-    "products", "stock", "stock_history", "refund", "refund_ref", "doctor", "opds", "visitcategories", "procedures", "locations", "closings", "ledger", "claims", "rollups", "audit", "labconfig", "labtests", "labfiles", "ambulance"];
+    "products", "stock", "stock_history", "refund", "refund_ref", "doctor", "opds", "visitcategories", "procedures", "locations", "closings", "ledger", "claims", "rollups", "audit", "labconfig", "labtests", "labfiles", "ambulance", "pharmacy"];
   assert.deepEqual([...active].sort(), [...expected].sort(), "the 24 previously synced databases plus the shared laboratory configuration, the laboratory records, the report PDFs and the ambulance module");
 });
 

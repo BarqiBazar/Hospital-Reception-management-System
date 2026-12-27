@@ -28,6 +28,7 @@ export const routePermissions = {
     "/pharmacy/suppliers": ["pharmacycatalog.view", "pharmacycatalog.manage"],
     "/pharmacy/categories": ["pharmacycatalog.view", "pharmacycatalog.manage"],
     "/pharmacy/reports": ["pharmacyreports.view", "pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/expenses": ["pharmacyexpenses.view", "pharmacyexpenses.create", "pharmacyexpenses.edit", "pharmacyexpenses.delete"],
     // Hospital Setup is Super-Admin territory for FEES (the server refuses staff writes), but the
     // Medical Superintendent must reach it to set the day-end closing time — the one control on that
     // screen they are allowed to change. Gating it on "staff.view" (which only the MS preset grants)
