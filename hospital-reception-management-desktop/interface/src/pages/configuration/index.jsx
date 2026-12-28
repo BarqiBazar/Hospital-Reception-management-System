@@ -5,7 +5,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { OpdDataTable } from "@/features/opds/components/OpdDataTable";
 import { ProcedureDataTable } from "@/features/procedures/components/ProcedureDataTable";
 import { LocationDataTable } from "@/features/locations/components/LocationDataTable";
-import { DoctorDataTable } from "@/features/doctors/components/DoctorDataTable";
+import { DoctorScheduleView } from "@/features/doctors/components/DoctorScheduleView";
 import { PrintSettingsEditor } from "@/features/settings/components/PrintSettingsEditor";
 import { PrinterSelector } from "@/features/system/components/PrinterSelector";
 import { LabConfiguration } from "@/features/lm/components/LabConfiguration";
@@ -24,7 +24,7 @@ const SECTIONS = [
   { key: "opds", label: "OPDs", icon: "pi pi-building", hint: "Departments & consultation fees", perm: "opds" },
   { key: "procedures", label: "Procedures", icon: "pi pi-briefcase", hint: "Chargeable procedures", perm: "procedures" },
   { key: "locations", label: "Locations", icon: "pi pi-map-marker", hint: "District → Tehsil → UC → Village", perm: "locations" },
-  { key: "doctors", label: "Doctors", icon: "pi pi-user-plus", hint: "Consultants & specialities", perm: "doctors" },
+  { key: "doctors", label: "Doctors", icon: "pi pi-user-plus", hint: "Consultants, weekly/monthly schedule & roster PDF", perm: "doctors" },
   { key: "printing", label: "Printing", icon: "pi pi-print", hint: "Desk doc types & printers", perm: "opds" },
   { key: "receipt", label: "Receipt Text", icon: "pi pi-pencil", hint: "Header & footer lines", perm: "opds" },
   // Laboratory setup (tests, templates, sample types, report layout...). Super Admin only: the server refuses everyone else.
@@ -108,7 +108,7 @@ const ConfigurationPage = () => {
             {activeSection.key === "opds" && <OpdDataTable {...tableProps} />}
             {activeSection.key === "procedures" && <ProcedureDataTable {...tableProps} />}
             {activeSection.key === "locations" && <LocationDataTable {...tableProps} />}
-            {activeSection.key === "doctors" && <DoctorDataTable {...tableProps} />}
+            {activeSection.key === "doctors" && <DoctorScheduleView embedded />}
             {activeSection.key === "printing" && <PrinterSelector />}
             {activeSection.key === "receipt" && <PrintSettingsEditor />}
             {activeSection.key === "laboratory" && <LabConfiguration embedded />}

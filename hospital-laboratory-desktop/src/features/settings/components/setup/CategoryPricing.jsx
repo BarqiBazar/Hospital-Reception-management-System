@@ -142,16 +142,26 @@ export const CategoryPricing = ({
     if (item) writeItem(service, item, next); else writeService("general", next);
   };
 
-  /** One priced row inside the Specialist / Laboratory boxes. */
+  /**
+   * One priced row inside the Specialist / Laboratory boxes.
+   *
+   * The standard price is shown ONLY when a row has its own override — right there, struck through,
+   * so "was X, now Y" is a glance. At the standard price it would just repeat the number already in
+   * the field beside it, so it is left out rather than printed twice.
+   */
   const itemRow = (service, item, i, base) => {
     const rule = effRule(service, item);
     const due = applyBilling(base, rule);
     const own = isOwn(service, item);
     return (
-      <div key={itemKey(item)} className="flex items-center gap-2 px-3 py-1.5" style={{ borderBottom: "1px solid #f8fafc" }}>
+      <div key={itemKey(item)} className="flex items-center gap-2.5 px-3 py-2"
+        style={{ borderBottom: "1px solid #f8fafc", background: i % 2 ? "#fafbfc" : "transparent" }}>
         <Num n={i + 1} />
         <span className="flex-1 min-w-0 truncate text-sm" title={item.name}>{item.name}</span>
-        <span className="shrink-0 text-right text-xs text-gray-400" style={{ width: "5.5rem" }}>{pkr(base)}</span>
+        <span className="shrink-0 text-right text-xs text-gray-400 line-through" style={{ width: "4.5rem" }}
+          title={`Standard price: ${pkr(base)}`}>
+          {own ? pkr(base) : ""}
+        </span>
         <PriceField value={due} own={own} onCommit={(v) => commitPrice(service, item, v, base)} />
         <RowSave dirty={isRowDirty(service, item)}
           busy={savingKey === `cat:${type.name}:${service}:${itemKey(item)}`}

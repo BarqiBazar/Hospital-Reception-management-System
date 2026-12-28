@@ -19,6 +19,14 @@ export const DebouncedSearch = ({
   placeholder = "Search…",
   delay = SEARCH_DEBOUNCE_MS,
   minWidth = "17rem",
+  // Both optional, and both pass straight through to the underlying InputText unchanged for every
+  // existing caller: `onKeyDown` lets a caller act on the RAW (not yet debounced) keystroke — a
+  // barcode/QR scanner types its whole payload in milliseconds and sends Enter, too fast to wait out
+  // `delay` — and `inputRef` lets a caller refocus the box (e.g. after picking a result) without a
+  // second, divergent input implementation (see pharmacy/components/DispensePanel.jsx).
+  onKeyDown,
+  inputRef,
+  autoFocus,
 }) => {
   const [text, setText] = useState(initialValue);
   const debounced = useDebounce(text, delay);
@@ -36,8 +44,11 @@ export const DebouncedSearch = ({
         <i className={pending ? "pi pi-spin pi-spinner" : "pi pi-search"} style={{ fontSize: "0.9rem" }} />
       </span>
       <InputText
+        ref={inputRef}
         value={text}
         onChange={(e) => setText(e.target.value)}
+        onKeyDown={onKeyDown}
+        autoFocus={autoFocus}
         placeholder={placeholder}
         className="w-full"
         style={{ paddingLeft: "2.2rem", paddingRight: text ? "2.2rem" : "0.75rem" }}

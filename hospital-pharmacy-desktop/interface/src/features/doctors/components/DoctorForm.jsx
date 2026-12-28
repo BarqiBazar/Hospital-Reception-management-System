@@ -6,6 +6,7 @@ import { Button } from "primereact/button";
 import { useDoctor } from "../hooks/useDoctor";
 import { useOpd } from "@/features/opds/hooks/useOpd";
 import { ScheduleEditor } from "./ScheduleEditor";
+import { MonthlyScheduleEditor } from "./MonthlyScheduleEditor";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
 const STATUS_OPTIONS = [
@@ -33,6 +34,9 @@ const DoctorForm = ({
   const [status, setStatus] = useState(initialData?.status || "active");
   const [schedule, setSchedule] = useState(
     Array.isArray(initialData?.schedule) ? initialData.schedule : []
+  );
+  const [monthlySchedule, setMonthlySchedule] = useState(
+    Array.isArray(initialData?.monthlySchedule) ? initialData.monthlySchedule : []
   );
   const [opdId, setOpdId] = useState(initialData?.opd?.id || null);
   const [opds, setOpds] = useState([]);
@@ -78,11 +82,31 @@ const DoctorForm = ({
     });
   }, [schedule]);
 
+  // Same rule as scheduleValid, keyed by exact date instead of weekday — mirrors the server's own
+  // findMonthlyScheduleOverlap (doctor.controller.js).
+  const monthlyScheduleValid = useMemo(() => {
+    const windowsOk = monthlySchedule.every(
+      (s) =>
+        TIME_REGEX.test(s.startTime) &&
+        TIME_REGEX.test(s.endTime) &&
+        toMinutes(s.startTime) < toMinutes(s.endTime) &&
+        Number(s.slotLength) > 0
+    );
+    if (!windowsOk) return false;
+    const byDate = {};
+    monthlySchedule.forEach((s) => { (byDate[s.date] ||= []).push(s); });
+    return Object.values(byDate).every((shifts) => {
+      const sorted = [...shifts].sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
+      return sorted.every((s, i) => i === 0 || toMinutes(s.startTime) >= toMinutes(sorted[i - 1].endTime));
+    });
+  }, [monthlySchedule]);
+
   const isFormValid =
     doctorName.trim() &&
     specialization.trim() &&
     Number(doctorFee) >= 0 &&
-    scheduleValid;
+    scheduleValid &&
+    monthlyScheduleValid;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -95,6 +119,7 @@ const DoctorForm = ({
       doctorFee: Number(doctorFee) || 0,
       status,
       schedule,
+      monthlySchedule,
       opd: selectedOpd ? { id: selectedOpd._id, name: selectedOpd.name } : null,
     };
 
@@ -117,6 +142,7 @@ const DoctorForm = ({
         setDoctorFee(0);
         setStatus("active");
         setSchedule([]);
+        setMonthlySchedule([]);
         setOpdId(null);
       }
       onSuccess?.();
@@ -198,6 +224,15 @@ const DoctorForm = ({
           their time window &amp; slot length.
         </small>
         <ScheduleEditor value={schedule} onChange={setSchedule} />
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <label className="font-semibold">Monthly Schedule (optional)</label>
+        <small className="text-gray-500 -mt-1">
+          For dates that don't follow the weekly pattern above — pick specific calendar dates and
+          give each its own shift(s). Works alongside the Weekly Schedule, or on its own.
+        </small>
+        <MonthlyScheduleEditor value={monthlySchedule} onChange={setMonthlySchedule} />
       </div>
 
       <div className="flex gap-2 justify-end">

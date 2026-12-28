@@ -247,7 +247,9 @@ export default function Navbar() {
 
     // Minimal, paper-slip nav. Reception: Registration + Patients + Transactions. Money/reports for
     // accountant & MS. Setup/users/system for the Super Admin. Old catalogs (OPDs, visit categories,
-    // lab tests, procedures, doctors, appointments, queue) are retired for now.
+    // lab tests, procedures, appointments, queue) are retired for now — "doctors" was reactivated: the
+    // Medical Superintendent needs a place to add doctors (name, specialty, weekly timings) and print
+    // the roster for the notice board.
     const isReception = staffRole === "receptionist";
     // Reception starts on the registration form (its Home). Everyone else gets the dashboard Home.
     if (isReception) items.push(nav("Registration", "pi pi-id-card", "/"));
@@ -264,13 +266,22 @@ export default function Navbar() {
     if (userRole === "admin" || staffRole === "admin" || hasPermission("patientflow", "view")) {
       items.push(nav("Patient Flow", "pi pi-sitemap", "/patient-flow"));
     }
+    // Doctors (name, specialty, weekly/monthly schedule, roster PDF) moved into Hospital Configuration
+    // ("Doctors" section) — no longer its own top-level tab here; /doctor-schedule now redirects there.
     // Laboratory Reports: its OWN top-level item beside Patients and Patient Flow (not inside the Laboratory or Reports dropdowns).
     // The Super Admin opens the administrator page; a receptionist holding labreports.view opens the reception page.
     if (userRole === "admin") items.push(nav("Laboratory Reports", "pi pi-file-pdf", "/lms/admin-reports"));
     else if (isReception) items.push(nav("Laboratory Reports", "pi pi-file-pdf", "/lms/lab-reports"));
     // A receptionist sees only THEIR OWN collections + a personal analytics tab + their cash ledger.
-    if (isReception) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
-    if (hasPermission("transactions", "view")) items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
+    // "My Day" is Super-Admin-controlled (System Config -> Reports Lock section) — hidden on the
+    // Reception app entirely when turned off, not merely greyed out.
+    if (isReception && settings?.showMyDayPanel !== false) items.push(nav("My Day", "pi pi-chart-bar", "/my-day"));
+    // "My Collections" (the reception label for this tab) is Super-Admin-controlled the same way "My
+    // Day" is — hidden on the Reception app entirely when turned off. Never affects the Super
+    // Admin/MS's own "Transactions" view.
+    if (hasPermission("transactions", "view") && !(isReception && settings?.showMyCollectionsPanel === false)) {
+      items.push(nav(isReception ? "My Collections" : "Transactions", "pi pi-money-bill", "/transactions"));
+    }
     if (isReception) items.push(nav("Day List", "pi pi-list", "/patient-list"));
     if (isReception) items.push(nav("My Ledger", "pi pi-wallet", "/my-ledger"));
     if (hasPermission("ambulance", "view")) items.push(nav("Ambulance", "pi pi-car", "/ambulance"));
@@ -293,19 +304,19 @@ export default function Navbar() {
 
     if (hasPermission("expenses", "view")) items.push(nav("Expenses", "pi pi-wallet", "/expenses"));
 
-    // Super Admin only: hospital setup (fees & types), user accounts, system config.
-    // The MS needs this screen too: they are the role allowed to set the day-end closing time
-    // (HospitalSetup's own canEditClosing says so), and the link was only ever shown to the Super
-    // Admin — so that control existed but was unreachable. Fees stay read-only for them.
+    // Super Admin only: user accounts, system config.
     // Laboratory module: Super Admin only (the Medical Superintendent has no laboratory access).
     if (userRole === "admin") {
       // One page, so a plain link (no dropdown). Lab Orders / Samples / Results / Reports are the technician's work: not offered to the
       // Super Admin (nav() drops them too). Lab Backup is in System Config > Data & Backup; laboratory configuration in Configuration.
       items.push(nav("Laboratory", "pi pi-flask", "/lms/dashboard"));
     }
-    if (userRole === "admin" || staffRole === "admin") items.push(nav("Hospital Setup", "pi pi-building", "/hospital-setup"));
     if (userRole === "admin") items.push(nav("User Management", "pi pi-user-edit", "/staff"));
-    if (hasPermission("system", "view")) items.push(nav("System Config", "pi pi-cog", "/system"));
+    // Hospital Setup (fees & types) now lives INSIDE System Config as one of its sections, not as its
+    // own top-level tab — so it needs the same gate System Config has. The MS needs this too: they are
+    // the role allowed to set the day-end closing time (HospitalSetup's own canEditClosing says so), so
+    // staffRole "admin" gets System Config even without an explicit permissions.system.view grant.
+    if (hasPermission("system", "view") || staffRole === "admin") items.push(nav("System Config", "pi pi-cog", "/system"));
 
     // Printing has ONE home per role. Admin/MS: the Hospital Configuration page (its Printing tab
     // carries the full print management) — link it, or the page is unreachable. Desk roles flow

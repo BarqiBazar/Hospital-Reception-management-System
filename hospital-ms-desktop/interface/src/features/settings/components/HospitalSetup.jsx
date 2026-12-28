@@ -55,7 +55,7 @@ const newId = () => `i-new-${Math.random().toString(36).slice(2, 10)}`;
  * once at commissioning) and anything about whether a patient's card is active (a per-visit question,
  * answered at the registration desk).
  */
-export const HospitalSetup = () => {
+export const HospitalSetup = ({ embedded = false } = {}) => {
   const { isAdmin, staffRole } = useAuth();
   const { settings, setSettings } = useSettings();
   const { showGlobalToast } = useContext(GlobalToastContext);
@@ -79,9 +79,14 @@ export const HospitalSetup = () => {
   const [catDraft, setCatDraft] = useState(null);
   const isPrivate = hospitalType === "private";
 
-  // The screen fills the viewport: the lists scroll inside their own boxes, the page never does.
+  // The screen fills the viewport: the lists scroll inside their own boxes, the page never does. That
+  // suits the standalone screen, but embedded inside System Config's sidebar layout the remaining
+  // height was too short for an 11-row list to feel readable without an inner scrollbar — there, the
+  // list grows to its natural height instead and the SYSTEM CONFIG PAGE scrolls, same as its other
+  // sections (Data & Backup, Devices, …) already do.
   const screenRef = useRef(null);
-  const screenHeight = useFillViewport(screenRef, { gap: 40 });
+  const fillHeight = useFillViewport(screenRef, { gap: 40 });
+  const screenHeight = embedded ? undefined : fillHeight;
 
   // Everything the Save button writes, as one comparable value — the dirty check and the payload.
   const snapshot = (o) => JSON.stringify({
@@ -437,17 +442,24 @@ export const HospitalSetup = () => {
 
   return (
     <div ref={screenRef} className="w-full flex flex-col" style={{ height: screenHeight }}>
-      {/* ===== HEADER — identity and the ONE Save button for the whole screen ===== */}
+      {/* ===== HEADER — identity and the ONE Save button for the whole screen =====
+          Embedded in System Config, the icon/title/subtitle would just repeat the section header the
+          host page already prints above this component — only the Save button (and dirty badge) earn
+          their place here, and dropping the rest gives the lists below more of the fixed-height screen. */}
       <div className="flex items-center gap-3 shrink-0 mb-3">
-        <span className="flex items-center justify-center h-10 w-10 rounded-xl shrink-0" style={{ background: "#2563eb", color: "#fff" }}>
-          <i className="pi pi-building" style={{ fontSize: "1.15rem" }} />
-        </span>
-        <div className="min-w-0">
-          <div className="text-xl font-bold leading-tight">Hospital Setup</div>
-          <div className="text-xs text-gray-500 truncate">
-            Each tab is a patient category and what it pays. Base Prices, on the right, is the hospital's own price list.
-          </div>
-        </div>
+        {!embedded && (
+          <>
+            <span className="flex items-center justify-center h-10 w-10 rounded-xl shrink-0" style={{ background: "#2563eb", color: "#fff" }}>
+              <i className="pi pi-building" style={{ fontSize: "1.15rem" }} />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xl font-bold leading-tight">Hospital Setup</div>
+              <div className="text-xs text-gray-500 truncate">
+                Each tab is a patient category and what it pays. Base Prices, on the right, is the hospital's own price list.
+              </div>
+            </div>
+          </>
+        )}
         {dirty && (
           <span className="ml-auto text-[11px] font-semibold rounded-full px-2.5 py-1 shrink-0 flex items-center gap-1.5"
             style={{ background: "#fef3c7", color: "#b45309" }}>

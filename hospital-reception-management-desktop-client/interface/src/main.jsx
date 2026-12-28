@@ -15,6 +15,8 @@ import { createHashRouter, Navigate, RouterProvider } from "react-router-dom";
 import SettingsProvider from "./providers/SettingsProvider.jsx";
 import { AuthLayout } from "./components/index.js";
 import { ReportsLockGate } from "./features/settings/components/ReportsLockGate.jsx";
+import { MyDayGate } from "./features/settings/components/MyDayGate.jsx";
+import { MyCollectionsGate } from "./features/settings/components/MyCollectionsGate.jsx";
 
 import {
   AdminLogin,
@@ -39,7 +41,6 @@ import {
   FeeCollectionPage,
   DashboardPage,
   ReconciliationPage,
-  DoctorSchedulePage,
   HospitalSetupPage,
   PrinterPage,
   StaffOverviewPage,
@@ -148,12 +149,9 @@ const router = createHashRouter([
             ),
           },
           {
+            // Doctor schedule now lives inside Hospital Configuration (its "Doctors" section); old links and bookmarks land there.
             path: "/doctor-schedule",
-            element: (
-              <AuthLayout path="/doctor-schedule">
-                <DoctorSchedulePage />
-              </AuthLayout>
-            ),
+            element: <Navigate to="/configuration?section=doctors" replace />,
           },
           {
             path: "/ambulance",
@@ -164,9 +162,72 @@ const router = createHashRouter([
             ),
           },
           {
+            // Bare "/pharmacy" is the single nav link other roles (Super Admin, Accountant, a
+            // receptionist with the permission) get; the Pharmacist's own navbar links straight to
+            // each /pharmacy/<section> below (see components/Navbar.jsx).
             path: "/pharmacy",
+            element: <Navigate to="/pharmacy/dashboard" replace />,
+          },
+          {
+            path: "/pharmacy/dashboard",
             element: (
-              <AuthLayout path="/pharmacy">
+              <AuthLayout path="/pharmacy/dashboard">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/dispense",
+            element: (
+              <AuthLayout path="/pharmacy/dispense">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/stock",
+            element: (
+              <AuthLayout path="/pharmacy/stock">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/medicines",
+            element: (
+              <AuthLayout path="/pharmacy/medicines">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/suppliers",
+            element: (
+              <AuthLayout path="/pharmacy/suppliers">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/categories",
+            element: (
+              <AuthLayout path="/pharmacy/categories">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/reports",
+            element: (
+              <AuthLayout path="/pharmacy/reports">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/expenses",
+            element: (
+              <AuthLayout path="/pharmacy/expenses">
                 <PharmacyPage />
               </AuthLayout>
             ),
@@ -447,7 +508,7 @@ const router = createHashRouter([
             path: "/transactions",
             element: (
               <AuthLayout path="/transactions">
-                <Transactions />
+                <MyCollectionsGate><Transactions /></MyCollectionsGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -456,7 +517,7 @@ const router = createHashRouter([
             path: "/my-day",
             element: (
               <AuthLayout path="/my-day">
-                <ReceptionAnalytics />
+                <MyDayGate><ReceptionAnalytics /></MyDayGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,

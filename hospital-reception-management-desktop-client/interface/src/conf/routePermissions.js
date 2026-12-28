@@ -17,9 +17,18 @@ export const routePermissions = {
     "/staff/create": "staff.create",
     "/doctors": "doctors.view",
     "/doctor/create": "doctors.create",
-    "/doctor-schedule": "dashboard.view",
+    // "/doctor-schedule" is deliberately absent: it only ever redirects to /configuration?section=doctors (see main.jsx).
     "/ambulance": "ambulance.view",
-    "/pharmacy": ["pharmacycatalog.view", "pharmacycatalog.manage", "pharmacydispense.view", "pharmacydispense.create", "pharmacypurchase.view", "pharmacypurchase.manage"],
+    // "/pharmacy" itself is deliberately absent: it only ever redirects to /pharmacy/dashboard (see
+    // main.jsx), so the real permission check happens on the dashboard route below.
+    "/pharmacy/dashboard": ["pharmacyreports.view", "pharmacydispense.view", "pharmacydispense.create", "pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/dispense": ["pharmacydispense.view", "pharmacydispense.create"],
+    "/pharmacy/stock": ["pharmacycatalog.view", "pharmacycatalog.manage", "pharmacypurchase.view", "pharmacypurchase.manage"],
+    "/pharmacy/medicines": ["pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/suppliers": ["pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/categories": ["pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/reports": ["pharmacyreports.view", "pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/expenses": ["pharmacyexpenses.view", "pharmacyexpenses.create", "pharmacyexpenses.edit", "pharmacyexpenses.delete"],
     // Hospital Setup is Super-Admin territory for FEES (the server refuses staff writes), but the
     // Medical Superintendent must reach it to set the day-end closing time — the one control on that
     // screen they are allowed to change. Gating it on "staff.view" (which only the MS preset grants)
@@ -138,6 +147,9 @@ export const resolveLandingRoute = (permissions, staffRole) => {
         admin: ["/", "/registration", "/transactions", "/dashboard", "/patients"],
         // The laboratory technician works from the laboratory worklist.
         lab_technician: ["/lms/orders", "/"],
+        // The pharmacist has no "dashboard.view" (that's the general home, a different permission),
+        // so without this they'd land on "/" — always openable (OPEN_ROUTES) but blank for them.
+        pharmacist: ["/pharmacy/dashboard", "/pharmacy/dispense", "/pharmacy/stock", "/"],
     }[staffRole] || ["/"];
 
     for (const route of preferred) {

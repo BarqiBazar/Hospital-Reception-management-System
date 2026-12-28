@@ -33,6 +33,10 @@ const pharmacyViews = {
       })
       .map((d) => ({ id: d._id, doc: { ...d } }));
   },
+  "pharmacy/byAdminAndOutstanding": (docs, opts) =>
+    docs
+      .filter((d) => !d._deleted && d.type === "dispense" && d.paymentStatus && d.paymentStatus !== "paid" && owner(d) === opts.key)
+      .map((d) => ({ id: d._id, doc: { ...d } })),
 };
 
 const settingsViews = {
@@ -247,4 +251,20 @@ test("stock summary's low-stock flag reads the batch-level reorder threshold, no
   assert.strictEqual(byName["Panadol"].lowStock, true, "1 remaining against a reorder point of 2 must flag low stock");
   assert.strictEqual(byName["Syrup X"].lowStock, false);
   assert.strictEqual(byName["Vitamin C"].lowStock, true);
+});
+
+// ---------------- Dashboard's low-stock chart data ----------------
+
+test("dashboard lists low-stock medicines aggregated per product, most critical (out of stock) first", async () => {
+  const { controller } = load(privateSettings);
+  const req = { user: pharmacist, query: {} };
+  const res = mockRes();
+  await controller.getDashboard(req, res);
+  assert.strictEqual(res.statusCode, 200);
+  const names = res.body.lowStockItems.map((r) => r.name);
+  assert.deepStrictEqual(names, ["Vitamin C", "Panadol"], "out of stock before merely low, Syrup X excluded (fine overall)");
+  const byName = Object.fromEntries(res.body.lowStockItems.map((r) => [r.name, r]));
+  assert.strictEqual(byName["Panadol"].remaining, 1);
+  assert.strictEqual(byName["Panadol"].threshold, 2);
+  assert.strictEqual(byName["Vitamin C"].remaining, 0);
 });

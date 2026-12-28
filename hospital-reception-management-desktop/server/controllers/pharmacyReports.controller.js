@@ -204,6 +204,25 @@ const getDashboard = async (req, res) => {
 
     const remainingPacks = stocks.reduce((s, st) => s + (Number(st.totalStock) || 0), 0);
     const lowStockCount = stocks.filter((st) => (Number(st.totalStock) || 0) <= (Number(st.stockWarning) || 0)).length;
+
+    // Same per-medicine aggregation as getLowStockReport (a product can have several batches, each
+    // with its own threshold) — for the dashboard's low-stock chart, so the chart and the dedicated
+    // report never disagree. Out-of-stock first, then by how far under threshold, worst first.
+    const lowStockByProduct = {};
+    for (const st of stocks) {
+      const p = productMap[st.product_id];
+      if (!p) continue;
+      const row = lowStockByProduct[p._id] || { product_id: p._id, name: p.name, remaining: 0, threshold: 0 };
+      row.remaining += Number(st.totalStock) || 0;
+      row.threshold += Number(st.stockWarning) || 0;
+      lowStockByProduct[p._id] = row;
+    }
+    const lowStockItems = Object.values(lowStockByProduct)
+      .filter((r) => r.remaining <= r.threshold)
+      .map((r) => ({ ...r, status: r.remaining <= 0 ? "out" : "low" }))
+      .sort((a, b) => (a.status === "out" ? 0 : 1) - (b.status === "out" ? 0 : 1) || (a.remaining - a.threshold) - (b.remaining - b.threshold))
+      .slice(0, 8);
+
     const todaysDispenses = dispenses.filter((d) => d.dispensedDate === today);
     const dispensesToday = todaysDispenses.length;
     const revenueToday = hospitalType === "private" ? todaysDispenses.reduce((s, d) => s + netRevenueOf(d), 0) : 0;
@@ -229,6 +248,7 @@ const getDashboard = async (req, res) => {
       trend: buildTrend(dispenses, stocks, productMap, granularity),
       granularity,
       topMedicines,
+      lowStockItems,
       generatedAt: new Date().toISOString(),
     });
   } catch (err) {

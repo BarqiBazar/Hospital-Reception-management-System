@@ -85,6 +85,18 @@ export const settingsApi = {
     return response.data;
   },
 
+  // Show/hide the "My Day" panel on the Reception app, for every receptionist — Super Admin + MS.
+  updateMyDayVisibility: async (showMyDayPanel) => {
+    const response = await apiClient.post('settings/myday-visibility', { showMyDayPanel });
+    return response.data;
+  },
+
+  // Show/hide the "My Collections" (Transactions) tab on the Reception app — Super Admin + MS.
+  updateMyCollectionsVisibility: async (showMyCollectionsPanel) => {
+    const response = await apiClient.post('settings/mycollections-visibility', { showMyCollectionsPanel });
+    return response.data;
+  },
+
   // Service area (Tehsils/Union Councils this hospital registers patients from) — Super Admin + MS.
   updateServiceArea: async (payload) => {
     const response = await apiClient.post('settings/service-area', payload);

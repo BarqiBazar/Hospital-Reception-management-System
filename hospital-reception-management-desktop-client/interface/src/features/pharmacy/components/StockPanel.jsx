@@ -9,6 +9,7 @@ import { usePharmacy } from "../hooks/usePharmacy";
 import { StockFormDialog } from "./StockFormDialog";
 import { RestockDialog } from "./RestockDialog";
 import { PurchasePricingDialog } from "./PurchasePricingDialog";
+import { StockHistoryDialog } from "./StockHistoryDialog";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString() : "—");
@@ -37,6 +38,7 @@ export const StockPanel = ({ canCreate, canEdit, canDelete, canManagePurchase, h
   const [stockDialog, setStockDialog] = useState({ visible: false, editing: null });
   const [restockDialog, setRestockDialog] = useState({ visible: false, row: null });
   const [purchaseDialog, setPurchaseDialog] = useState({ visible: false, row: null });
+  const [historyDialog, setHistoryDialog] = useState({ visible: false, row: null });
   const [first, setFirst] = useState(0);
   const [rows, setRows] = useState(10);
   const [filter, setFilter] = useState("");
@@ -108,6 +110,8 @@ export const StockPanel = ({ canCreate, canEdit, canDelete, canManagePurchase, h
       )}
       {canManagePurchase && <Button icon="pi pi-dollar" rounded text size="small" severity="help"
         onClick={() => setPurchaseDialog({ visible: true, row })} />}
+      <Button icon="pi pi-history" rounded text size="small" severity="secondary" title="Batch history"
+        onClick={() => setHistoryDialog({ visible: true, row })} />
       {canDelete && <Button icon="pi pi-trash" rounded text severity="danger" size="small" onClick={() => remove(row)} />}
     </div>
   );
@@ -142,7 +146,7 @@ export const StockPanel = ({ canCreate, canEdit, canDelete, canManagePurchase, h
         <Column header="Status" body={statusBody} />
         <Column header={hospitalType === "private" ? "Sale Price" : "Price"} body={retailBody} />
         {canManagePurchase && <Column header="Purchase Price" body={purchaseBody} />}
-        {(canEdit || canDelete || canManagePurchase) && <Column header="Actions" body={actionsBody} style={{ width: "10rem" }} />}
+        <Column header="Actions" body={actionsBody} style={{ width: "12rem" }} />
       </DataTable>
 
       <StockFormDialog
@@ -168,6 +172,11 @@ export const StockPanel = ({ canCreate, canEdit, canDelete, canManagePurchase, h
           onSuccess={refresh}
         />
       )}
+      <StockHistoryDialog
+        visible={historyDialog.visible}
+        stock={historyDialog.row}
+        onHide={() => setHistoryDialog({ visible: false, row: null })}
+      />
     </div>
   );
 };

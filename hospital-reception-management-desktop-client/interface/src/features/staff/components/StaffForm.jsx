@@ -58,6 +58,7 @@ const MODULES = [
   { key: "pharmacycatalog", label: "Pharmacy: Medicines, Categories & Stock (no price visibility beyond the sale price they enter)", actions: ["view", "manage"], roles: ["pharmacist"] },
   { key: "pharmacydispense", label: "Pharmacy: Dispense / Sell Counter", actions: ["view", "create"], roles: ["pharmacist"] },
   { key: "pharmacyreports", label: "Pharmacy: Reports (consumption / sales, no cost or profit)", actions: ["view"], roles: ["pharmacist"] },
+  { key: "pharmacyexpenses", label: "Pharmacy: Expenses (its own running costs — rent, utilities, salaries)", actions: ["view", "create", "edit", "delete"], roles: ["pharmacist"] },
   // No "settings" module: hospital identity / fees / appointment configuration is Super-Admin-only
   // (the server refuses staff writes), and the Super Admin bypasses this matrix entirely. It used to
   // be listed here AND force-granted to everyone, which made the System Settings screen the landing
@@ -75,7 +76,7 @@ const ROLE_PRESETS = {
   // The technician works only in the Laboratory module: no billing, no desk, no patient registration.
   lab_technician: { laborders: ["view", "create", "edit"], labreports: ["view"] },
   // The pharmacist works only in the Pharmacy module: no billing, no desk, no patient registration.
-  pharmacist: { pharmacycatalog: ["view", "manage"], pharmacydispense: ["view", "create"], pharmacyreports: ["view"] },
+  pharmacist: { pharmacycatalog: ["view", "manage"], pharmacydispense: ["view", "create"], pharmacyreports: ["view"], pharmacyexpenses: ["view", "create", "edit", "delete"] },
 };
 
 /**

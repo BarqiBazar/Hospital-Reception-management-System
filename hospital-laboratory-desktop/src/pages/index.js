@@ -29,6 +29,7 @@ import SystemPage from "./system";
 import CollectionsPage from "./collections";
 import ConfigurationPage from "./configuration";
 import AmbulancePage from "./ambulance";
+import PharmacyPage from "./pharmacy";
 
 
 export {
@@ -63,4 +64,5 @@ export {
     CollectionsPage,
     ConfigurationPage,
     AmbulancePage,
+    PharmacyPage,
 }

@@ -8,6 +8,7 @@ const SCHEDULE_DAYS = [
   "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
 ];
 const TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 const toMinutes = (t) => {
   const [h, m] = t.split(":").map(Number);
@@ -52,11 +53,49 @@ const findScheduleOverlap = (schedule) => {
   return null;
 };
 
+// Monthly schedule (dated, one-off shifts): { date: "YYYY-MM-DD", startTime, endTime, slotLength, label }.
+// Independent of the weekly recurring schedule above — a doctor who doesn't work a fixed weekday
+// pattern (or needs an exception on top of it) can be given exact calendar dates instead. Same
+// validation shape as sanitizeSchedule/findScheduleOverlap, keyed by date instead of weekday.
+const sanitizeMonthlySchedule = (monthlySchedule) => {
+  if (!Array.isArray(monthlySchedule)) return [];
+  return monthlySchedule
+    .filter(
+      (s) =>
+        s &&
+        DATE_REGEX.test(s.date) &&
+        !Number.isNaN(new Date(s.date).getTime()) &&
+        TIME_REGEX.test(s.startTime) &&
+        TIME_REGEX.test(s.endTime) &&
+        toMinutes(s.startTime) < toMinutes(s.endTime)
+    )
+    .map((s) => ({
+      date: s.date,
+      startTime: s.startTime,
+      endTime: s.endTime,
+      slotLength: Number(s.slotLength) > 0 ? Number(s.slotLength) : 15,
+      label: typeof s.label === "string" ? s.label.trim().slice(0, 40) : "",
+    }));
+};
+
+const findMonthlyScheduleOverlap = (monthlySchedule) => {
+  const dates = [...new Set(monthlySchedule.map((s) => s.date))];
+  for (const date of dates) {
+    const shifts = monthlySchedule.filter((s) => s.date === date).sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
+    for (let i = 1; i < shifts.length; i += 1) {
+      if (toMinutes(shifts[i].startTime) < toMinutes(shifts[i - 1].endTime)) {
+        return `Shifts on ${date} overlap: ${shifts[i - 1].startTime}-${shifts[i - 1].endTime} and ${shifts[i].startTime}-${shifts[i].endTime}`;
+      }
+    }
+  }
+  return null;
+};
+
 const normalizeStatus = (status) => (status === "inactive" ? "inactive" : "active");
 
 const createDoctor = async (req, res) => {
   try {
-    const { doctorName, specialization, doctorFee, status, schedule, opd } =
+    const { doctorName, specialization, doctorFee, status, schedule, monthlySchedule, opd } =
       req.body;
 
     if (!doctorName?.trim() || !specialization?.trim()) {
@@ -71,6 +110,12 @@ const createDoctor = async (req, res) => {
       return res.status(400).json({ message: overlap });
     }
 
+    const cleanMonthlySchedule = sanitizeMonthlySchedule(monthlySchedule);
+    const monthlyOverlap = findMonthlyScheduleOverlap(cleanMonthlySchedule);
+    if (monthlyOverlap) {
+      return res.status(400).json({ message: monthlyOverlap });
+    }
+
     const newDoctor = {
       _id: uuid(),
       name: doctorName.trim(),
@@ -78,6 +123,7 @@ const createDoctor = async (req, res) => {
       doctorFee: Number(doctorFee) || 0,
       status: normalizeStatus(status),
       schedule: cleanSchedule,
+      monthlySchedule: cleanMonthlySchedule,
       // OPD/department assignment (government-hospital model). Stored as a snapshot
       // { id, name } so historical records survive later OPD edits; "" if unassigned.
       opd: opd && opd.id ? { id: opd.id, name: opd.name || "" } : null,
@@ -211,13 +257,20 @@ const editDoctor = async (req, res) => {
 
     const doctor = result.rows[0].doc;
 
-    const { doctorName, specialization, doctorFee, status, schedule, opd } =
+    const { doctorName, specialization, doctorFee, status, schedule, monthlySchedule, opd } =
       req.body;
 
     const nextSchedule = schedule !== undefined ? sanitizeSchedule(schedule) : doctor.schedule || [];
     const overlap = findScheduleOverlap(nextSchedule);
     if (overlap) {
       return res.status(400).json({ message: overlap });
+    }
+
+    const nextMonthlySchedule =
+      monthlySchedule !== undefined ? sanitizeMonthlySchedule(monthlySchedule) : doctor.monthlySchedule || [];
+    const monthlyOverlap = findMonthlyScheduleOverlap(nextMonthlySchedule);
+    if (monthlyOverlap) {
+      return res.status(400).json({ message: monthlyOverlap });
     }
 
     const updatedDoctor = {
@@ -228,6 +281,7 @@ const editDoctor = async (req, res) => {
         doctorFee !== undefined ? Number(doctorFee) || 0 : doctor.doctorFee ?? 0,
       status: status ? normalizeStatus(status) : doctor.status || "active",
       schedule: nextSchedule,
+      monthlySchedule: nextMonthlySchedule,
       opd:
         opd !== undefined
           ? opd && opd.id
@@ -295,4 +349,6 @@ module.exports = {
   deleteDoctor,
   sanitizeSchedule,
   findScheduleOverlap,
+  sanitizeMonthlySchedule,
+  findMonthlyScheduleOverlap,
 };

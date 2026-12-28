@@ -46,6 +46,14 @@ const withFeeDefaults = (s) => {
   // configuration choice, not a per-browser preference. Hidden until explicitly turned on, since those
   // screens can be glanced at by whoever is nearby. See updateFinancialVisibility.
   showFinancialFigures: s.showFinancialFigures === true,
+  // Whether the "My Day" panel (a receptionist's own registrations + cash position) appears on the
+  // Reception app at all — a Super Admin/MS call, not a per-desk preference. Defaults to shown, since
+  // that was the only behavior before this toggle existed. See updateMyDayVisibility.
+  showMyDayPanel: s.showMyDayPanel !== false,
+  // Same idea, for the "My Collections" (Transactions) tab on the Reception app. See
+  // updateMyCollectionsVisibility. Independent of showMyDayPanel — a Super Admin may want one tab
+  // gone and not the other.
+  showMyCollectionsPanel: s.showMyCollectionsPanel !== false,
   };
 };
 
@@ -545,6 +553,52 @@ const updateFinancialVisibility = async (req, res) => {
   }
 };
 
+/** Show/hide the "My Day" panel (a receptionist's own registrations + cash position) on the Reception app. */
+const updateMyDayVisibility = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
+      return res.status(403).json({ message: "Only the Super Admin or MS can change this." });
+    }
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    doc.showMyDayPanel = req.body.showMyDayPanel === true;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving setting", error: err.message });
+  }
+};
+
+/** Show/hide the "My Collections" (Transactions) tab on the Reception app. */
+const updateMyCollectionsVisibility = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
+      return res.status(403).json({ message: "Only the Super Admin or MS can change this." });
+    }
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    doc.showMyCollectionsPanel = req.body.showMyCollectionsPanel === true;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving setting", error: err.message });
+  }
+};
+
 /**
  * REPORTS PASSWORD LOCK — Super Admin only. Gates the Reports section behind a password shared with
  * whoever is trusted to see revenue/financial data, on top of (not instead of) the normal
@@ -673,6 +727,8 @@ module.exports = {
   updateFeeConfig,
   updateClosingConfig,
   updateFinancialVisibility,
+  updateMyDayVisibility,
+  updateMyCollectionsVisibility,
   updateServiceArea,
   updateReportsLock,
   verifyReportsLock,

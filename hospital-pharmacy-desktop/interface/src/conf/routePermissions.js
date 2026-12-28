@@ -17,7 +17,7 @@ export const routePermissions = {
     "/staff/create": "staff.create",
     "/doctors": "doctors.view",
     "/doctor/create": "doctors.create",
-    "/doctor-schedule": "dashboard.view",
+    // "/doctor-schedule" is deliberately absent: it only ever redirects to /configuration?section=doctors (see main.jsx).
     "/ambulance": "ambulance.view",
     // "/pharmacy" itself is deliberately absent: it only ever redirects to /pharmacy/dashboard (see
     // main.jsx), so the real permission check happens on the dashboard route below.

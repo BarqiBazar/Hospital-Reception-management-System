@@ -13,7 +13,6 @@ import { ResultEntryDialog } from "./ResultEntryDialog";
 import { CONFIG_STATUS, LINE_STATUS, SAMPLE_STATUS, orderStatusInfo } from "../utils/templateHelpers";
 import { fmtDateTime } from "../utils/labFormat";
 import { PaymentSummary, PaymentTag } from "./PaymentSummary";
-import { pkr } from "../utils/priceListHelpers";
 import { orderedByText, orderedByTitle } from "../utils/orderedBy";
 import { referredByText, referredByTitle } from "../utils/referredBy";
 
@@ -128,7 +127,7 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
           <div>
             <h4 className="font-semibold mb-2">Assigned tests</h4>
             <table className="lab-table">
-              <thead><tr><th className="w-8" /><th>Test</th><th>Configuration</th><th>Sample type</th><th className="lab-num">Price</th><th>Payment</th><th>Laboratory status</th><th>Samples</th><th /></tr></thead>
+              <thead><tr><th className="w-8" /><th>Test</th><th>Configuration</th><th>Sample type</th><th>Payment</th><th>Laboratory status</th><th>Samples</th><th /></tr></thead>
               <tbody>
                 {lines.map((l) => {
                   const selectable = detail.canRegister && can.create && isSelectable(l, samples);
@@ -139,7 +138,6 @@ export const OrderDetailDialog = ({ txId, onHide, can, onChanged }) => {
                       <td>{l.name}{l.attributes && l.attributes.length ? <div className="flex flex-wrap gap-1 mt-0.5">{l.attributes.filter((a) => !/^comments?$/i.test(String(a.name || a.code || "").trim())).map((a) => <Tag key={a.code} value={a.name} severity="info" className="text-xs" />)}</div> : null}{l.test && l.test.name !== l.name ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : l.test ? <span className="text-xs text-gray-500"> ({l.test.code})</span> : null}{l.matchedBy === "name" && <span className="text-xs text-amber-700"> matched by name</span>}</td>
                       <td><Tag value={CONFIG_STATUS[l.configStatus].label} severity={CONFIG_STATUS[l.configStatus].severity} /></td>
                       <td>{l.test ? l.test.sampleRequirements.map((r) => r.sampleTypeName).join(" + ") : "-"}</td>
-                      <td className="lab-num whitespace-nowrap">{payment ? (() => { const p = payment.tests.find((x) => x.name === l.name); return p ? pkr(p.price) : "-"; })() : "-"}</td>
                       <td><PaymentTag payment={payment} /></td>
                       <td><Tag value={st.label} severity={st.severity} />{l.needsRecollection && <Tag className="ml-1" value="Recollect" severity="danger" />}</td>
                       <td className="font-mono text-xs whitespace-nowrap">{(l.sampleIds || []).join(", ")}</td>

@@ -24,11 +24,14 @@ export const HospitalTypePanel = () => {
   const [consultationFee, setConsultationFee] = useState(0);
   const [registrationFee, setRegistrationFee] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [billingMode, setBillingMode] = useState("auto");
+  const [savingBilling, setSavingBilling] = useState(false);
 
   useEffect(() => {
     setHospitalType(settings?.hospitalType === "private" ? "private" : "government");
     setConsultationFee(Number(settings?.consultationFee ?? 0));
     setRegistrationFee(Number(settings?.registrationFee ?? 0));
+    setBillingMode(["paid", "free"].includes(settings?.pharmacyBillingMode) ? settings.pharmacyBillingMode : "auto");
   }, [settings]);
 
   const isPrivate = hospitalType === "private";
@@ -49,6 +52,19 @@ export const HospitalTypePanel = () => {
     } catch (e) {
       showGlobalToast({ severity: "error", summary: "Error", detail: e?.response?.data?.message || "Please try again.", life: 3500 });
     } finally { setSaving(false); }
+  };
+
+  const savedBillingMode = ["paid", "free"].includes(settings?.pharmacyBillingMode) ? settings.pharmacyBillingMode : "auto";
+  const billingDirty = billingMode !== savedBillingMode;
+  const saveBilling = async () => {
+    setSavingBilling(true);
+    try {
+      const res = await settingsApi.updatePharmacyBillingMode(billingMode);
+      setSettings?.((prev) => ({ ...(prev || {}), ...(res?.settings || {}) }));
+      showGlobalToast({ severity: "success", summary: "Saved", detail: "Pharmacy billing mode updated.", life: 2500 });
+    } catch (e) {
+      showGlobalToast({ severity: "error", summary: "Error", detail: e?.response?.data?.message || "Please try again.", life: 3500 });
+    } finally { setSavingBilling(false); }
   };
 
   return (
@@ -106,6 +122,29 @@ export const HospitalTypePanel = () => {
         <span className="text-xs text-gray-400">
           Fee tables and patient categories are on <b>Hospital Setup</b>.
         </span>
+      </div>
+
+      {/* PHARMACY BILLING OVERRIDE — independent of the hospital niche above. A government (or COVID)
+          hospital's OPD stays free either way; this only decides whether the PHARMACY charges for
+          medicine. "Auto" (default) just follows the niche above, exactly as before this control existed. */}
+      <div className="pt-4 border-t border-gray-100">
+        <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1.5">Pharmacy billing</label>
+        <SelectButton value={billingMode} allowEmpty={false}
+          onChange={(e) => e.value && setBillingMode(e.value)}
+          options={[
+            { label: "Auto (follow hospital type)", value: "auto" },
+            { label: "Always paid", value: "paid" },
+            { label: "Always free", value: "free" },
+          ]}
+          pt={{ button: { className: "py-1.5 px-4 text-sm" } }} />
+        <div className="text-xs text-gray-500 mt-1.5">
+          {billingMode === "auto" && "The pharmacy charges for medicine only if the hospital type above is Private."}
+          {billingMode === "paid" && "The pharmacy always charges for medicine (sale price, payment, partial payment), even at a Government hospital — e.g. a COVID ward selling certain medicines."}
+          {billingMode === "free" && "The pharmacy always dispenses for free, with no money field at all, even at a Private hospital — e.g. a free-medicine camp."}
+        </div>
+        <div className="mt-2">
+          <Button label="Save" icon="pi pi-check" size="small" onClick={saveBilling} loading={savingBilling} disabled={!billingDirty} />
+        </div>
       </div>
     </div>
   );

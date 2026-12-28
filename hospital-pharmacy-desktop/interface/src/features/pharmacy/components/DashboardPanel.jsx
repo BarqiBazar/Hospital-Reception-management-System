@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from "react";
 import { Chart } from "primereact/chart";
-import { Tile, SectionHeader, pkr } from "@/features/workspace/components/dashboardKit";
+import { Tile, SectionHeader, pkr, PALETTE } from "@/features/workspace/components/dashboardKit";
 import { usePharmacy } from "../hooks/usePharmacy";
 import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { useSettings } from "@/hooks/useSettings";
@@ -23,6 +23,49 @@ const trendChart = (trend) => ({
     maintainAspectRatio: false,
     plugins: { legend: { position: "bottom", labels: { boxWidth: 10, usePointStyle: true } } },
     scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: "#eef2f7" } } },
+  },
+});
+
+// Horizontal bar: remaining stock per medicine, colored red (out) / amber (low), with the reorder
+// threshold in the tooltip so the chart still reads correctly without a second overlapping bar.
+const lowStockChart = (items) => ({
+  data: {
+    labels: items.map((i) => i.name),
+    datasets: [{
+      label: "Remaining",
+      data: items.map((i) => i.remaining),
+      backgroundColor: items.map((i) => (i.status === "out" ? "#ef4444" : "#f59e0b")),
+      borderRadius: 4,
+      maxBarThickness: 22,
+    }],
+  },
+  options: {
+    indexAxis: "y",
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { display: false },
+      tooltip: { callbacks: { label: (ctx) => `Remaining ${ctx.parsed.x} (reorder at ${items[ctx.dataIndex].threshold})` } },
+    },
+    scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: "#eef2f7" } }, y: { grid: { display: false } } },
+  },
+});
+
+const topMedicinesChart = (topMedicines) => ({
+  data: {
+    labels: topMedicines.map((m) => m.name),
+    datasets: [{
+      label: "Units dispensed",
+      data: topMedicines.map((m) => m.units),
+      backgroundColor: topMedicines.map((_, i) => PALETTE[i % PALETTE.length]),
+      borderRadius: 4,
+      maxBarThickness: 22,
+    }],
+  },
+  options: {
+    indexAxis: "y",
+    maintainAspectRatio: false,
+    plugins: { legend: { display: false } },
+    scales: { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: "#eef2f7" } }, y: { grid: { display: false } } },
   },
 });
 
@@ -50,6 +93,10 @@ export const DashboardPanel = () => {
   const kpis = data?.kpis || { remainingPacks: 0, lowStockCount: 0, dispensesToday: 0, revenueToday: 0, outstandingDue: 0 };
   const hospitalType = data?.hospitalType || "government";
   const chart = trendChart(data?.trend || []);
+  const lowStockItems = data?.lowStockItems || [];
+  const topMedicines = data?.topMedicines || [];
+  const lowChart = lowStockChart(lowStockItems);
+  const topChart = topMedicinesChart(topMedicines);
 
   return (
     <div className="flex flex-col gap-4">
@@ -94,23 +141,28 @@ export const DashboardPanel = () => {
         </div>
       </div>
 
-      <div className="card p-4">
-        <SectionHeader icon="pi pi-star" title="Most Dispensed Medicines (last 30 days)" />
-        {!data?.topMedicines?.length ? (
-          <div className="text-sm text-gray-500">No medicines dispensed yet.</div>
-        ) : (
-          <table className="w-full text-sm">
-            <tbody>
-              {data.topMedicines.map((m, i) => (
-                <tr key={m.product_id} className="border-t border-gray-100 first:border-0">
-                  <td className="py-1.5 text-gray-400 w-6">{i + 1}</td>
-                  <td className="py-1.5">{m.name}</td>
-                  <td className="py-1.5 text-right tabular-nums font-semibold">{m.units} units</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="card p-4">
+          <SectionHeader icon="pi pi-exclamation-triangle" title="Low Stock — Needs Reordering" />
+          {!lowStockItems.length ? (
+            <div className="text-sm text-gray-500 py-10 text-center">Nothing low or out of stock right now.</div>
+          ) : (
+            <div style={{ height: Math.max(180, lowStockItems.length * 34), width: "100%" }}>
+              <Chart type="bar" data={lowChart.data} options={lowChart.options} style={{ height: "100%" }} />
+            </div>
+          )}
+        </div>
+
+        <div className="card p-4">
+          <SectionHeader icon="pi pi-star" title="Most Dispensed Medicines (last 30 days)" />
+          {!topMedicines.length ? (
+            <div className="text-sm text-gray-500 py-10 text-center">No medicines dispensed yet.</div>
+          ) : (
+            <div style={{ height: Math.max(180, topMedicines.length * 34), width: "100%" }}>
+              <Chart type="bar" data={topChart.data} options={topChart.options} style={{ height: "100%" }} />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

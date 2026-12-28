@@ -15,6 +15,8 @@ import { createHashRouter, Navigate, RouterProvider } from "react-router-dom";
 import SettingsProvider from "./providers/SettingsProvider.jsx";
 import { AuthLayout } from "./components/index.js";
 import { ReportsLockGate } from "./features/settings/components/ReportsLockGate.jsx";
+import { MyDayGate } from "./features/settings/components/MyDayGate.jsx";
+import { MyCollectionsGate } from "./features/settings/components/MyCollectionsGate.jsx";
 
 import {
   AdminLogin,
@@ -39,7 +41,6 @@ import {
   FeeCollectionPage,
   DashboardPage,
   ReconciliationPage,
-  DoctorSchedulePage,
   HospitalSetupPage,
   PrinterPage,
   StaffOverviewPage,
@@ -148,12 +149,9 @@ const router = createHashRouter([
             ),
           },
           {
+            // Doctor schedule now lives inside Hospital Configuration (its "Doctors" section); old links and bookmarks land there.
             path: "/doctor-schedule",
-            element: (
-              <AuthLayout path="/doctor-schedule">
-                <DoctorSchedulePage />
-              </AuthLayout>
-            ),
+            element: <Navigate to="/configuration?section=doctors" replace />,
           },
           {
             path: "/ambulance",
@@ -510,7 +508,7 @@ const router = createHashRouter([
             path: "/transactions",
             element: (
               <AuthLayout path="/transactions">
-                <Transactions />
+                <MyCollectionsGate><Transactions /></MyCollectionsGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -519,7 +517,7 @@ const router = createHashRouter([
             path: "/my-day",
             element: (
               <AuthLayout path="/my-day">
-                <ReceptionAnalytics />
+                <MyDayGate><ReceptionAnalytics /></MyDayGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,

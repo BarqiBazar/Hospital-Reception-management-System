@@ -26,6 +26,9 @@ const IS_LAB_APP = (typeof window !== "undefined" && window.electronAPI?.appMode
 // The stand-alone Medical Superintendent app: same idea as the Laboratory app, but for the MS (staffRole
 // "admin") instead of the lab technician — their own PC over the LAN, not the Server Station.
 const IS_MS_APP = (typeof window !== "undefined" && window.electronAPI?.appMode || "").toLowerCase() === "ms";
+// The stand-alone Pharmacy app: same idea, but for the Pharmacist (staffRole "pharmacist") — a dedicated
+// client at the pharmacy counter, LAN-connected to the server, not the reception desk's own app.
+const IS_PHARMACY_APP = (typeof window !== "undefined" && window.electronAPI?.appMode || "").toLowerCase() === "pharmacy";
 
 const normalizeServer = (raw) => {
   let s = (raw || "").trim();
@@ -234,7 +237,8 @@ export default function Login() {
   const stationIsServer = appMode ? appMode === "server" : (serverStatus === "self" || !server || /localhost|127\.0\.0\.1/i.test(server));
   const labStation = { title: "Laboratory", sub: `Laboratory app · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-flask", fg: "#6d28d9", bg: "#f5f3ff", border: "#ddd6fe", dot: "#7c3aed" };
   const msStation = { title: "Medical Superintendent", sub: `MS app · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-user-edit", fg: "#9d174d", bg: "#fdf2f8", border: "#fbcfe8", dot: "#be185d" };
-  const station = IS_LAB_APP ? labStation : IS_MS_APP ? msStation : stationIsServer
+  const pharmacyStation = { title: "Pharmacy", sub: `Pharmacy app · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-box", fg: "#9a3412", bg: "#fff7ed", border: "#fed7aa", dot: "#ea580c" };
+  const station = IS_LAB_APP ? labStation : IS_MS_APP ? msStation : IS_PHARMACY_APP ? pharmacyStation : stationIsServer
     ? { title: "Server Station", sub: "This computer hosts the system & database", icon: "pi-server", fg: "#1e40af", bg: "#eff6ff", border: "#dbe7fb", dot: "#2563eb" }
     : { title: "Reception Desk", sub: `Client · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-desktop", fg: "#15803d", bg: "#f0fdf4", border: "#bbf7d0", dot: "#16a34a" };
 
@@ -301,8 +305,12 @@ export default function Login() {
         showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Medical Superintendent signs in to the MS app." });
         return;
       }
-      // The Laboratory app and the MS app are not reception desks: their own rules are the checks above.
-      if (!IS_LAB_APP && !IS_MS_APP && !stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
+      if (IS_PHARMACY_APP && roleOfStaff !== "pharmacist") {
+        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Pharmacist signs in to the Pharmacy app." });
+        return;
+      }
+      // The Laboratory app, the MS app and the Pharmacy app are not reception desks: their own rules are the checks above.
+      if (!IS_LAB_APP && !IS_MS_APP && !IS_PHARMACY_APP && !stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
         showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only Receptionist and Accountant sign in on a reception desk." });
         return;
       }

@@ -1,6 +1,5 @@
 import { QRCodeSVG } from "qrcode.react";
 import { AJK_HEALTH_LOGO, AJK_STATE_LOGO } from "@/assets/ajkLogos";
-import { paymentSummary, PAYMENT_LABELS } from "@/utils/paymentSummary";
 import { testLabel } from "@/utils/testLabel";
 import { referredByText } from "@/features/lm/utils/referredBy";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
@@ -163,7 +162,9 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
         </div>
       ) : null}
 
-      {/* ---- Laboratory: ordered tests with the price charged for each, and the payment summary. No results. ---- */}
+      {/* ---- Laboratory: ordered tests by name only — no price, no payment summary. That is the
+          receptionist's business, shown on their screen, never printed on paper the patient carries.
+          No results. ---- */}
       {isLab ? (
         <div style={{ marginTop: s.gap }}>
           <table style={table}>
@@ -171,7 +172,6 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
               <tr>
                 <th style={{ ...lbl, width: 26, textAlign: "center" }}>#</th>
                 <th style={{ ...lbl, width: "auto", textAlign: "left" }}>Tests ordered</th>
-                <th style={{ ...lbl, width: 80, textAlign: "right" }}>Price (PKR)</th>
               </tr>
             </thead>
             <tbody>
@@ -179,31 +179,20 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
                 <tr key={i}>
                   <td style={{ ...val, textAlign: "center", fontWeight: 400 }}>{i + 1}</td>
                   <td style={val}>{testLabel(x)}</td>
-                  <td style={{ ...val, textAlign: "right" }}>{Number(x?.price || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })}</td>
                 </tr>
               )) : (
-                <tr><td style={{ ...val, textAlign: "center", color: "#666", fontStyle: "italic", fontWeight: 400 }} colSpan={3}>No tests selected</td></tr>
+                <tr><td style={{ ...val, textAlign: "center", color: "#666", fontStyle: "italic", fontWeight: 400 }} colSpan={2}>No tests selected</td></tr>
               )}
             </tbody>
           </table>
           <div style={{ fontSize: s.sm, textAlign: "center", marginTop: 2, color: "#333" }}>
             results collected at the laboratory
           </div>
-          {(() => {
-            const pay = paymentSummary(t);
-            if (!pay) return null;
-            const m = (n) => `PKR ${Number(n || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 })}`;
-            return (
-              <table style={{ ...table, marginTop: 3 }}><tbody>
-                {row2("Total charges", m(pay.totalCharges), "Discount", m(pay.discount))}
-                {row2("Net payable", m(pay.netPayable), "Amount paid", m(pay.amountPaid))}
-                {row2("Remaining", m(pay.outstanding), "Payment status", PAYMENT_LABELS[pay.status] || pay.status)}
-                {t.referredBy
-                  ? row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referred by", referredByText(t.referredBy))
-                  : row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referring doctor", t.doctor?.name || "")}
-              </tbody></table>
-            );
-          })()}
+          <table style={{ ...table, marginTop: 3 }}><tbody>
+            {t.referredBy
+              ? row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referred by", referredByText(t.referredBy))
+              : row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referring doctor", t.doctor?.name || "")}
+          </tbody></table>
         </div>
       ) : null}
 

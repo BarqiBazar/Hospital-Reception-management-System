@@ -43,6 +43,12 @@ export const settingsApi = {
     return response.data;
   },
 
+  // Override whether the pharmacy charges (auto/paid/free), independent of hospitalType — Super Admin only.
+  updatePharmacyBillingMode: async (pharmacyBillingMode) => {
+    const response = await apiClient.post('settings/pharmacy-billing', { pharmacyBillingMode });
+    return response.data;
+  },
+
   // Update receipt / prescription print text — Super Admin + MS.
   updatePrint: async (payload) => {
     const response = await apiClient.post('settings/print', payload);
@@ -70,6 +76,24 @@ export const settingsApi = {
   // Official day-end closing time (HH:mm) — Super Admin + MS.
   updateClosing: async (payload) => {
     const response = await apiClient.post('settings/closing', payload);
+    return response.data;
+  },
+
+  // Show/hide the money tiles on Hospital Overview + Revenue Dashboard, for every user — Super Admin + MS.
+  updateFinancialVisibility: async (showFinancialFigures) => {
+    const response = await apiClient.post('settings/financial-visibility', { showFinancialFigures });
+    return response.data;
+  },
+
+  // Show/hide the "My Day" panel on the Reception app, for every receptionist — Super Admin + MS.
+  updateMyDayVisibility: async (showMyDayPanel) => {
+    const response = await apiClient.post('settings/myday-visibility', { showMyDayPanel });
+    return response.data;
+  },
+
+  // Show/hide the "My Collections" (Transactions) tab on the Reception app — Super Admin + MS.
+  updateMyCollectionsVisibility: async (showMyCollectionsPanel) => {
+    const response = await apiClient.post('settings/mycollections-visibility', { showMyCollectionsPanel });
     return response.data;
   },
 

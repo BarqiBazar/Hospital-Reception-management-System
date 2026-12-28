@@ -7,6 +7,7 @@ import { Button } from "primereact/button";
 import { useNavigate } from "react-router-dom";
 import { useFeeReport } from "../hooks/useFeeReport";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { useSettings } from "@/hooks/useSettings";
 import { BrandedLoader } from "@/components";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
 import { pkr, compact, toISODate, Tile, SectionHeader, barDataH, barOptsH } from "@/features/workspace/components/dashboardKit";
@@ -54,6 +55,12 @@ export const RevenueDashboard = () => {
   const [report, setReport] = useState(null);
   // What the card schemes owe right now, and what the hospital owes back to patients.
   const [claims, setClaims] = useState(null);
+
+  // Whether the money tiles appear at all — a Super Admin/MS configuration choice (System Config →
+  // Dashboard Money Tiles), not a per-browser toggle: this screen can be glanced at by whoever is
+  // nearby. Off by default until explicitly turned on. See FinancialVisibilityPanel.jsx.
+  const { settings } = useSettings();
+  const showFinancials = !!settings?.showFinancialFigures;
 
   const load = async (r = range) => {
     const start = r?.[0] || new Date();
@@ -221,17 +228,22 @@ export const RevenueDashboard = () => {
 
           {/* KPI cards */}
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 auto-rows-fr">
-            <Tile label="Revenue (collected)" value={pkr(t.revenue)} sub="cash + digital" tone="#16a34a" icon="pi pi-wallet" />
-            <Tile label="Cash" value={pkr(t.cash)} tone="#2563eb" icon="pi pi-money-bill" />
-            <Tile label="Digital / Bank" value={pkr(t.digital)} tone="#06b6d4" icon="pi pi-credit-card" />
-            <Tile label="Health Card" value={pkr(t.program)} tone="#f59e0b" icon="pi pi-id-card" />
+            {showFinancials && (
+              <>
+                <Tile label="Revenue (collected)" value={pkr(t.revenue)} sub="cash + digital" tone="#16a34a" icon="pi pi-wallet" />
+                <Tile label="Cash" value={pkr(t.cash)} tone="#2563eb" icon="pi pi-money-bill" />
+                <Tile label="Digital / Bank" value={pkr(t.digital)} tone="#06b6d4" icon="pi pi-credit-card" />
+                <Tile label="Health Card" value={pkr(t.program)} tone="#f59e0b" icon="pi pi-id-card" />
+              </>
+            )}
             <Tile label="Visits" value={t.visits} tone="#a855f7" icon="pi pi-users" />
           </div>
 
           {/* CARD-SCHEME POSITION — money outside the drawer. Revenue above is what was collected;
               this is what is still owed, and what is owed back. Deliberately its own strip so neither
-              number can be mistaken for takings. */}
-          {claims && (claims.outstanding > 0 || claims.awaiting > 0 || claims.refundsDue > 0) && (
+              number can be mistaken for takings. Every tile here is a money figure, so the whole
+              section follows the same show/hide setting as the KPI cards above. */}
+          {showFinancials && claims && (claims.outstanding > 0 || claims.awaiting > 0 || claims.refundsDue > 0) && (
             <div className="card p-4">
               <div className="flex flex-wrap items-center gap-2 mb-3">
                 <i className="pi pi-id-card" style={{ color: "#0369a1" }} />

@@ -7,9 +7,12 @@ import { Column } from "primereact/column";
 import { useSystem } from "../hooks/useSystem";
 import { SettingsForm } from "@/features/settings/components/SettingsForm";
 import { HospitalTypePanel } from "@/features/settings/components/setup/HospitalTypePanel";
+import { HospitalSetup } from "@/features/settings/components/HospitalSetup";
 import { TehsilUcPanel } from "@/features/settings/components/setup/TehsilUcPanel";
 import { ReportsLockPanel } from "@/features/settings/components/setup/ReportsLockPanel";
 import { FinancialVisibilityPanel } from "@/features/settings/components/setup/FinancialVisibilityPanel";
+import { MyDayVisibilityPanel } from "@/features/settings/components/setup/MyDayVisibilityPanel";
+import { MyCollectionsVisibilityPanel } from "@/features/settings/components/setup/MyCollectionsVisibilityPanel";
 import { CloudSync } from "./CloudSync";
 import { SyncStatus } from "./SyncStatus";
 import { EnvSelector } from "./EnvSelector";
@@ -25,6 +28,7 @@ const SECTIONS = [
   { key: "golive", label: "Go-Live Checklist", icon: "pi pi-verified", hint: "Production readiness" },
   { key: "identity", label: "Hospital Identity", icon: "pi pi-building", hint: "Name, contacts, logo" },
   { key: "niche", label: "Hospital Type", icon: "pi pi-sitemap", hint: "Government or private" },
+  { key: "feesetup", label: "Hospital Setup", icon: "pi pi-building", hint: "Fee categories & pricing" },
   { key: "data", label: "Data & Backup", icon: "pi pi-database", hint: "Download / restore" },
   { key: "server", label: "Server & Sync", icon: "pi pi-server", hint: "LAN URL + CouchDB sync" },
   // "Printer" intentionally absent: printing is configured in ONE place — Hospital Configuration →
@@ -185,6 +189,7 @@ export const SystemAdmin = () => {
           {active === "golive" && <ReadinessPanel />}
           {active === "identity" && (<><SettingsForm /><TehsilUcPanel /></>)}
           {active === "niche" && <HospitalTypePanel />}
+          {active === "feesetup" && <HospitalSetup embedded />}
 
           {active === "data" && (
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
@@ -267,11 +272,15 @@ export const SystemAdmin = () => {
           {active === "devices" && <DevicesPanel />}
           {active === "reportslock" && (
             revealReportsLock ? (
-              <><ReportsLockPanel /><div className="border-t mt-6 pt-6"><FinancialVisibilityPanel /></div></>
+              <>
+                <ReportsLockPanel />
+                <div className="border-t mt-6 pt-6"><FinancialVisibilityPanel /></div>
+                <div className="border-t mt-6 pt-6"><MyDayVisibilityPanel /></div>
+                <div className="border-t mt-6 pt-6"><MyCollectionsVisibilityPanel /></div>
+              </>
             ) : (
               <div className="flex flex-col items-center gap-2 py-10 text-gray-400">
                 <i className="pi pi-eye-slash" style={{ fontSize: "1.5rem" }} />
-                <span className="text-sm">Hidden — click the eye icon above to show.</span>
               </div>
             )
           )}
