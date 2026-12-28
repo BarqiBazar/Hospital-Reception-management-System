@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { logError, logInfo } = require("./logger");
 const { appDataBase, ensureDir } = require("./paths");
+const { withoutLmDocs } = require("../lm/database/exclusions");
 
 // Lazy so that merely requiring this module (e.g. in unit tests) does NOT open the PouchDB
 // databases — opening them would clash with the running server's single-writer lock.
@@ -27,6 +28,10 @@ const getCoreDbs = () => {
     expenses: db.dbExpenses, expensecategories: db.dbExpenseCategories, doctor: db.dbDoctors,
     opds: db.dbOpds, visitcategories: db.dbVisitCategories, labtests: db.dbLabTests,
     locations: db.dbLocations, closings: db.dbClosings,
+    // The Pharmacy module's own db (categories/medicines/suppliers/stock/dispense/refund/stockhistory,
+    // all type-tagged in one db) — added here because, unlike Laboratory, it has no separate backup
+    // cycle of its own and was otherwise never captured by any backup at all.
+    pharmacy: db.dbPharmacy,
   };
   return _coreDbs;
 };
@@ -71,7 +76,9 @@ async function buildBackup() {
   const data = {};
   for (const [name, d] of Object.entries(getCoreDbs())) {
     const result = await d.allDocs({ include_docs: true });
-    data[name] = result.rows.map((r) => r.doc).filter((doc) => doc && !String(doc._id).startsWith("_design/"));
+    // Laboratory (LM) documents are NOT part of the HMS backup: they have their own backup with an integrity
+    // check and restore test (server/lm/backup), and an HMS restore must never be able to overwrite them.
+    data[name] = withoutLmDocs(result.rows.map((r) => r.doc).filter((doc) => doc && !String(doc._id).startsWith("_design/")));
   }
   return { type: "hrms-backup", appVersion, createdAt: new Date().toISOString(), data };
 }

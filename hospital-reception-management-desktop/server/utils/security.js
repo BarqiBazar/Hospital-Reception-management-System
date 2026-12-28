@@ -20,12 +20,16 @@ const WEAK_SECRETS = new Set([
   "supersecret", "password", "hrms", "test", "dev", "development",
 ]);
 
+// Template text such as "change-me-to-a-long-random-secret-at-least-32-chars" is long enough to pass the length check,
+// but it is printed in a file shipped with every copy of the app, so it is no secret at all.
+const PLACEHOLDER_SECRET = /change[-_ ]?me/i;
+
 /** Pure: is this JWT secret strong enough? */
 const jwtSecretStrength = (secret) => {
   const s = (secret || "").trim();
   if (!s) return { ok: false, reason: "missing" };
   if (s.length < 32) return { ok: false, reason: "too-short" };
-  if (WEAK_SECRETS.has(s.toLowerCase())) return { ok: false, reason: "well-known" };
+  if (WEAK_SECRETS.has(s.toLowerCase()) || PLACEHOLDER_SECRET.test(s)) return { ok: false, reason: "well-known" };
   return { ok: true, reason: "ok" };
 };
 
@@ -176,6 +180,12 @@ const createLoginLimiter = (opts = {}) => {
 const runStartupAudit = async () => {
   try {
     const { dbAdmin } = require("../db/config");
+    // A hospital normally has one administrator. Registration used to be open to the network, so name them all.
+    const everyone = await dbAdmin.query("admin/byEmail", { include_docs: true });
+    if (everyone.rows.length > 1) {
+      logWarning(`[Security] ${everyone.rows.length} administrator accounts exist: ${everyone.rows.map((r) => r.doc?.email).join(", ")}`);
+      logWarning("[Security] Check that you know every one of them.");
+    }
     const res = await dbAdmin.query("admin/byEmail", { key: "admin@hospital.test", include_docs: true });
     const admin = res.rows[0]?.doc;
     if (admin && admin.password) {

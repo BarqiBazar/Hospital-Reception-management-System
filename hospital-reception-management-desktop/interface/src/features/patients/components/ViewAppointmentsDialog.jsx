@@ -10,6 +10,7 @@ import { SelectButton } from "primereact/selectbutton";
 import { Button } from "primereact/button";
 import { feeCollectionApi } from "@/features/feecollection/api/feeCollectionApi";
 import { ReceiptModal } from "@/features/feecollection/components/ReceiptModal";
+import { outstandingOf } from "@/utils/balance";
 
 const DESK_LABEL = { general: "General OPD", emergency: "Emergency", specialist: "Specialist OPD" };
 const DESK_TONE = { general: "info", emergency: "danger", specialist: "warning" };
@@ -60,7 +61,7 @@ export const ViewAppointmentsDialog = ({ visible, patient, onHide }) => {
     return list;
   }, [visits, deskFilter, search]);
 
-  const totalPaid = visits.reduce((s, v) => s + (Number(v.grandTotal) || 0), 0);
+  const totalPaid = visits.reduce((s, v) => s + (Number(v.grandTotal) || 0) - outstandingOf(v), 0);   // an unpaid balance is not "paid"
   const specialistCount = visits.filter((v) => v.category?.code === "specialist").length;
   const emergencyCount = visits.filter((v) => v.category?.code === "emergency").length;
 

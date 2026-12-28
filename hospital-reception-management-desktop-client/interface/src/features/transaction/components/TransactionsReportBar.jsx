@@ -114,6 +114,20 @@ export const TransactionsReportBar = ({
                             </div>
                         </div>
 
+                        {Number(reportTotals.totalCollections) > 0 && (
+                            <div className="p-2 rounded bg-green-50" title="Laboratory balances received in this period (included in Paid Amount)">
+                                <div className="text-xs text-gray-500">of which Balances</div>
+                                <div className="font-semibold">{currency(reportTotals.totalCollections)}</div>
+                            </div>
+                        )}
+
+                        {Number(reportTotals.totalOutstanding) > 0 && (
+                            <div className="p-2 rounded bg-orange-50" title="Still owed on laboratory visits billed in this period">
+                                <div className="text-xs text-gray-500">Outstanding</div>
+                                <div className="font-semibold">{currency(reportTotals.totalOutstanding)}</div>
+                            </div>
+                        )}
+
                         <div className="p-2 rounded bg-yellow-50">
                             <div className="text-xs text-gray-500">Discount</div>
                             <div className="font-semibold">

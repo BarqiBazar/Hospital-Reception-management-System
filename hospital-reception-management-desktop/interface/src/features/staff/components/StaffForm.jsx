@@ -25,6 +25,10 @@ const STAFF_ROLE_OPTIONS = [
   { label: "Medical Superintendent", value: "admin" },
   { label: "Receptionist", value: "receptionist" },
   { label: "Accountant", value: "accountant" },
+  // Laboratory module: only the Super Admin can assign this role (the server enforces it too).
+  { label: "Laboratory Technician", value: "lab_technician", superAdminOnly: true },
+  // Pharmacy module: only the Super Admin can assign this role (the server enforces it too).
+  { label: "Pharmacist", value: "pharmacist", superAdminOnly: true },
 ];
 
 // Modules that exist in the new flow (old catalogs — lab/procedure/OPD/doctor/appointments — are gone).
@@ -41,6 +45,20 @@ const MODULES = [
   { key: "expenses", label: "Expenses", actions: ["create", "view", "edit", "delete"] },
   { key: "staff", label: "Staff Overview", actions: ["view"] },
   { key: "dashboard", label: "Home", actions: ["view"] },
+  // Fleet/drivers (create/edit/delete) + issuing and closing the dispatch token (also "create").
+  { key: "ambulance", label: "Ambulance (fleet, drivers, trips)", actions: ["create", "view", "edit", "delete"] },
+  // Laboratory module. `roles` limits which role's matrix shows the row (the server enforces the same rules).
+  { key: "laborders", label: "Laboratory: Orders & Samples (Create = register samples, Edit = receive/process/reject)", actions: ["view", "create", "edit"], roles: ["lab_technician"] },
+  { key: "labreports", label: "Laboratory: Final Reports (Edit = confirm receipt)", actions: ["view", "edit"], roles: ["lab_technician", "receptionist"] },
+  // Pharmacy module. "manage" = add/edit/delete medicines, categories, suppliers and stock batches
+  // (including the sale price, mandatory only in a private hospital) — never the Super Admin's job,
+  // per project decision (development-utils/Pharmacy-Module-Plan.md). Purchase price / trade price /
+  // the supplier ledger have NO row here at all: they cannot be granted to any staff account, ever —
+  // see server/pharmacy/authorization/access.js.
+  { key: "pharmacycatalog", label: "Pharmacy: Medicines, Categories & Stock (no price visibility beyond the sale price they enter)", actions: ["view", "manage"], roles: ["pharmacist"] },
+  { key: "pharmacydispense", label: "Pharmacy: Dispense / Sell Counter", actions: ["view", "create"], roles: ["pharmacist"] },
+  { key: "pharmacyreports", label: "Pharmacy: Reports (consumption / sales, no cost or profit)", actions: ["view"], roles: ["pharmacist"] },
+  { key: "pharmacyexpenses", label: "Pharmacy: Expenses (its own running costs — rent, utilities, salaries)", actions: ["view", "create", "edit", "delete"], roles: ["pharmacist"] },
   // No "settings" module: hospital identity / fees / appointment configuration is Super-Admin-only
   // (the server refuses staff writes), and the Super Admin bypasses this matrix entirely. It used to
   // be listed here AND force-granted to everyone, which made the System Settings screen the landing
@@ -51,9 +69,14 @@ const ACTION_LABEL = { create: "Create", view: "View", edit: "Edit", delete: "De
 
 // Sensible defaults per role — applied automatically when the role is chosen.
 const ROLE_PRESETS = {
-  admin: { patients: ["view"], transactions: ["view"], financialreports: ["create", "view"], salesummary: ["create", "view"], reconciliation: ["view"], healthcard: ["view"], staff: ["view"], dashboard: ["view"] },
-  receptionist: { feecollection: ["create", "view"], patients: ["create", "view", "edit"], transactions: ["view"], dashboard: ["view"] },
-  accountant: { transactions: ["view"], reconciliation: ["create", "view"], financialreports: ["create", "view"], salesummary: ["create", "view"], expenses: ["create", "view", "edit", "delete"], healthcard: ["create", "view"], dashboard: ["view"] },
+  admin: { patients: ["view"], transactions: ["view"], financialreports: ["create", "view"], salesummary: ["create", "view"], reconciliation: ["view"], healthcard: ["view"], staff: ["view"], dashboard: ["view"], ambulance: ["view"] },
+  // labreports.view: the receptionist sees the laboratory reports of their own patients (view / download / print only).
+  receptionist: { feecollection: ["create", "view"], patients: ["create", "view", "edit"], transactions: ["view"], dashboard: ["view"], labreports: ["view"], ambulance: ["create", "view"] },
+  accountant: { transactions: ["view"], reconciliation: ["create", "view"], financialreports: ["create", "view"], salesummary: ["create", "view"], expenses: ["create", "view", "edit", "delete"], healthcard: ["create", "view"], dashboard: ["view"], ambulance: ["view"] },
+  // The technician works only in the Laboratory module: no billing, no desk, no patient registration.
+  lab_technician: { laborders: ["view", "create", "edit"], labreports: ["view"] },
+  // The pharmacist works only in the Pharmacy module: no billing, no desk, no patient registration.
+  pharmacist: { pharmacycatalog: ["view", "manage"], pharmacydispense: ["view", "create"], pharmacyreports: ["view"], pharmacyexpenses: ["view", "create", "edit", "delete"] },
 };
 
 /**
@@ -111,7 +134,7 @@ const readApiError = (error) => {
 export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = null, mode = "create" }) => {
   const { showGlobalToast } = useContext(GlobalToastContext);
   const { isAdmin } = useAuth();
-  const roleOptions = isAdmin ? STAFF_ROLE_OPTIONS : STAFF_ROLE_OPTIONS.filter((o) => o.value !== "admin");
+  const roleOptions = isAdmin ? STAFF_ROLE_OPTIONS : STAFF_ROLE_OPTIONS.filter((o) => o.value !== "admin" && !o.superAdminOnly);
   const { createStaff, isLoading, updateStaff } = useStaff();
 
   const seededDesks = readDesks(initialData);
@@ -494,7 +517,7 @@ export const StaffForm = ({ initialData = null, onSuccess = null, onCancel = nul
               </tr>
             </thead>
             <tbody>
-              {MODULES.map(({ key, label, actions }) => (
+              {MODULES.filter((m) => !m.roles || m.roles.includes(formData.staffRole)).map(({ key, label, actions }) => (
                 <tr key={key} className="hover:bg-blue-50/40" style={{ borderBottom: "1px solid #f1f5f9" }}>
                   <td className="py-1.5 px-2 font-medium text-gray-700">{label}</td>
                   <td className="py-1.5 px-2 text-center"><Checkbox checked={rowAllOn(key)} onChange={(e) => toggleRow(key, e.checked)} /></td>

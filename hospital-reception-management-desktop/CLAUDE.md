@@ -32,7 +32,16 @@ collection**, receipts, revenue reporting, and accountant reconciliation over a 
   (Health Card). Reception *selects* configured fees/prices but never edits them.
 - **Fee collection is record-only** — no payment gateway. Methods: `cash | bank_transfer | digital_wallet
   | health_card`; status `paid | unpaid | partial | health_card`.
-- **No pharmacy / inventory / stock / POS** — that subsystem is being removed; never re-add it.
+- **Pharmacy module** (separate client, LAN-connected to this server; see
+  `development-utils/Pharmacy-Module-Plan.md`): driven by `settings.hospitalType`. Government hospital =
+  medicines/injections entirely free, **no money field at all**. Private hospital = full retail sale
+  (sale price, no purchase/trade price visible to the pharmacist). No walk-ins — every dispense/sale
+  requires a real, already-registered HRMS patient found by ID/name; no digitized prescription entity,
+  the paper prescription stays with the doctor. Catalogue/stock (categories, medicines, suppliers,
+  batches, and — in a private hospital — the sale price) is entered by the **pharmacist**, never the
+  Super Admin; purchase price/trade price/tax and the supplier ledger are **Super-Admin-only** and never
+  gate the pharmacist's work. This replaces an older rule that forbade pharmacy/inventory/stock/POS
+  entirely — that rule described the pre-fork clinic POS, which is still out; this module is new.
 - **Scope every DB query by** `key = role === "admin" ? user._id : user.adminId` (multi-tenant isolation).
 - **Do NOT modify the sibling clinic project** (`Imran clinic POS/`) — it's the untouched original.
 - Prefer **DB-side pagination** (CouchDB views) over the inherited fetch-all-then-filter pattern.

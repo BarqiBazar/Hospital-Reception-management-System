@@ -39,4 +39,12 @@ function broadcast(topic, payload) {
   }
 }
 
-module.exports = { handler, broadcast, clientCount: () => clients.size };
+// End every stream (server shutting down). The desks' EventSource reconnects by itself when the server is back.
+function closeAll() {
+  for (const res of clients) {
+    try { res.end(); } catch (e) { /* already gone */ }
+  }
+  clients.clear();
+}
+
+module.exports = { handler, broadcast, closeAll, clientCount: () => clients.size };

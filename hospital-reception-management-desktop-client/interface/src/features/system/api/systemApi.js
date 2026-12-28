@@ -39,9 +39,11 @@ export const systemApi = {
   getEnvHealth: async () => (await apiClient.get('system/env/health')).data,
   resetLocal: async () => (await apiClient.post('system/env/reset-local', {})).data,
 
-  // Cloud / VPS CouchDB sync
+  // Cloud / VPS CouchDB sync - locked the same way as the Laboratory module's patient e-mail settings
+  // (first save chooses a lock password; after that the saved value is write-only from this screen).
   getCloud: async () => (await apiClient.get('system/cloud')).data,
-  saveCloud: async (cloudSyncUrl) => (await apiClient.post('system/cloud', { cloudSyncUrl })).data,
+  saveCloud: async ({ cloudSyncUrl, password, newPassword } = {}) => (await apiClient.post('system/cloud', { cloudSyncUrl, password, newPassword })).data,
+  unlockCloud: async (password) => (await apiClient.post('system/cloud/unlock', { password })).data,
   testCloud: async (url) => (await apiClient.post('system/cloud/test', { url })).data,
   syncCloud: async () => (await apiClient.post('system/cloud/sync', {})).data,
 };

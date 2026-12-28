@@ -172,7 +172,42 @@ async function ensureAccountantPermissions() {
   return { updated };
 }
 
+// Receptionists must see the laboratory reports of the patients they register without the Super Admin ticking a box
+// for every account: a one-time grant of labreports.view (view/download/print only, never "edit"). Like the accountant
+// upgrade it is offered ONCE; if the Super Admin later removes it, it is not put back.
+const RECEPTIONIST_LABREPORTS_MIGRATION = "receptionist-labreports-view-v1";
+
+/** Pure decision (testable without a database). Returns null when nothing is to be done. */
+function receptionistLabReportsUpgrade(staff) {
+  if (!staff || staff.staffRole !== "receptionist") return null;
+  const applied = Array.isArray(staff.permissionMigrations) ? staff.permissionMigrations : [];
+  if (applied.includes(RECEPTIONIST_LABREPORTS_MIGRATION)) return null;
+  const perms = staff.permissions || {};
+  return {
+    ...staff,
+    permissions: { ...perms, labreports: { ...(perms.labreports || {}), view: true } },
+    permissionMigrations: [...applied, RECEPTIONIST_LABREPORTS_MIGRATION],
+  };
+}
+
+async function ensureReceptionistLabReports() {
+  const db = require("../db/config");
+  const rows = (await db.dbStaff.allDocs({ include_docs: true })).rows
+    .map((r) => r.doc).filter((d) => d && !String(d._id).startsWith("_design/"));
+  let updated = 0;
+  for (const staff of rows) {
+    const next = receptionistLabReportsUpgrade(staff);
+    if (!next) continue;
+    next.updatedAt = new Date().toISOString();
+    await db.dbStaff.put(next);
+    updated += 1;
+  }
+  if (updated) logInfo(`[Bootstrap] Granted laboratory report viewing to ${updated} receptionist account(s); they sign in again to pick it up.`);
+  return { updated };
+}
+
 module.exports = {
   seedBaseAccountsIfEmpty, seedBase, ensureOpdDesks, ensureAccountantPermissions,
   accountantPermissionUpgrade, ACCOUNTANT_PERMS_MIGRATION,
+  receptionistLabReportsUpgrade, ensureReceptionistLabReports, RECEPTIONIST_LABREPORTS_MIGRATION,
 };

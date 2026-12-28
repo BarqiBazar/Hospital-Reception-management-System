@@ -27,6 +27,9 @@ const {
   getTransactionsReport,
   markReceived,
   voidTransaction,
+  collectBalance,
+  findByReceipt,
+  getReportLink,
   setOutcome,
   setEmergencyLevel,
   getQueue,
@@ -83,6 +86,12 @@ router.get("/transactions/status/:status", getTransactionsByStatus);
  */
 router.get("/transactions/report", getTransactionsReport);
 
+/** @route GET /transactions/outstanding?receipt= — find a laboratory visit by receipt number, to collect its balance */
+router.get("/transactions/outstanding", findByReceipt);
+
+/** @route GET /transactions/:id/report-link — the link for the report QR code on a laboratory receipt */
+router.get("/transactions/:id/report-link", getReportLink);
+
 /**
  * POST Routes
  */
@@ -127,6 +136,9 @@ router.post("/transactions/:id/outcome", setOutcome);
 
 /** @route POST /transactions/:id/level — set/correct an Emergency patient's triage level P1..P5 */
 router.post("/transactions/:id/level", setEmergencyLevel);
+
+/** @route POST /transactions/:id/collect — record money received against a laboratory visit's outstanding balance */
+router.post("/transactions/:id/collect", collectBalance);
 
 /** @route POST /transactions/:id/void — void a recorded fee (correction), with a reason; excluded from revenue */
 router.post("/transactions/:id/void", voidTransaction);

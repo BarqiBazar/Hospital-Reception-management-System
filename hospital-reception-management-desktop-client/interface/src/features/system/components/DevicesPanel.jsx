@@ -78,6 +78,7 @@ export const DevicesPanel = () => {
               <div className="flex items-center gap-2">
                 <span className={u.loggedIn ? "font-medium" : "text-gray-500"}>{u.user}</span>
                 {u.role ? <Tag value={ROLE_LABEL[u.role] || u.role} severity="info" style={{ fontSize: "0.65rem", padding: "0 6px" }} /> : null}
+                {u.online !== undefined ? <Tag value={u.online ? "Online" : "Offline"} severity={u.online ? "success" : "secondary"} style={{ fontSize: "0.65rem", padding: "0 6px" }} /> : null}
                 {!u.loggedIn ? <span className="text-xs text-gray-400">idle</span> : null}
               </div>
               <div className="text-xs text-gray-400 mt-0.5">

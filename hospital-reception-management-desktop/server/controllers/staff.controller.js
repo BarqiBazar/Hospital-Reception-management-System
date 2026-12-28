@@ -4,6 +4,8 @@ const jwt = require("jsonwebtoken");
 const { dbStaff } = require("../db/config");
 const { logError, logInfo } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
+const { checkGrant: checkLabGrant } = require("../lm/authorization/staffGuard");
+const { checkGrant: checkPharmacyGrant } = require("../pharmacy/authorization/staffGuard");
 
 // User management is the Super Admin's job only (paper-slip model, 2026-07). The Medical Superintendent
 // no longer creates/edits/deletes accounts. Scope every staff record to the owning hospital admin.
@@ -36,6 +38,12 @@ const createStaffMember = async (req, res) => {
     if (req.user.role !== "admin" && staffRole === "admin") {
       return res.status(403).json({ message: "Only the Super Admin can create a Medical Superintendent account." });
     }
+    // Laboratory access (technician role, lab permissions) is granted by the Super Admin only.
+    const labDenied = checkLabGrant(req.user, { staffRole, permissions }, null);
+    if (labDenied) return res.status(403).json({ message: labDenied });
+    // Pharmacy access (pharmacist role, pharmacy permissions) is granted by the Super Admin only.
+    const pharmacyDenied = checkPharmacyGrant(req.user, { staffRole, permissions }, null);
+    if (pharmacyDenied) return res.status(403).json({ message: pharmacyDenied });
     // Required fields, rejected with a field key so the form can point at the offending input rather
     // than showing a generic failure.
     const missing = !`${name || ""}`.trim() ? { field: "name", message: "A name is required." }
@@ -329,6 +337,13 @@ const editStaff = async (req, res) => {
     // Extract data from the request body
     const { name, cnic, contactNumber, username, password, permissions, staffRole, department, defaultCategory, allowedOpds, opdType } = req.body;
 
+    // Laboratory access (technician role, lab permissions) is changed by the Super Admin only.
+    const labDenied = checkLabGrant(req.user, { staffRole, permissions }, staffMember);
+    if (labDenied) return res.status(403).json({ message: labDenied });
+    // Pharmacy access (pharmacist role, pharmacy permissions) is changed by the Super Admin only.
+    const pharmacyDenied = checkPharmacyGrant(req.user, { staffRole, permissions }, staffMember);
+    if (pharmacyDenied) return res.status(403).json({ message: pharmacyDenied });
+
     // Only the values that actually CHANGED need a uniqueness check.
     //
     // This used to query "staff/byUsernameCnicAndContactNumber" — a view that does not exist in
@@ -563,9 +578,17 @@ const getAllRegisteredUsers = async (req, res) => {
 
 /**
  * Change the logged-in staff member's OWN password (self-service). Verifies the current password.
+ *
+ * The Pharmacist is deliberately excluded, by project decision: their password may only be reset by
+ * the Super Admin (User Management > Staff > Reset Password), never changed by the pharmacist
+ * themselves. Enforced here too, not just by hiding the button (components/Navbar.jsx), so the API
+ * refuses it even if called directly.
  */
 const changeStaffPassword = async (req, res) => {
   try {
+    if (req.user.staffRole === "pharmacist") {
+      return res.status(403).json({ message: "Only the Super Admin can change the pharmacist's password. Ask the Super Admin to reset it." });
+    }
     const { currentPassword, newPassword } = req.body;
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ message: "Current and new password are required" });

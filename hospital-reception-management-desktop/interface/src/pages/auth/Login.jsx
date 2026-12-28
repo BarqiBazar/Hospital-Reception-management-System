@@ -1,5 +1,5 @@
 import { DOONKHAV_NAME, DOONKHAV_PHONE, DOONKHAV_URL } from "@/components/common/SlipBrandFooter";
-import { useState, useEffect, useContext, useMemo } from "react";
+import { useState, useEffect, useContext, useMemo, useRef } from "react";
 import { InputText } from "primereact/inputtext";
 import { Dropdown } from "primereact/dropdown";
 import { Password } from "primereact/password";
@@ -12,12 +12,23 @@ import { GlobalToastContext } from "@/providers/GlobalToastProvider";
 import { resolveLandingRoute, hasAnyPermission } from "@/conf/routePermissions";
 import { clearAuthCache } from "@/utils/auth/authStore";
 import { AUTH_CHANGED_EVENT } from "@/providers/SettingsProvider";
+import { useDeskUpdate } from "@/features/updates/hooks/useDeskUpdate";
+import { DeskUpdatePanel } from "@/features/updates/components/DeskUpdatePanel";
 
 // One login form — the role comes from the credentials, not a selector:
 //   • an email  → Super Admin        → /admin/login (localhost)
 //   • a username → staff             → /staff/login (the server, over the LAN)
 // Staff are differentiated server-side by staffRole (Medical Supt. / Accountant / Receptionist).
 const ADMIN_BASE = "http://localhost:8100";
+// The stand-alone Laboratory app (build identity from preload appMode). It signs in only the Laboratory Technician (the Super
+// Admin uses the Server Station), who reaches the server at the saved/entered address (it is not necessarily this PC).
+const IS_LAB_APP = (typeof window !== "undefined" && window.electronAPI?.appMode || "").toLowerCase() === "laboratory";
+// The stand-alone Medical Superintendent app: same idea as the Laboratory app, but for the MS (staffRole
+// "admin") instead of the lab technician — their own PC over the LAN, not the Server Station.
+const IS_MS_APP = (typeof window !== "undefined" && window.electronAPI?.appMode || "").toLowerCase() === "ms";
+// The stand-alone Pharmacy app: same idea, but for the Pharmacist (staffRole "pharmacist") — a dedicated
+// client at the pharmacy counter, LAN-connected to the server, not the reception desk's own app.
+const IS_PHARMACY_APP = (typeof window !== "undefined" && window.electronAPI?.appMode || "").toLowerCase() === "pharmacy";
 
 const normalizeServer = (raw) => {
   let s = (raw || "").trim();
@@ -31,6 +42,32 @@ export default function Login() {
   const navigate = useNavigate();
 
   const [identifier, setIdentifier] = useState(""); // username OR email
+  // Saved logins: "Save this login on this PC" keeps the username + password (encrypted by the app, this PC only). Typing two
+  // or three letters of a saved username lists the matches; picking one fills in the username and password.
+  const [saveLogin, setSaveLogin] = useState(false);
+  const [canSaveLogin, setCanSaveLogin] = useState(false);   // false where the PC cannot encrypt: passwords are then never saved
+  const [suggestions, setSuggestions] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  useEffect(() => { (async () => { try { setCanSaveLogin(!!(await window.electronAPI?.savedLogins?.available?.())); } catch { setCanSaveLogin(false); } })(); }, []);
+  useEffect(() => {
+    let live = true;
+    const text = identifier.trim();
+    if (text.length < 2) { setSuggestions([]); return undefined; }
+    (async () => { try { const names = await window.electronAPI?.savedLogins?.match?.(text); if (live) setSuggestions(Array.isArray(names) ? names.filter((n) => n.toLowerCase() !== text.toLowerCase()) : []); } catch { if (live) setSuggestions([]); } })();
+    return () => { live = false; };
+  }, [identifier]);
+  const pickSaved = async (name) => {
+    try {
+      const saved = await window.electronAPI?.savedLogins?.password?.(name);
+      setIdentifier(name);
+      if (saved) { setPassword(saved); setSaveLogin(true); }
+    } catch { setIdentifier(name); }
+    setShowSuggestions(false);
+  };
+  const forgetSaved = async (name) => {
+    try { await window.electronAPI?.savedLogins?.forget?.(name); } catch { /* ignore */ }
+    setSuggestions((list) => list.filter((n) => n !== name));
+  };
   const [password, setPassword] = useState("");
   const [server, setServer] = useState("");
   const [detecting, setDetecting] = useState(false);
@@ -40,7 +77,15 @@ export default function Login() {
   const [savingServer, setSavingServer] = useState(false);
   const [discovered, setDiscovered] = useState([]); // servers found on the LAN (for the dropdown)
   const [recents, setRecents] = useState(() => { try { return JSON.parse(localStorage.getItem("hms_recent_servers") || "[]"); } catch { return []; } });
+  // Set the instant the user picks/saves a server by hand. The LAN auto-scan on mount takes ~1s and can
+  // still be in flight at that moment; without this guard its (slower) result lands AFTER the manual
+  // choice and silently overwrites it with whatever it found on the network — the save looks successful,
+  // but the desk is back on the wrong address moments later.
+  const manualServerRef = useRef(false);
   const [loading, setLoading] = useState(false);
+
+  // Desk apps only: is this computer's version right for that server, and is an update waiting?
+  const desk = useDeskUpdate(normalizeServer(server));
 
   const pushRecent = (url) => {
     const list = [url, ...recents.filter((u) => u !== url)].slice(0, 6);
@@ -106,6 +151,7 @@ export default function Login() {
       showGlobalToast({ severity: "warn", summary: "Enter an address", detail: "Type the server IP address first." });
       return;
     }
+    manualServerRef.current = true;   // outranks any LAN auto-scan still in flight from mount
     setSavingServer(true);
     try {
       await window.electronAPI?.saveServerUrl?.(url);
@@ -130,12 +176,14 @@ export default function Login() {
       const remember = async (url) => { try { await window.electronAPI?.saveServerUrl?.(url); } catch { /* ignore */ } pushRecent(url); };
       if (window.electronAPI?.discoverServers) {
         const r = await window.electronAPI.discoverServers();
+        if (manualServerRef.current) return;   // the user picked/saved one while this scan was running
         const list = r?.servers || [];
         setDiscovered(list);
         if (list.length) { setServer(list[0]); setServerStatus("saved"); await remember(list[0]); }
         else { setServerStatus(r?.self ? "self" : "notfound"); setCustomServer(true); setShowServer(true); }
       } else {
         const res = await window.electronAPI?.discoverServer?.();
+        if (manualServerRef.current) return;   // the user picked/saved one while this scan was running
         if (res?.url) {
           setDiscovered([res.url]);
           setServer(res.url);
@@ -184,20 +232,30 @@ export default function Login() {
   // Reception Desk are told apart even when both run on the same machine during testing.
   //   • Server  — hosts the backend + database; ALL roles may sign in here (Super Admin, MS, Accountant, Receptionist).
   //   • Client  — a reception desk; only Receptionist / Accountant may sign in (kept private, enforced at login).
+  //   • MS app  — the Medical Superintendent's own PC; only the MS (staffRole "admin") may sign in.
   const appMode = (window.electronAPI?.appMode || "").toLowerCase();
   const stationIsServer = appMode ? appMode === "server" : (serverStatus === "self" || !server || /localhost|127\.0\.0\.1/i.test(server));
-  const station = stationIsServer
+  const labStation = { title: "Laboratory", sub: `Laboratory app · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-flask", fg: "#6d28d9", bg: "#f5f3ff", border: "#ddd6fe", dot: "#7c3aed" };
+  const msStation = { title: "Medical Superintendent", sub: `MS app · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-user-edit", fg: "#9d174d", bg: "#fdf2f8", border: "#fbcfe8", dot: "#be185d" };
+  const pharmacyStation = { title: "Pharmacy", sub: `Pharmacy app · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-box", fg: "#9a3412", bg: "#fff7ed", border: "#fed7aa", dot: "#ea580c" };
+  const station = IS_LAB_APP ? labStation : IS_MS_APP ? msStation : IS_PHARMACY_APP ? pharmacyStation : stationIsServer
     ? { title: "Server Station", sub: "This computer hosts the system & database", icon: "pi-server", fg: "#1e40af", bg: "#eff6ff", border: "#dbe7fb", dot: "#2563eb" }
     : { title: "Reception Desk", sub: `Client · connected to ${normalizeServer(server) || "the server"}`, icon: "pi-desktop", fg: "#15803d", bg: "#f0fdf4", border: "#bbf7d0", dot: "#16a34a" };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (desk.blocked) return;                          // the panel above the button says why
     const id = identifier.trim();
     if (!id || !password) {
       showGlobalToast({ severity: "warn", summary: "Missing details", detail: "Enter your username/email and password." });
       return;
     }
-    // A reception-desk client is for staff only — the Super Admin (email) signs in on the Server.
+    // The Laboratory app is for the Laboratory Technician only; the Super Admin (email) signs in on the Server Station.
+    if (IS_LAB_APP && id.includes("@")) {
+      showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "The Super Admin does not sign in to the Laboratory app. Use the Server Station." });
+      return;
+    }
+    // A reception-desk client or the MS app is for staff only — the Super Admin (email) signs in on the Server.
     if (!stationIsServer && id.includes("@")) {
       showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Super Admin sign-in is only available on the Server station." });
       return;
@@ -216,7 +274,10 @@ export default function Login() {
           name: d.name || "",
           email: d.email || id || "",
           token: d.token || "",
+          remember: false,   // the app opens at the sign-in screen every time
         });
+        // Only when asked: keep this login so it can be picked next time.
+        if (saveLogin && canSaveLogin) { try { await window.electronAPI?.savedLogins?.save?.({ username: id, password }); } catch { /* signing in still works */ } }
         clearAuthCache();
         // Settings (fees, patient categories) were fetched before this session existed and 401'd.
         // Tell the provider to load them now, or the registration desk opens with no patient types
@@ -233,9 +294,23 @@ export default function Login() {
       const res = await axios.post(`${url}/staff/login`, { username: id, password });
       const d = res?.data || {};
       // On a reception desk (client), only Receptionist / Accountant may sign in. The Medical
-      // Superintendent (staffRole "admin") is restricted to the Server station.
+      // Superintendent (staffRole "admin") signs in on the Server station or the MS app — never a
+      // reception desk, and the MS app accepts no one else.
       const roleOfStaff = d.staffRole || "receptionist";
-      if (!stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
+      if (IS_LAB_APP && roleOfStaff !== "lab_technician") {
+        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Laboratory Technician signs in to the Laboratory app." });
+        return;
+      }
+      if (IS_MS_APP && roleOfStaff !== "admin") {
+        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Medical Superintendent signs in to the MS app." });
+        return;
+      }
+      if (IS_PHARMACY_APP && roleOfStaff !== "pharmacist") {
+        showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only the Pharmacist signs in to the Pharmacy app." });
+        return;
+      }
+      // The Laboratory app, the MS app and the Pharmacy app are not reception desks: their own rules are the checks above.
+      if (!IS_LAB_APP && !IS_MS_APP && !IS_PHARMACY_APP && !stationIsServer && !["receptionist", "accountant"].includes(roleOfStaff)) {
         showGlobalToast({ severity: "warn", summary: "Not allowed here", detail: "Only Receptionist and Accountant sign in on a reception desk." });
         return;
       }
@@ -251,8 +326,11 @@ export default function Login() {
         department: d.department || null,
         allowedOpds: Array.isArray(d.allowedOpds) ? d.allowedOpds : [],
         defaultCategory: d.defaultCategory || null,
+        remember: false,   // the app opens at the sign-in screen every time
       };
       await window.electronAPI?.saveUserData?.(userData);
+      // Only when asked: keep this login so it can be picked next time.
+      if (saveLogin && canSaveLogin) { try { await window.electronAPI?.savedLogins?.save?.({ username: id, password }); } catch { /* signing in still works */ } }
       // The API client caches the signed-in identity for 5 minutes. Without this the NEXT request
       // still carries the PREVIOUS session's token, the server answers 401, and the 401 handler wipes
       // the session and bounces straight back to this screen — a successful login that "doesn't stick".
@@ -370,14 +448,31 @@ export default function Login() {
         )}
 
         <div className="p-fluid flex flex-col gap-4">
-          <InputText
-            id="identifier"
-            value={identifier}
-            onChange={(e) => setIdentifier(e.target.value)}
-            placeholder="Username"
-            autoFocus
-            required
-          />
+          <div className="relative">
+            <InputText
+              id="identifier"
+              value={identifier}
+              onChange={(e) => { setIdentifier(e.target.value); setShowSuggestions(true); }}
+              onFocus={() => setShowSuggestions(true)}
+              onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+              placeholder="Username"
+              autoComplete="off"
+              autoFocus
+              required
+            />
+            {showSuggestions && suggestions.length > 0 && (
+              <ul id="saved-login-list" className="absolute left-0 right-0 z-20 m-0 p-1 list-none rounded-lg shadow-lg" style={{ top: "100%", marginTop: 4, background: "#fff", border: "1px solid #cbd5e1" }}>
+                {suggestions.map((name) => (
+                  <li key={name} className="flex items-center gap-2 px-3 py-2 rounded cursor-pointer hover:bg-slate-100" onMouseDown={(e) => { e.preventDefault(); pickSaved(name); }}>
+                    <i className="pi pi-user text-xs" style={{ color: "#64748b" }} />
+                    <span className="flex-1 text-sm">{name}</span>
+                    <span className="text-[11px]" style={{ color: "#94a3b8" }}>saved</span>
+                    <i className="pi pi-times text-xs" title="Forget this saved login" style={{ color: "#94a3b8" }} onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); forgetSaved(name); }} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           <Password
             inputId="password"
             value={password}
@@ -387,6 +482,12 @@ export default function Login() {
             placeholder="Password"
             required
           />
+          {canSaveLogin && (
+            <label htmlFor="save-login" className="flex items-center gap-2 text-sm cursor-pointer select-none" style={{ color: "#475569" }}>
+              <input id="save-login" type="checkbox" checked={saveLogin} onChange={(e) => setSaveLogin(e.target.checked)} style={{ width: 18, height: 18, minWidth: 18, minHeight: 18, flex: "0 0 18px", accentColor: "#2563eb", cursor: "pointer" }} />
+              <span className="font-medium">Remember me</span>
+            </label>
+          )}
         </div>
 
         {/* Lockout panel — after too many failed attempts. Confirm to unlock now, or wait out the timer. */}
@@ -403,6 +504,8 @@ export default function Login() {
           </div>
         )}
 
+        <DeskUpdatePanel desk={desk} />
+
         <Button
           type="submit"
           label={lock ? `Locked · ${mmss(remaining)}` : "Sign In"}
@@ -410,7 +513,7 @@ export default function Login() {
           className="w-full mt-1"
           style={{ padding: "0.8rem", fontWeight: 700, fontSize: "0.95rem" }}
           loading={loading}
-          disabled={!!lock}
+          disabled={!!lock || desk.blocked}
         />
       </form>
 

@@ -1,3 +1,4 @@
+import "./utils/devBrowserAuthShim.js";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
@@ -10,9 +11,12 @@ import "primereact/resources/primereact.min.css";
 import "primeicons/primeicons.css";
 import ErrorBoundary from "./providers/ErrorBoundary.jsx";
 import ErrorPage from "./pages/Error/ErrorPage.jsx";
-import { createHashRouter, RouterProvider } from "react-router-dom";
+import { createHashRouter, Navigate, RouterProvider } from "react-router-dom";
 import SettingsProvider from "./providers/SettingsProvider.jsx";
 import { AuthLayout } from "./components/index.js";
+import { ReportsLockGate } from "./features/settings/components/ReportsLockGate.jsx";
+import { MyDayGate } from "./features/settings/components/MyDayGate.jsx";
+import { MyCollectionsGate } from "./features/settings/components/MyCollectionsGate.jsx";
 
 import {
   AdminLogin,
@@ -37,13 +41,14 @@ import {
   FeeCollectionPage,
   DashboardPage,
   ReconciliationPage,
-  DoctorSchedulePage,
   HospitalSetupPage,
   PrinterPage,
   StaffOverviewPage,
   SystemPage,
   CollectionsPage,
   ConfigurationPage,
+  AmbulancePage,
+  PharmacyPage,
 } from "./pages/index.js";
 import Layout from "./Layout.jsx";
 import CreateExpenseCategoryPage from "./pages/expensecategories/create.jsx";
@@ -54,6 +59,14 @@ import QueueIndex from "./pages/queue/index.jsx";
 import LedgerPage from "./pages/ledger/index.jsx";
 import HealthCardPage from "./pages/health-card/index.jsx";
 import PatientFlowPage from "./pages/patient-flow/index.jsx";
+import LabOrdersPage from "./pages/lm/orders/index.jsx";
+import LabBackupPage from "./pages/lm/backup/index.jsx";
+import LabSamplesPage from "./pages/lm/samples/index.jsx";
+import LabResultsPage from "./pages/lm/results/index.jsx";
+import LabReportsPage from "./pages/lm/reports/index.jsx";
+import LabDashboardPage from "./pages/lm/dashboard/index.jsx";
+import ReceptionLabReportsPage from "./pages/lm/lab-reports/index.jsx";
+import AdminLabReportsPage from "./pages/lm/admin-reports/index.jsx";
 import MyLedgerPage from "./pages/my-ledger/index.jsx";
 import ProceduresIndex from "./pages/procedures/index.jsx";
 import CreateProcedurePage from "./pages/procedures/create.jsx";
@@ -136,10 +149,86 @@ const router = createHashRouter([
             ),
           },
           {
+            // Doctor schedule now lives inside Hospital Configuration (its "Doctors" section); old links and bookmarks land there.
             path: "/doctor-schedule",
+            element: <Navigate to="/configuration?section=doctors" replace />,
+          },
+          {
+            path: "/ambulance",
             element: (
-              <AuthLayout path="/doctor-schedule">
-                <DoctorSchedulePage />
+              <AuthLayout path="/ambulance">
+                <AmbulancePage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Bare "/pharmacy" is the single nav link other roles (Super Admin, Accountant, a
+            // receptionist with the permission) get; the Pharmacist's own navbar links straight to
+            // each /pharmacy/<section> below (see components/Navbar.jsx).
+            path: "/pharmacy",
+            element: <Navigate to="/pharmacy/dashboard" replace />,
+          },
+          {
+            path: "/pharmacy/dashboard",
+            element: (
+              <AuthLayout path="/pharmacy/dashboard">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/dispense",
+            element: (
+              <AuthLayout path="/pharmacy/dispense">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/stock",
+            element: (
+              <AuthLayout path="/pharmacy/stock">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/medicines",
+            element: (
+              <AuthLayout path="/pharmacy/medicines">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/suppliers",
+            element: (
+              <AuthLayout path="/pharmacy/suppliers">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/categories",
+            element: (
+              <AuthLayout path="/pharmacy/categories">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/reports",
+            element: (
+              <AuthLayout path="/pharmacy/reports">
+                <PharmacyPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            path: "/pharmacy/expenses",
+            element: (
+              <AuthLayout path="/pharmacy/expenses">
+                <PharmacyPage />
               </AuthLayout>
             ),
           },
@@ -148,6 +237,84 @@ const router = createHashRouter([
             element: (
               <AuthLayout path="/hospital-setup">
                 <HospitalSetupPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory module (LM): the worklist of orders received from HMS billing
+            path: "/lms/orders",
+            element: (
+              <AuthLayout path="/lms/orders">
+                <LabOrdersPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory dashboard: work queues and statistics (technician with laborders.view, and the Super Admin)
+            path: "/lms/dashboard",
+            element: (
+              <AuthLayout path="/lms/dashboard">
+                <LabDashboardPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory samples: scan and track (technician with laborders.view, and the Super Admin)
+            path: "/lms/samples",
+            element: (
+              <AuthLayout path="/lms/samples">
+                <LabSamplesPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory reports worklist: record manual approval, generate the PDF, publish to reception
+            path: "/lms/reports",
+            element: (
+              <AuthLayout path="/lms/reports">
+                <LabReportsPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Administrator: the Laboratory Reports page (Super Admin only; no staff permission maps to this path)
+            path: "/lms/admin-reports",
+            element: (
+              <AuthLayout path="/lms/admin-reports">
+                <AdminLabReportsPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Reception: published laboratory reports (view, print, download, confirm receipt)
+            path: "/lms/lab-reports",
+            element: (
+              <AuthLayout path="/lms/lab-reports">
+                <ReceptionLabReportsPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory result entry: search by order number, patient ID or token; enter, submit and correct results
+            path: "/lms/results",
+            element: (
+              <AuthLayout path="/lms/results">
+                <LabResultsPage />
+              </AuthLayout>
+            ),
+          },
+          {
+            // Laboratory configuration: Super Admin only (no staff permission maps to this path)
+            path: "/lms/config",
+            // The laboratory configuration now lives inside Hospital Configuration (its "Laboratory" section); old links and bookmarks land there.
+            element: <Navigate to="/configuration?section=laboratory" replace />,
+          },
+          {
+            // Laboratory backup status: Super Admin only (no staff permission maps to this path)
+            path: "/lms/backup",
+            element: (
+              <AuthLayout path="/lms/backup">
+                <LabBackupPage />
               </AuthLayout>
             ),
           },
@@ -245,7 +412,7 @@ const router = createHashRouter([
             path: "/dashboard",
             element: (
               <AuthLayout path="/dashboard">
-                <DashboardPage />
+                <ReportsLockGate><DashboardPage /></ReportsLockGate>
               </AuthLayout>
             ),
           },
@@ -341,7 +508,7 @@ const router = createHashRouter([
             path: "/transactions",
             element: (
               <AuthLayout path="/transactions">
-                <Transactions />
+                <MyCollectionsGate><Transactions /></MyCollectionsGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -350,7 +517,7 @@ const router = createHashRouter([
             path: "/my-day",
             element: (
               <AuthLayout path="/my-day">
-                <ReceptionAnalytics />
+                <MyDayGate><ReceptionAnalytics /></MyDayGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -368,7 +535,7 @@ const router = createHashRouter([
             path: "/emergency-report",
             element: (
               <AuthLayout path="/emergency-report">
-                <EmergencyDailyReport />
+                <ReportsLockGate><EmergencyDailyReport /></ReportsLockGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -377,7 +544,7 @@ const router = createHashRouter([
             path: "/department-reports",
             element: (
               <AuthLayout path="/department-reports">
-                <DepartmentReports />
+                <ReportsLockGate><DepartmentReports /></ReportsLockGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -386,7 +553,7 @@ const router = createHashRouter([
             path: "/patient-list",
             element: (
               <AuthLayout path="/patient-list">
-                <DailyPatientList />
+                <ReportsLockGate><DailyPatientList /></ReportsLockGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -395,7 +562,7 @@ const router = createHashRouter([
             path: "/lab-details",
             element: (
               <AuthLayout path="/lab-details">
-                <LabDetails />
+                <ReportsLockGate><LabDetails /></ReportsLockGate>
               </AuthLayout>
             ),
             errorElement: <ErrorPage />,
@@ -453,7 +620,7 @@ const router = createHashRouter([
             path: "/report/financial",
             element: (
               <AuthLayout path="/report/financial">
-                <FinancialReport />
+                <ReportsLockGate><FinancialReport /></ReportsLockGate>
               </AuthLayout>
             ),
           },

@@ -17,6 +17,7 @@ import { feeReportApi } from "../api/feeReportApi";
 import { feeCollectionApi } from "@/features/feecollection/api/feeCollectionApi";
 import { useSettings } from "@/hooks/useSettings";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { outstandingOf, receivedOf } from "@/utils/balance";
 import { useDebounce } from "@/hooks/useDebounce";
 
 const ymd = (d) => { const p = (x) => `${x}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
@@ -126,6 +127,7 @@ export const LabDetails = () => {
           { label: "Tests performed", value: num(totals.testsPerformed) },
           { label: "Collected", value: pkr(totals.revenue) },
           { label: "Card pays", value: pkr(totals.programme) },
+          ...(Number(totals.outstanding) > 0 ? [{ label: "Still owed by patients", value: pkr(totals.outstanding) }] : []),
           { label: "Net (after refunds)", value: pkr(totals.net) },
         ]}
       >
@@ -217,7 +219,11 @@ export const LabDetails = () => {
                 </div>
               )} />
               <Column header="Tests" body={(t) => <span className="text-xs">{(t.fee?.tests || []).map((x) => x.name).join(", ") || "—"}</span>} />
-              <Column header="Paid" body={(t) => Number(t.paidAmount) ? pkr(t.paidAmount) : (t.paymentStatus === "health_card" ? <Tag severity="info" value="Card" /> : <span className="text-gray-300">—</span>)} />
+              <Column header="Paid" body={(t) => {
+                const due = outstandingOf(t);
+                if (due > 0) return <span className="flex items-center gap-1">{receivedOf(t) > 0 ? pkr(receivedOf(t)) : null}<Tag severity="warning" value={`Due ${pkr(due)}`} /></span>;
+                return receivedOf(t) ? pkr(receivedOf(t)) : (t.paymentStatus === "health_card" ? <Tag severity="info" value="Card" /> : <span className="text-gray-300">—</span>);
+              }} />
               <Column header="Date" body={(t) => t.createdAt ? new Date(t.createdAt).toLocaleDateString("en-PK", { day: "2-digit", month: "short" }) : "—"} />
             </DataTable>
           </div>

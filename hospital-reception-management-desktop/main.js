@@ -3,7 +3,8 @@ if (setupEvents.handleSquirrelEvent()) {
   return;
 }
 
-const { app, BrowserWindow, screen, ipcMain, dialog, Menu, shell } = require("electron");
+const { app, BrowserWindow, screen, ipcMain, dialog, Menu, shell, safeStorage } = require("electron");
+const sessionVault = require("./updater/sessionVault");
 const path = require("path");
 const url = require("url");
 const fs = require("fs");
@@ -12,6 +13,7 @@ const http = require("http");
 const net = require("net");
 const { logInfo, logError, getLogPath } = require("./logger");
 const { printRaw } = require("./rawPrint");
+const { registerStationUpdates } = require("./updater/station");
 
 // -------------------------------
 // App-scoped state
@@ -87,7 +89,7 @@ function getServerUrl() {
 function saveUserData(userData) {
   try {
     if (!store) throw new Error("Store is not initialized");
-    store.set("userData", userData || null);
+    store.set("userData", sessionVault.seal(safeStorage, userData || null));   // the login token is saved encrypted, never the password
     logInfo("User data saved");
   } catch (e) {
     logError(`saveUserData failed: ${e.message}`);
@@ -97,8 +99,9 @@ function saveUserData(userData) {
 function getUserData() {
   try {
     if (!store) throw new Error("Store is not initialized");
-    const userData = store.get("userData", null);
+    const { value: userData, upgrade } = sessionVault.open(safeStorage, store.get("userData", null));
     if (!userData) logInfo("No user data found");
+    if (upgrade) store.set("userData", sessionVault.seal(safeStorage, userData));   // an older plain-text session is re-saved encrypted
     return userData;
   } catch (e) {
     logError(`getUserData failed: ${e.message}`);
@@ -146,11 +149,11 @@ function createCustomMenu() {
       submenu: [
         { label: "Check for Updates", click: () => logInfo("Todo - Implement Check for updates") },
         { label: "Report an Issue", click: () => logInfo("Todo - Implement Reporting") },
-        {
+        ...(DEV_TOOLS ? [{
           label: "Toggle Developer Tools",
           accelerator: "Ctrl+Shift+I",
           click: (_menuItem, focusedWindow) => focusedWindow && focusedWindow.webContents.toggleDevTools(),
-        },
+        }] : []),
       ],
     },
   ];
@@ -161,7 +164,11 @@ function createCustomMenu() {
 // When `npm run dev` starts the Vite dev server, it exports this URL so the window loads the live
 // (hot-reloading) UI instead of the built interface/dist. Empty in packaged/prod builds → prod behaves
 // exactly as before (loads interface/dist, webSecurity stays on).
-const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "";
+// SECURITY: an INSTALLED app never honours it. Otherwise anyone able to set an environment variable on a hospital PC could make
+// the app load a page of their choice with web security off and the full preload bridge (printing, files, saved logins).
+const DEV_SERVER_URL = app.isPackaged ? "" : (process.env.VITE_DEV_SERVER_URL || "");
+// Developer tools only while developing: in an installed app they would let anyone change what the screens send to the server.
+const DEV_TOOLS = !app.isPackaged;
 
 function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -174,7 +181,7 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, "preload.js"),
-      devTools: true,
+      devTools: DEV_TOOLS,
       // Dev only: allow the :5173 renderer to reach the API on :8100 cross-origin (prod's file://
       // origin already does). Stays true (secure) in packaged builds.
       webSecurity: !DEV_SERVER_URL,
@@ -241,15 +248,16 @@ function showErrorDialog(message) {
 // -------------------------------
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
+  // Stop here: a second copy must never start a server, copy the data or open it.
   app.quit();
-} else {
-  app.on("second-instance", () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
+  return;
 }
+app.on("second-instance", () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
 
 // -------------------------------
 // Backend bootstrap (auto-start)
@@ -274,6 +282,13 @@ function resolveServerEntry() {
     path.join(prodRoot, "app.js"),
   ];
 
+  // An INSTALLED app always runs the complete server copy in resources/app/server (it carries the server's own
+  // node_modules). Looking inside app.asar first made an installed server start an incomplete copy and crash
+  // ("Cannot find module 'compression'").
+  if (app.isPackaged) {
+    for (const p of prodCandidates) if (fs.existsSync(p)) return { entry: p, mode: "prod" };
+    return { entry: null, mode: null };
+  }
   for (const p of devCandidates) if (fs.existsSync(p)) return { entry: p, mode: "dev" };
   for (const p of prodCandidates) if (fs.existsSync(p)) return { entry: p, mode: "prod" };
   return { entry: null, mode: null };
@@ -333,6 +348,38 @@ async function isServerUp() {
   return false;
 }
 
+// The running server module, so that it can be shut down cleanly.
+let backend = null;
+let backendStopped = false;
+
+/** Close the server, its sync and its databases. Never hangs: the app must still be able to quit. */
+async function shutdownBackend() {
+  if (backendStopped) return;
+  backendStopped = true;
+  try { if (discoverySocket) discoverySocket.close(); } catch (e) { /* ignore */ }
+  discoverySocket = null;
+  if (!backend || typeof backend.stopServer !== "function") return;
+  try {
+    await Promise.race([backend.stopServer(), new Promise((r) => setTimeout(r, 20000))]);
+  } catch (e) {
+    logError(`[Backend] shutdown failed: ${e.message}`);
+  }
+}
+
+// A new version is about to open the data for the first time: save a copy first. Throws if that is not possible, and
+// then the server is not started. Installed app only (a development run shares the data folder).
+async function saveDataBeforeNewVersion(entry) {
+  if (!app.isPackaged) return;
+  const utils = path.join(path.dirname(entry), "utils");
+  const { backupOnVersionChange, readVersion } = require(path.join(utils, "preUpdateBackup"));
+  const { appDataBase } = require(path.join(utils, "paths"));
+  if (readVersion(appDataBase) === app.getVersion()) return;
+  await updateLoading({ showBar: false, title: "Updating…", message: "Saving a copy of the data. Do not switch off." });
+  await new Promise((r) => setTimeout(r, 300));          // let the message appear: the copy blocks this process
+  const result = backupOnVersionChange({ base: appDataBase, version: app.getVersion(), log: logInfo });
+  if (result.taken) logInfo(`[Update] data copy: ${result.folder}`);
+}
+
 /**
  * Start backend by requiring the entry module and invoking its exported starter.
  * Your server/index.js exports: { startServer, stopServer } — so we call startServer().
@@ -351,7 +398,9 @@ async function startBackend() {
   process.env.PORT = String(SERVER_PORT);
 
   try {
+    await saveDataBeforeNewVersion(entry);
     const mod = require(entry);
+    backend = mod;
 
     if (mod && typeof mod.startServer === "function") {
       logInfo("[Backend] Calling startServer()");
@@ -490,6 +539,43 @@ function startDiscoveryBeacon() {
 }
 
 // -------------------------------
+// Updates (Super Admin, from this computer only)
+// -------------------------------
+// The server's data folder: the same place as server/utils/paths.js.
+const serverDataDir = process.platform === "win32"
+  ? path.join(process.env.APPDATA, "hospital-reception-management-system", "server")
+  : path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "hospital-reception-management-system", "server");
+
+// Installing a version copies the databases first: refuse while there is no room, with the old version still running.
+function updateSpaceProblem() {
+  try {
+    const { entry } = resolveServerEntry();
+    const { sizeOf } = require(path.join(path.dirname(entry), "utils", "preUpdateBackup"));
+    const databases = path.join(serverDataDir, "databases");
+    const needed = (fs.existsSync(databases) ? sizeOf(databases) : 0) + 1024 * 1024 * 1024;
+    const disk = fs.statfsSync(serverDataDir);
+    const free = disk.bavail * disk.bsize;
+    return free < needed ? `Not enough free disk space to update safely: ${Math.ceil(needed / 1048576)} MB needed, ${Math.floor(free / 1048576)} MB free.` : "";
+  } catch (e) {
+    logError(`[Update] could not check disk space: ${e.message}`);
+    return "";
+  }
+}
+
+const updates = registerStationUpdates({
+  packageName: "hospital-reception-management-system",
+  electronApp: app,
+  ipcMain,
+  log: logInfo,
+  dataDir: serverDataDir,
+  port: SERVER_PORT,
+  fetch: (url, options) => require("electron").net.fetch(url, options),
+  getBackend: () => backend,
+  shutdownBackend: () => shutdownBackend(),
+  spaceProblem: updateSpaceProblem,
+});
+
+// -------------------------------
 // App lifecycle
 // -------------------------------
 app.whenReady().then(async () => {
@@ -514,11 +600,23 @@ app.whenReady().then(async () => {
         return;
       }
     } else {
+      // Installed app: only carry on if what answers is this system at this version. Anything else (another program,
+      // or an older copy still running) would serve the desks old rules.
+      const info = app.isPackaged ? await fetchJson(`${SERVER_BASE}/version`) : null;
+      if (app.isPackaged && !(info && info.app === "hrms-server" && info.version === app.getVersion())) {
+        const msg = `Port ${SERVER_PORT} is already used by another program or by an older copy of this system.
+Close it, or restart the computer, and open the application again.`;
+        logError(msg);
+        showErrorDialog(msg);
+        app.quit();
+        return;
+      }
       logInfo(`[Backend] detected running at ${SERVER_BASE}`);
     }
 
     // Start advertising this server on the LAN so clients auto-connect.
     startDiscoveryBeacon();
+    updates.attach();
 
     // If this install syncs from CouchDB, show the first-time data fetch progressing (%) on the loading
     // screen before opening the app. Local-only / already-synced installs pass through in a moment.
@@ -542,10 +640,24 @@ app.whenReady().then(async () => {
   });
 });
 
+// "Stay signed in" unticked at sign-in: the session is forgotten when the app closes.
+app.on("before-quit", () => {
+  try {
+    if (store && !sessionVault.keepOnExit(getUserData())) deleteUserData();
+  } catch (e) { /* never block quitting */ }
+});
+
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
     app.quit();
   }
+});
+
+// Quit only after the server has closed its databases.
+app.on("before-quit", (event) => {
+  if (backendStopped || !backend) return;
+  event.preventDefault();
+  shutdownBackend().finally(() => app.quit());
 });
 
 // -------------------------------
@@ -603,6 +715,37 @@ ipcMain.handle("delete-user-data", async () => {
     return { success: false, error: error.message };
   }
 });
+
+// -------------------------------
+// Saved logins: "Save this login on this PC". Username + password are kept SEALED (Windows protection, this PC and
+// Windows user only). The sign-in screen asks for suggestions after two or three letters; the list holds names only,
+// and a password is handed out for the one name that was picked.
+// -------------------------------
+const cleanLogin = (v) => {
+  const username = typeof v?.username === "string" ? v.username.trim() : "";
+  const password = typeof v?.password === "string" ? v.password : "";
+  if (!username || username.length > 60 || !password || password.length > 200) return null;
+  return { username, password };
+};
+const readLogins = () => {
+  const { value } = sessionVault.open(safeStorage, store.get("savedLogins", null));
+  return Array.isArray(value) ? value : [];
+};
+const writeLogins = (list) => store.set("savedLogins", sessionVault.seal(safeStorage, list));
+ipcMain.handle("saved-logins:available", async () => { await ensureStore(); return sessionVault.canSeal(safeStorage); });
+ipcMain.handle("saved-logins:match", async (_e, text) => { try { await ensureStore(); return sessionVault.matchLogins(readLogins(), text); } catch (e) { return []; } });
+ipcMain.handle("saved-logins:password", async (_e, username) => { try { await ensureStore(); return sessionVault.passwordFor(readLogins(), username); } catch (e) { return null; } });
+ipcMain.handle("saved-logins:save", async (_e, login) => {
+  try {
+    await ensureStore();
+    const clean = cleanLogin(login);
+    if (!clean) return { success: false, error: "invalid" };
+    if (!sessionVault.canSeal(safeStorage)) return { success: false, error: "encryption-unavailable" };   // never save a password in plain text
+    writeLogins(sessionVault.upsertLogin(readLogins(), clean));
+    return { success: true };
+  } catch (e) { logError(`saved-logins:save failed: ${e.message}`); return { success: false, error: "failed" }; }
+});
+ipcMain.handle("saved-logins:forget", async (_e, username) => { try { await ensureStore(); writeLogins(sessionVault.forgetLogin(readLogins(), username)); return { success: true }; } catch (e) { return { success: false }; } });
 
 ipcMain.handle("save-server-url", async (_event, serverIp) => {
   try {
@@ -700,6 +843,7 @@ ipcMain.handle("get-log-path", () => {
 ipcMain.handle("relaunch-app", async () => {
   try {
     logInfo("[App] Relaunch requested (environment change).");
+    await shutdownBackend();
     app.relaunch();
     app.exit(0);
     return true;
@@ -791,7 +935,7 @@ const ROLL_FEED_MM = 16;
 // Print the given (inline-styled) HTML silently to a chosen printer (no OS dialog). The receipt/slip
 // documents use inline styles, so an offscreen window renders them correctly without the app CSS.
 ipcMain.handle("print-html", async (_evt, payload) => {
-  const { html, deviceName, widthMm } = payload || {};
+  const { html, deviceName, widthMm, silent = true } = payload || {};
   if (!html) return { success: false, reason: "no-content" };
   // Roll STOCK width — 58mm receipt printers exist alongside the deployed 80mm ones. The margin is
   // the head's unprintable edge and is the same on both stocks.
@@ -849,7 +993,11 @@ ipcMain.handle("print-html", async (_evt, payload) => {
           ` /@page\\{[^}]*\\}/, '@page{size:${rollW}mm ${h}mm;margin:${ROLL_MARGIN_MM}mm}'), true`
         );
 
-        const opts = { silent: true, printBackground: true, margins: { marginType: "none" } };
+        // No default printer chosen: `silent` is false here, so this shows the OS's own
+        // printer-picker dialog instead of guessing a device. The dialog is native, independent of
+        // this window's (hidden) visibility, and the callback below only fires once the user has
+        // printed or cancelled it.
+        const opts = { silent, printBackground: true, margins: { marginType: "none" } };
         if (deviceName) opts.deviceName = deviceName;
         win.webContents.print(opts, (success, reason) => finish({ success, reason: reason || null }));
       } catch (e) {
@@ -857,7 +1005,9 @@ ipcMain.handle("print-html", async (_evt, payload) => {
       }
     });
     win.webContents.once("did-fail-load", (_e, _c, desc) => finish({ success: false, reason: desc || "load-failed" }));
-    setTimeout(() => finish({ success: false, reason: "timeout" }), 12000);
+    // A silent print is fast — 12s catches a genuinely stuck job. A non-silent one waits on the
+    // user to see the dialog, pick a printer and click Print, so it needs minutes, not seconds.
+    setTimeout(() => finish({ success: false, reason: "timeout" }), silent ? 12000 : 5 * 60 * 1000);
   });
 });
 

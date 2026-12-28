@@ -239,7 +239,12 @@ export const DoctorDataTable = ({ userPermissions, userRole, isAdmin }) => {
           />
           <Column
             header="Days"
-            body={(row) => (row?.schedule?.length ? `${row.schedule.length} day(s)` : "—")}
+            body={(row) => {
+              const parts = [];
+              if (row?.schedule?.length) parts.push(`${row.schedule.length} day(s)`);
+              if (row?.monthlySchedule?.length) parts.push(`${row.monthlySchedule.length} dated`);
+              return parts.length ? parts.join(" · ") : "—";
+            }}
           />
           <Column
             field="status"

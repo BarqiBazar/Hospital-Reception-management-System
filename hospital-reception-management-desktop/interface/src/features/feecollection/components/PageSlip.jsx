@@ -1,6 +1,9 @@
 import { QRCodeSVG } from "qrcode.react";
 import { AJK_HEALTH_LOGO, AJK_STATE_LOGO } from "@/assets/ajkLogos";
+import { testLabel } from "@/utils/testLabel";
+import { referredByText } from "@/features/lm/utils/referredBy";
 import { SlipBrandFooter } from "@/components/common/SlipBrandFooter";
+import { labQrValue } from "@/utils/labReceiptQr";
 
 /**
  * PageSlip — the A5/A4 form of the reception slips (Out-Door Ticket / Patient History Sheet /
@@ -57,6 +60,8 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
   const tests = Array.isArray(t.fee?.tests) ? t.fee.tests : [];
   const showEmblems = settings?.slipLogos !== false;
   const authority = settings?.receiptHeaderLine || settings?.receiptFooter || "";
+  // The one QR on the sheet. On a laboratory receipt it holds what the Super Admin chose (utils/labReceiptQr).
+  const qrValue = isLab ? labQrValue(t, settings) : t.patient_ref;
 
   // ---- form cells: shaded small-caps label, roomy value — the whole slip is built from these.
   const lbl = {
@@ -120,7 +125,7 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
         </tbody>
       </table>
 
-      {/* ---- Patient details beside a COMPACT QR (the printed patient ref, phone-scannable) ---- */}
+      {/* ---- Patient details beside a COMPACT QR (phone-scannable) ---- */}
       <div style={{ display: "flex", gap: s.gap, marginTop: s.gap, alignItems: "stretch" }}>
         <table style={{ ...table, flex: 1 }}>
           <tbody>
@@ -141,12 +146,9 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
           border: "1px solid #111", padding: 4, display: "flex", flexDirection: "column",
           alignItems: "center", justifyContent: "center", gap: 2, flexShrink: 0,
         }}>
-          {t.patient_ref
-            ? <QRCodeSVG value={`${t.patient_ref}`} size={s.qr} level="M" marginSize={0} />
+          {qrValue
+            ? <QRCodeSVG value={`${qrValue}`} size={s.qr} level="M" marginSize={0} />
             : <div style={{ width: s.qr, height: s.qr, border: "1px dashed #999" }} />}
-          <div style={{ fontSize: s.lbl, fontWeight: 700, letterSpacing: "0.02em", ...(t.patient_ref ? {} : { color: "#666", fontStyle: "italic" }) }}>
-            {t.patient_ref || autoHint}
-          </div>
         </div>
       </div>
 
@@ -160,7 +162,9 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
         </div>
       ) : null}
 
-      {/* ---- Laboratory: ordered test NAMES only — no results, no prices on the patient copy ---- */}
+      {/* ---- Laboratory: ordered tests by name only — no price, no payment summary. That is the
+          receptionist's business, shown on their screen, never printed on paper the patient carries.
+          No results. ---- */}
       {isLab ? (
         <div style={{ marginTop: s.gap }}>
           <table style={table}>
@@ -174,7 +178,7 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
               {tests.length ? tests.map((x, i) => (
                 <tr key={i}>
                   <td style={{ ...val, textAlign: "center", fontWeight: 400 }}>{i + 1}</td>
-                  <td style={val}>{x?.name}</td>
+                  <td style={val}>{testLabel(x)}</td>
                 </tr>
               )) : (
                 <tr><td style={{ ...val, textAlign: "center", color: "#666", fontStyle: "italic", fontWeight: 400 }} colSpan={2}>No tests selected</td></tr>
@@ -182,8 +186,13 @@ export const PageSlip = ({ transaction: t, settings, format = "a5", fill = true,
             </tbody>
           </table>
           <div style={{ fontSize: s.sm, textAlign: "center", marginTop: 2, color: "#333" }}>
-            {tests.length} test{tests.length === 1 ? "" : "s"} ordered · results collected at the laboratory
+            results collected at the laboratory
           </div>
+          <table style={{ ...table, marginTop: 3 }}><tbody>
+            {t.referredBy
+              ? row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referred by", referredByText(t.referredBy))
+              : row2("Receipt", t.receiptNumber || t.orderNumber || "", "Referring doctor", t.doctor?.name || "")}
+          </tbody></table>
         </div>
       ) : null}
 

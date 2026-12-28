@@ -1,6 +1,8 @@
 const { dbStaff, dbTransactions } = require("../db/config");
 const { logError } = require("../utils/logger");
 const { startOfDay, endOfDay, parseISO } = require("date-fns");
+const { hasBalance, reportAmountOf } = require("../utils/balance");
+const { readCollections, collectorIdOf } = require("../utils/collections");
 
 /**
  * Medical Superintendent hospital overview (staff workflow + presence). For a chosen day it joins every
@@ -56,14 +58,16 @@ const getStaffOverview = async (req, res) => {
     const activeOpdIds = new Set();
 
     for (const t of txns) {
-      const amount = Number(t.grandTotal ?? t.fee?.total) || 0;
+      const billed = Number(t.grandTotal ?? t.fee?.total) || 0;
       const method = t.paymentMethod || "cash";
       const ts = new Date(t.createdAt || 0).getTime();
 
       // A bill can be part scheme-billed and part collected, so read the split off the transaction;
       // older rows have no split and fall back to the method they were recorded under.
-      const programAmt = t.fee?.programme != null ? Number(t.fee.programme) || 0 : (method === "health_card" ? amount : 0);
-      const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, amount - programAmt);
+      const programAmt = t.fee?.programme != null ? Number(t.fee.programme) || 0 : (method === "health_card" ? billed : 0);
+      const collected = t.fee?.collected != null ? Number(t.fee.collected) || 0 : Math.max(0, billed - programAmt);
+      // An unpaid or part-paid visit counts only what has been received on it that day.
+      const amount = reportAmountOf(t, billed, programAmt, collected);
 
       program += programAmt;
       if (collected > 0) { if (method === "cash") cash += collected; else digital += collected; }
@@ -81,7 +85,29 @@ const getStaffOverview = async (req, res) => {
       const oid = t.opd?.id || "none";
       if (t.opd?.id) activeOpdIds.add(t.opd.id);
       const o = byOpd[oid] || { key: oid, name: t.opd?.name || "Unassigned", visits: 0, total: 0, cash: 0 };
-      o.visits += 1; o.total += amount; if (method === "cash") o.cash += amount;
+      o.visits += 1; o.total += amount; if (method === "cash") o.cash += hasBalance(t) ? collected : amount;
+      byOpd[oid] = o;
+    }
+
+    // --- balances received that day: credited to whoever RECEIVED them (it also shows they were at work)
+    for (const c of await readCollections(adminId, start, end)) {
+      const amount = Number(c.amount) || 0;
+      const method = c.method || "cash";
+      const ts = new Date(c.receivedAt).getTime();
+      if (method === "cash") cash += amount; else digital += amount;
+      revenue += amount;
+
+      const uid = collectorIdOf(c);
+      const s = byStaff[uid] || { visits: 0, cash: 0, digital: 0, program: 0, total: 0, first: null, last: null };
+      s.total += amount;
+      if (method === "cash") s.cash += amount; else s.digital += amount;
+      s.first = s.first == null ? ts : Math.min(s.first, ts);
+      s.last = s.last == null ? ts : Math.max(s.last, ts);
+      byStaff[uid] = s;
+
+      const oid = c.opd?.id || "none";
+      const o = byOpd[oid] || { key: oid, name: c.opd?.name || "Unassigned", visits: 0, total: 0, cash: 0 };
+      o.total += amount; if (method === "cash") o.cash += amount;
       byOpd[oid] = o;
     }
 
@@ -91,7 +117,7 @@ const getStaffOverview = async (req, res) => {
       const a = byStaff[m._id] || { visits: 0, cash: 0, digital: 0, program: 0, total: 0, first: null, last: null };
       const loginTs = m.lastLogin && m.lastLogin !== "N/A" ? new Date(m.lastLogin).getTime() : null;
       const loggedInOnDay = isToday && loginTs != null && loginTs >= start && loginTs <= end;
-      const present = loggedInOnDay || a.visits > 0;
+      const present = loggedInOnDay || a.visits > 0 || a.last != null;
       if (present) presentCount += 1;
       return {
         id: m._id,

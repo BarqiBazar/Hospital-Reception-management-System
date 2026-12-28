@@ -14,7 +14,6 @@
  *   4. Reception client sync — the desks must be built from the same interface source as the server
  *
  * Run on its own:            npm run preflight
- * Skip it for a throwaway:   node scripts/build-installer.js prod --skip-tests
  */
 const { execSync } = require("child_process");
 const fs = require("fs");
@@ -39,11 +38,19 @@ const CHECKS = [
     cwd: interfaceDir,
   },
   {
+    name: "One version number",
+    detail: "desks are matched to the server by it",
+    cmd: "node scripts/set-version.js --check",
+    cwd: monorepo,
+    skipIf: () => !fs.existsSync(syncScript),
+    skipNote: "monorepo root not present — building from a standalone copy",
+  },
+  {
     name: "Reception client in sync",
     // Two apps share one interface source. Shipping a client built from stale source is silent and
     // serious: the desks price visits by different rules than the server station, with nothing on
     // screen to say so.
-    detail: "client interface mirrors the desktop app",
+    detail: "desk screens and the updater match their source",
     cmd: "node scripts/sync-client.js --check",
     cwd: monorepo,
     skipIf: () => !fs.existsSync(syncScript),

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Dialog } from "primereact/dialog";
 import { calculateItemPrice } from "@/utils/priceCalculations";
 import { ReportHeader } from "@/components/ReportHeader";
@@ -6,13 +6,34 @@ import { ReportFooter } from "@/components/ReportFooter";
 import { Button } from "primereact/button";
 
 import { printReceipt } from "../../../utils/printReceipt";
-import { FeeReceipt } from "@/features/feecollection/components/FeeReceipt";
+import { OutDoorTicket } from "@/features/feecollection/components/OutDoorTicket";
+import { PatientHistorySheet } from "@/features/feecollection/components/PatientHistorySheet";
+import { LabTicket } from "@/features/feecollection/components/LabTicket";
+import { printTransactionSlip } from "@/features/feecollection/printSlip";
+import { attachReportLink, isLabReceipt } from "@/utils/reportLink";
+import { labQrMode } from "@/utils/labReceiptQr";
+import { useSettings } from "@/hooks/useSettings";
 
 export const ViewTransactionsDialog = ({ visible, transaction, onHide }) => {
+  // A laboratory receipt printed from here carries the report QR too, so the link is fetched before Print is offered.
+  const [linked, setLinked] = useState(null);   // { source, transaction, warning }
+  const { settings } = useSettings();
+  const slipRef = useRef(null);
+  const qrMode = labQrMode(settings);
+  useEffect(() => {
+    setLinked(null);
+    if (!visible || !transaction?._id) return undefined;
+    let alive = true;
+    attachReportLink(transaction, settings).then((r) => { if (alive) setLinked({ source: transaction, ...r }); });
+    return () => { alive = false; };
+  }, [visible, transaction, qrMode]);
+  const ready = linked && linked.source === transaction ? linked : null;
+  const waiting = !ready && qrMode === "report" && isLabReceipt(transaction);
+
   return (
     <Dialog
       visible={visible}
-      style={{ width: "320px" }}
+      style={{ width: transaction?.category ? "26rem" : "320px", maxWidth: "96vw" }}
       header="Transaction Summary"
       onHide={onHide}
       modal
@@ -23,14 +44,17 @@ export const ViewTransactionsDialog = ({ visible, transaction, onHide }) => {
         transaction?.category ? (
           // Government-hospital fee receipt (Phase 6) — reprint path for fee-only transactions.
           <div className="receipt m-0 p-0 w-full">
-            <div id="recipt-content">
-              <FeeReceipt transaction={transaction} />
+            <div id="recipt-content" ref={slipRef}>
+              {(() => { const c = transaction?.category?.code; const Slip = c === "emergency" ? PatientHistorySheet : c === "laboratory" ? LabTicket : OutDoorTicket; return <Slip transaction={ready?.transaction || transaction} />; })()}
             </div>
+            {ready?.warning ? <p className="text-xs mt-2" style={{ color: "#b45309" }}>{ready.warning}</p> : null}
             <Button
               label="Print Receipt"
               className="w-full mt-2"
               size="small"
-              onClick={printReceipt}
+              loading={waiting}
+              disabled={waiting}
+              onClick={() => printTransactionSlip(ready?.transaction || transaction, settings, { htmlEl: slipRef.current, format: "thermal" })}
             />
           </div>
         ) : (

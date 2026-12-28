@@ -1,4 +1,4 @@
-import { useRef, useContext, useState, useEffect } from "react";
+import { useRef, useContext, useState, useEffect, useMemo } from "react";
 import { Dialog } from "primereact/dialog";
 import { Button } from "primereact/button";
 import { Tag } from "primereact/tag";
@@ -11,6 +11,8 @@ import { PatientHistorySheet } from "./PatientHistorySheet";
 import { LabTicket } from "./LabTicket";
 import { PageSlip } from "./PageSlip";
 import { DeskPrinterPicker } from "./DeskPrinterPicker";
+import { attachReportLink } from "@/utils/reportLink";
+import { labQrMode } from "@/utils/labReceiptQr";
 
 /**
  * Print module — CONFIGURATION-DRIVEN preview & print.
@@ -33,6 +35,25 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
   const Slip = isEmergency ? PatientHistorySheet : isLaboratory ? LabTicket : OutDoorTicket;
   const docLabel = slipDocLabel(transaction);
 
+  // Laboratory: the patient's report link, fetched before the slip is shown or printed (see utils/reportLink).
+  const [linked, setLinked] = useState(null);          // { id, url, warning }
+  const linkJob = useRef(Promise.resolve());
+  useEffect(() => {
+    setLinked(null);
+    if (!visible || !transaction?._id) { linkJob.current = Promise.resolve(); return undefined; }
+    let alive = true;
+    linkJob.current = attachReportLink(transaction, settings).then(({ transaction: t, warning }) => { if (alive) setLinked({ id: t?._id, url: t?._reportUrl || null, warning }); });
+    return () => { alive = false; };
+  }, [visible, transaction?._id, labQrMode(settings)]);
+
+  const slipTx = useMemo(() => {
+    if (!transaction) return transaction;
+    const url = linked && linked.id === transaction._id ? linked.url : null;
+    return url ? { ...transaction, _reportUrl: url } : transaction;
+  }, [transaction, linked]);
+  const slipRef = useRef(slipTx);
+  slipRef.current = slipTx;
+
   // The CONFIGURED format for this visit's desk (policy + allowed local override), and the
   // TEMPORARY preview format — reset to configured whenever the visit or the policy changes.
   const [configured, setConfigured] = useState("thermal");
@@ -51,16 +72,20 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
   const isTemp = previewFormat !== configured;
   const prefs = pagePrefsOf(settings);
 
-  const printSlip = () => printTransactionSlip(transaction, settings, {
-    htmlEl: viewRef.current,
-    // Explicit format: the previewed format is exactly what prints. A temporary pick applies to
-    // this print only; the configured default is untouched.
-    format: previewFormat,
-    onFallbackWarn: () => showGlobalToast?.({
-      severity: "warn", summary: "Configured format unavailable",
-      detail: "Could not print on the configured paper — fell back to the thermal pipeline.", life: 5000,
-    }),
-  });
+  const printSlip = async () => {
+    await linkJob.current;                                   // never print ahead of the report link
+    await new Promise((r) => setTimeout(r, 50));             // ...nor ahead of the preview drawing it
+    return printTransactionSlip(slipRef.current, settings, {
+      htmlEl: viewRef.current,
+      // Explicit format: the previewed format is exactly what prints. A temporary pick applies to
+      // this print only; the configured default is untouched.
+      format: previewFormat,
+      onFallbackWarn: () => showGlobalToast?.({
+        severity: "warn", summary: "Configured format unavailable",
+        detail: "Could not print on the configured paper — fell back to the thermal pipeline.", life: 5000,
+      }),
+    });
+  };
 
   if (!transaction) return null;
 
@@ -136,6 +161,12 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
         )}
       </div>
 
+      {linked?.warning ? (
+        <div className="text-xs rounded p-2 mb-2" style={{ background: "#fffbeb", color: "#b45309" }}>
+          <i className="pi pi-exclamation-triangle mr-1" />{linked.warning}
+        </div>
+      ) : null}
+
       {/* Preview — true paper proportions; the ref wraps ONLY the slip so print uses the same HTML. */}
       <div className="print-backdrop rounded-lg" style={{ background: "#eef2f6", padding: 14, maxHeight: "70vh", overflow: "auto" }}>
         <div id="recipt-content" className="flex justify-center">
@@ -146,8 +177,8 @@ export const ReceiptModal = ({ visible, transaction, title = "Recorded", onClose
                   exact document the page pipeline composes and prints for that selection. */}
               <div ref={viewRef} style={{ height: "100%", width: "100%" }}>
                 {isPage
-                  ? <PageSlip transaction={transaction} settings={settings} format={previewFormat} fill />
-                  : <Slip transaction={transaction} />}
+                  ? <PageSlip transaction={slipTx} settings={settings} format={previewFormat} fill />
+                  : <Slip transaction={slipTx} />}
               </div>
             </div>
           </div>

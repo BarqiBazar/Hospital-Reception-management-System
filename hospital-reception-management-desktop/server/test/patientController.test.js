@@ -26,11 +26,15 @@ const patientViews = {
     return docs.filter((d) => d._id === id).map((d) => ({ id: d._id, doc: { ...d } }));
   },
   "patients/byUserIdAndPhoneNumber": () => [],
+  "patients/byPatientRef": (docs, opts) => {
+    const [owner, ref] = opts.key || [];
+    return docs.filter((d) => (d.admin || d.createdBy) === owner && d.patient_id === ref).map((d) => ({ id: d._id, doc: { ...d } }));
+  },
   "appointments/byUserIdAndPatientId": () => [],
 };
 
 const OWNER = "admin-1";
-const load = (seed = []) => {
+const load = (seed = [], settingsDoc = null) => {
   const dbPatients = new FakeDb(patientViews).seed(seed);
   // generatePatientId() keeps its counter in its own database, so that has to exist too.
   const dbPatientsId = new FakeDb();
@@ -38,6 +42,7 @@ const load = (seed = []) => {
     dbPatients,
     dbPatientsId,
     dbAppointments: new FakeDb({ "appointments/byUserIdAndPatientId": () => [] }),
+    ...(settingsDoc ? { dbSettings: new FakeDb({ "settings/byUserId": (docs, opts) => docs.filter((d) => d.createdBy === opts.key).map((d) => ({ id: d._id, doc: { ...d } })) }).seed([settingsDoc]) } : {}),
   });
   // helpers caches its own db handles at require time — reload it against the fakes.
   freshRequire("utils/helpers");
@@ -163,4 +168,74 @@ test("two desks registering the same card at once — only one wins", async () =
 
   const codes = [res1.statusCode, res2.statusCode].sort();
   assert.deepEqual(codes, [201, 409], `one create, one refusal — got ${codes.join(" and ")}`);
+});
+
+test("the optional e-mail address is stored lower-cased, kept when an update does not mention it, changed or cleared on request, and a bad one is refused", async () => {
+  const { dbPatients, controller } = load();
+  let res = mockRes();
+  await controller.createPatient({ user: admin, body: { ...basePatient, cardNumber: "", patientType: "Civil", email: "  Ali.Khan@Example.COM " } }, res);
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  const id = dbPatients.all()[0]._id;
+  assert.equal(dbPatients.docs.get(id).email, "ali.khan@example.com");
+
+  res = mockRes();                                                  // an update that does not mention the e-mail keeps it
+  await controller.updatePatient({ user: admin, body: { id, patientName: "Renamed" } }, res);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.equal(dbPatients.docs.get(id).email, "ali.khan@example.com");
+
+  res = mockRes();
+  await controller.updatePatient({ user: admin, body: { id, email: "new@mail.example.org" } }, res);
+  assert.equal(dbPatients.docs.get(id).email, "new@mail.example.org");
+
+  res = mockRes();
+  await controller.updatePatient({ user: admin, body: { id, email: "not an email" } }, res);
+  assert.equal(res.statusCode, 400); assert.equal(res.body.field, "email");
+  assert.equal(dbPatients.docs.get(id).email, "new@mail.example.org", "a refused update changes nothing");
+
+  res = mockRes();
+  await controller.updatePatient({ user: admin, body: { id, email: "" } }, res);
+  assert.equal(dbPatients.docs.get(id).email, "", "an empty value clears it");
+
+  res = mockRes();
+  await controller.createPatient({ user: admin, body: { ...basePatient, cardNumber: "", patientType: "Civil", patientName: "No Mail" } }, res);
+  assert.equal(res.statusCode, 201); assert.equal(dbPatients.all().find((p) => p.name === "No Mail").email, "", "no e-mail is fine");
+  res = mockRes();
+  await controller.createPatient({ user: admin, body: { ...basePatient, cardNumber: "", patientType: "Civil", patientName: "Bad Mail", email: "x@y" } }, res);
+  assert.equal(res.statusCode, 400);
+});
+test("new patients get HOSPITAL-LOCATION-AAA-0001 IDs built from the hospital name and location", async () => {
+  const { dbPatients, controller } = load([], { _id: "s1", createdBy: OWNER, clinicName: "District Head Quater", clinicLocation: "Khuirrata" });
+  for (let i = 1; i <= 3; i += 1) {
+    const res = mockRes();
+    await controller.createPatient({ user: admin, body: { ...basePatient, patientName: `Patient ${i}`, cardNumber: "", patientType: "Civil", cnic: "" } }, res);
+    assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  }
+  assert.deepEqual(dbPatients.all().map((p) => p.patient_id).sort(), ["DHQ-KH-AAA-0001", "DHQ-KH-AAA-0002", "DHQ-KH-AAA-0003"]);
+});
+
+test("without hospital settings the ID still works, with a default prefix", async () => {
+  const { dbPatients, controller } = load();
+  const res = mockRes();
+  await controller.createPatient({ user: admin, body: { ...basePatient, cardNumber: "", patientType: "Civil", cnic: "" } }, res);
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  assert.equal(dbPatients.all()[0].patient_id, "HMS-XX-AAA-0001");
+});
+
+test("a patient is found by the new ID in any shape, and old P- patients are still found", async () => {
+  const { controller } = load([
+    { _id: "p-old", patient_id: "P-000007", name: "Old Patient", createdBy: OWNER },
+    { _id: "p-new", patient_id: "THQ-KH-AAA-0012", name: "New Patient", createdBy: OWNER },
+  ], { _id: "s1", createdBy: OWNER, clinicName: "THQ Hospital", clinicLocation: "Khuirrata" });
+  const find = async (ref) => { const res = mockRes(); await controller.getPatientByRef({ user: admin, params: { ref } }, res); return res; };
+  for (const typed of ["THQ-KH-AAA-0012", "thq-kh-aaa-0012", "aaa12", "AAA-0012", "12"]) {
+    const r = await find(typed);
+    assert.equal(r.statusCode, 200, typed);
+    assert.equal(r.body.name, "New Patient", typed);
+  }
+  for (const typed of ["P-000007", "p-7", "p7"]) {
+    const r = await find(typed);
+    assert.equal(r.statusCode, 200, typed);
+    assert.equal(r.body.name, "Old Patient", typed);
+  }
+  assert.equal((await find("THQ-KH-AAA-0099")).statusCode, 404);
 });

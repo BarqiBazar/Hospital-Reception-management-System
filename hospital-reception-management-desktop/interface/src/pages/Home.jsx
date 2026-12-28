@@ -1,3 +1,4 @@
+import { Navigate } from "react-router-dom";
 import { useSettings } from "@/hooks/useSettings";
 import { useAuth } from "@/hooks/useAuth";
 import { RegistrationWorkspace } from "@/features/feecollection/components/RegistrationWorkspace";
@@ -47,6 +48,16 @@ export default function Home() {
   // Reception's starting screen IS the registration form for their desk(s).
   if (view === "receptionist") {
     return <RegistrationWorkspace />;
+  }
+  // The Pharmacist and the Laboratory Technician each have their own dashboard/worklist as their
+  // real starting screen — Home below has no workspace for either role, so landing here (e.g. a
+  // stored session reopening at "/" instead of going through Login's post-login redirect) showed
+  // just the bare greeting with nothing underneath it. Send them on to where they actually work.
+  if (view === "pharmacist") {
+    return <Navigate to="/pharmacy/dashboard" replace />;
+  }
+  if (view === "lab_technician") {
+    return <Navigate to="/lms/orders" replace />;
   }
 
   return (

@@ -1,0 +1,105 @@
+{
+  "name": "hospital-laboratory-desktop",
+  "version": "1.2.0",
+  "description": "Laboratory Module (LM) desktop app. Self-contained React + Electron frontend; for now it talks over HTTP to the HMS server (same login, same database).",
+  "main": "main.js",
+  "private": true,
+  "author": {
+    "name": "DoonKhav Technologies",
+    "email": "support@doonkhav.com",
+    "url": "https://doonkhav.com"
+  },
+  "homepage": "https://doonkhav.com",
+  "scripts": {
+    "sync-interface": "node ../scripts/sync-client.js --only=lab",
+    "dev": "npm run sync-interface && vite",
+    "build-interface": "npm run sync-interface && vite build",
+    "build": "npm run build-interface",
+    "start": "npm run build-interface && electron .",
+    "launch": "electron .",
+    "pack": "npm run build-interface && electron-builder --dir",
+    "dist": "npm run build-interface && electron-builder build --win --publish never",
+    "dist:linux": "npm run build-interface && electron-builder build --linux --publish never"
+  },
+  "build": {
+    "appId": "com.logicexer.hospitallaboratory",
+    "productName": "Hospital Laboratory",
+    "copyright": "Copyright © 2026 DoonKhav Technologies, Islamabad",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "rawPrint.js",
+      "assets/icon.ico",
+      "interface-dist/**/*",
+      "updater/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "./assets/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "linux": {
+      "executableArgs": [
+        "--no-sandbox"
+      ],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "./assets/logo.png",
+      "category": "Office",
+      "maintainer": "DoonKhav Technologies <noreply@doonkhav.com>"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "HRMS-Laboratory-Setup-${version}.exe"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "http://127.0.0.1:8100/updates"
+      }
+    ],
+    "appImage": {
+      "artifactName": "HRMS-Laboratory.AppImage"
+    },
+    "deb": {
+      "artifactName": "HRMS-Laboratory-${version}.deb"
+    }
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "autoprefixer": "^10.4.20",
+    "axios": "^1.7.7",
+    "chart.js": "^4.6.1",
+    "date-fns": "^4.4.0",
+    "electron": "^32.1.0",
+    "electron-builder": "^25.1.8",
+    "html2canvas": "^1.4.1",
+    "jsbarcode": "^3.11.6",
+    "jspdf": "^2.5.2",
+    "jspdf-autotable": "^3.8.4",
+    "papaparse": "^5.7.1",
+    "postcss": "^8.4.45",
+    "primeicons": "^7.0.0",
+    "primereact": "^10.8.2",
+    "print-js": "^1.6.0",
+    "qrcode": "^1.5.4",
+    "qrcode.react": "^4.2.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.26.2",
+    "sass": "^1.78.0",
+    "tailwindcss": "^3.4.11",
+    "vite": "^5.4.21"
+  },
+  "dependencies": {
+    "electron-updater": "6.6.2"
+  }
+}

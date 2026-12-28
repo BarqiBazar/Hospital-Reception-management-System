@@ -1,0 +1,32 @@
+[Unit]
+Description=Hospital Reception Management System - Server (headless)
+Documentation=https://doonkhav.com
+After=network-online.target
+Wants=network-online.target
+# A crash loop (e.g. a bad .env edit) should not spin forever; after 5 failures in 60s systemd stops
+# trying and the status command below will show "failed" instead of silently flapping.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=__RUN_USER__
+Environment=ELECTRON_RUN_AS_NODE=1
+Environment=NODE_ENV=production
+WorkingDirectory=/opt/hrms-server/resources/app/server
+ExecStart=/opt/hrms-server/hospital-reception-management-system /opt/hrms-server/resources/app/server/standalone.js
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hrms-server
+
+# Hardening: this process only needs its own data directory and the network; it is not Electron's GUI
+# (ELECTRON_RUN_AS_NODE=1 above skips the browser/GPU stack entirely), so it does not need a display,
+# D-Bus, or write access outside its own home.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=false
+
+[Install]
+WantedBy=multi-user.target

@@ -54,7 +54,7 @@ export const PriceField = ({ value, own, disabled, onCommit, width = "8.5rem" })
   const commit = () => { if (Number(draft) !== Number(value)) onCommit(Number(draft) || 0); };
   return (
     <InputNumber value={draft} onValueChange={(e) => setDraft(e.value ?? 0)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      onKeyDown={(e) => { if (e.key === "Enter") { const el = e.target || e.currentTarget; setTimeout(() => el.blur(), 0); } }}   /* one tick later: the box takes the typed value on Enter AFTER this handler, and the blur commits it */
       min={0} disabled={disabled} mode="currency" currency="PKR" currencyDisplay="code" locale="en-PK"
       minFractionDigits={0} maxFractionDigits={0}
       inputClassName="w-full text-right font-semibold"
@@ -66,7 +66,7 @@ export const PriceField = ({ value, own, disabled, onCommit, width = "8.5rem" })
 
 export const CategoryPricing = ({
   type, generalBase, generalLabel, opdUniversal, onUnlockOpd,
-  specialtyTypes, labTests, onPatch, onRename, onDelete, canDelete,
+  specialtyTypes, onPatch, onRename, onDelete, canDelete,
   // Per-row saving: every price here can be committed on its own, without waiting for the whole screen.
   isRowDirty = () => false, onSaveRow = () => {}, savingKey = null,
 }) => {
@@ -142,16 +142,26 @@ export const CategoryPricing = ({
     if (item) writeItem(service, item, next); else writeService("general", next);
   };
 
-  /** One priced row inside the Specialist / Laboratory boxes. */
+  /**
+   * One priced row inside the Specialist / Laboratory boxes.
+   *
+   * The standard price is shown ONLY when a row has its own override — right there, struck through,
+   * so "was X, now Y" is a glance. At the standard price it would just repeat the number already in
+   * the field beside it, so it is left out rather than printed twice.
+   */
   const itemRow = (service, item, i, base) => {
     const rule = effRule(service, item);
     const due = applyBilling(base, rule);
     const own = isOwn(service, item);
     return (
-      <div key={itemKey(item)} className="flex items-center gap-2 px-3 py-1.5" style={{ borderBottom: "1px solid #f8fafc" }}>
+      <div key={itemKey(item)} className="flex items-center gap-2.5 px-3 py-2"
+        style={{ borderBottom: "1px solid #f8fafc", background: i % 2 ? "#fafbfc" : "transparent" }}>
         <Num n={i + 1} />
         <span className="flex-1 min-w-0 truncate text-sm" title={item.name}>{item.name}</span>
-        <span className="shrink-0 text-right text-xs text-gray-400" style={{ width: "5.5rem" }}>{pkr(base)}</span>
+        <span className="shrink-0 text-right text-xs text-gray-400 line-through" style={{ width: "4.5rem" }}
+          title={`Standard price: ${pkr(base)}`}>
+          {own ? pkr(base) : ""}
+        </span>
         <PriceField value={due} own={own} onCommit={(v) => commitPrice(service, item, v, base)} />
         <RowSave dirty={isRowDirty(service, item)}
           busy={savingKey === `cat:${type.name}:${service}:${itemKey(item)}`}
@@ -244,10 +254,9 @@ export const CategoryPricing = ({
           right={<span className="text-lg font-extrabold shrink-0" style={{ color: "#b4413c" }}>FREE</span>} />
       </div>
 
-      {/* ===== The two priced catalogues ===== */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-2 xl:grid-rows-1 gap-3">
+      {/* ===== The priced catalogue (laboratory prices live in Configuration > Laboratory) ===== */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 gap-3">
         {listBox("specialist", "Specialist OPD", "pi pi-user-plus", specialtyTypes, "fee", `What ${type.name} pays each specialist`)}
-        {listBox("laboratory", "Laboratory", "pi pi-flask", labTests, "price", `What ${type.name} pays for each test`)}
       </div>
     </div>
   );

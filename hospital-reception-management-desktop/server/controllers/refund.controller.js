@@ -23,6 +23,7 @@ const { canRefund } = require("../utils/txPolicy");
 const { appendAudit } = require("../utils/audit");
 const { logError } = require("../utils/logger");
 const eventBus = require("../utils/eventBus");
+const { collectedLaterOf } = require("../utils/balance");
 
 const getScopeKey = (user) => (user.role === "admin" ? user._id : user.adminId);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -56,11 +57,11 @@ const generateRefundRef = async () => {
   }
 };
 
-/** Money actually collected at the desk on this visit — the only pool a refund can come from. */
+/** Money actually received on this visit (at the desk, plus later balance payments) — the only pool a refund can come from. */
 const collectedOf = (tx) => {
   const collected = tx?.fee?.collected;
-  if (collected != null) return Number(collected) || 0;
-  return Number(tx?.paidAmount) || 0;
+  const atBilling = collected != null ? Number(collected) || 0 : Number(tx?.paidAmount) || 0;
+  return atBilling + collectedLaterOf(tx);
 };
 
 /** All refund docs ever issued against one transaction (completed and voided). */

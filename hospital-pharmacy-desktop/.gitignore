@@ -1,0 +1,15 @@
+/node_modules/
+interface/node_modules/
+interface/dist
+.env
+interface/.env
+server/.env
+server/node_modules/
+dist
+out/
+
+# Code-signing certificates — never commit these
+*.pfx
+*.p12
+*.pem
+*.key

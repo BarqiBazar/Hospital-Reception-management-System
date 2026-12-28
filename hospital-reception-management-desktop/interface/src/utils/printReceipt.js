@@ -124,6 +124,11 @@ const ROLL_FEED_MM = 16;
  */
 const printViaDialog = (innerHTML, title = "Receipt", rollWMm = 80) => {
     const printWindow = window.open('', '_blank');
+    // Every app's main process denies popups it did not ask for (`setWindowOpenHandler`), so a
+    // missing/unconfigured default printer lands here with nothing to write into — without this
+    // guard the next line threw on `null` as an unhandled rejection the operator never saw, and the
+    // caller (which does not await this) had already reported the slip as printed.
+    if (!printWindow) { console.error("Print dialog blocked: the app denied opening the print window."); return; }
     const currentStylesheets = Array.from(
         document.querySelectorAll('link[rel="stylesheet"], style')
     ).map((style) => style.outerHTML);
@@ -175,7 +180,9 @@ const printViaDialog = (innerHTML, title = "Receipt", rollWMm = 80) => {
 };
 
 // Print inline-styled HTML. If a default printer is selected for this machine, print silently to it;
-// otherwise (or on failure) fall back to the OS print dialog.
+// otherwise show the OS's native printer-picker dialog from the same hidden offscreen window (no
+// `window.open` involved — every app's main process denies popup windows, so that path can never
+// reach the screen; see printViaDialog below, kept only for when electronAPI itself is unavailable).
 export const printHTML = async (innerHTML, title = "Receipt") => {
     if (!innerHTML) return;
     // Both paths use the machine's saved roll stock (58 or 80mm), so the page box always matches
@@ -186,10 +193,15 @@ export const printHTML = async (innerHTML, title = "Receipt") => {
         device = cs?.defaultPrinter || "";
         rollW = normalizeRollWidth(cs?.rollWidthMm);
     } catch { /* OS dialog at 80mm */ }
-    if (device && window.electronAPI?.printHTML) {
+    if (window.electronAPI?.printHTML) {
         try {
-            const res = await window.electronAPI.printHTML({ html: innerHTML, deviceName: device, widthMm: rollW });
-            if (res?.success) return;
+            // A chosen default printer prints silently to it; otherwise ask the main process to show
+            // the OS's own printer-picker instead of guessing a device.
+            const res = await window.electronAPI.printHTML({ html: innerHTML, deviceName: device, widthMm: rollW, silent: !!device });
+            // Electron's own cancel message is "Print job canceled" (platform-dependent spelling), not
+            // the literal string "cancelled" — match loosely so a user's own cancel is never treated as
+            // a failure to fall back from.
+            if (res?.success || /cancel/i.test(res?.reason || "")) return;
         } catch { /* fall through to the dialog */ }
     }
     printViaDialog(innerHTML, title, rollW);

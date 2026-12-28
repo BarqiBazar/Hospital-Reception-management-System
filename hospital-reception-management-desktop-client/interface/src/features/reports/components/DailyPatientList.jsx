@@ -13,6 +13,7 @@ import { PagePrintDialog } from "../shared/PagePrintDialog";
 import { feeCollectionApi } from "@/features/feecollection/api/feeCollectionApi";
 import { patientApi } from "@/features/patients/api/patientApi";
 import { useLiveRefresh } from "@/hooks/useLiveRefresh";
+import { outstandingOf } from "@/utils/balance";
 
 const ymd = (d) => { const p = (x) => `${x}`.padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 const num = (n) => new Intl.NumberFormat("en-PK").format(Number(n) || 0);
@@ -139,7 +140,7 @@ export const DailyPatientList = () => {
                 <td style={st.td}>{[t.patient_age != null ? t.patient_age : "", t.patient_gender ? t.patient_gender[0].toUpperCase() : ""].filter((x) => x !== "").join("/")}</td>
                 <td style={st.td}>{t.registeredOnly ? "Registered only" : (t.opd?.name || DESK_LABEL[t.category?.code] || t.category?.name || "")}</td>
                 <td style={st.td}>{t.patient_type || ""}</td>
-                <td style={st.numTd}>{Number(t.paidAmount) ? pkr(t.paidAmount) : "—"}</td>
+                <td style={st.numTd}>{Number(t.paidAmount) ? pkr(t.paidAmount) : outstandingOf(t) > 0 ? "" : "—"}{outstandingOf(t) > 0 ? ` (due ${pkr(outstandingOf(t))})` : ""}</td>
                 <td style={st.td}>{t.registeredOnly ? "—" : (t.handedOver ? "Handed" : "Pending")}</td>
               </tr>
             ))}
@@ -187,7 +188,11 @@ export const DailyPatientList = () => {
             ? <Tag severity="info" value="Registered only" />
             : (t.opd?.name || DESK_LABEL[t.category?.code] || t.category?.name || "—")} />
           <Column header="Category" body={(t) => t.patient_type || "—"} />
-          <Column header="Fee" body={(t) => Number(t.paidAmount) ? pkr(t.paidAmount) : <span className="text-gray-300">—</span>} />
+          <Column header="Fee" body={(t) => {
+            const due = outstandingOf(t);
+            if (due > 0) return <span>{Number(t.paidAmount) ? `${pkr(t.paidAmount)} ` : ""}<span style={{ color: "#b45309" }}>due {pkr(due)}</span></span>;
+            return Number(t.paidAmount) ? pkr(t.paidAmount) : <span className="text-gray-300">—</span>;
+          }} />
           <Column header="Slip" body={(t) => t.registeredOnly
             ? <span className="text-gray-300">—</span>
             : t.handedOver

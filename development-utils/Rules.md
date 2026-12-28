@@ -40,6 +40,7 @@
   configured values but must never edit fees/test prices.
 - Payment method is an enum: `cash | bank_transfer | digital_wallet | health_card`.
 - Payment status is an enum: `paid | unpaid | partial | health_card`.
+- **Laboratory balances:** `paidAmount` and `fee.collected` are money received at billing and are never changed afterwards. Later money goes into `collections[]` and every report counts it on the day received. Read balances through `utils/paymentSummary` / `utils/balance` (the stored `paymentStatus: "partial"` can also mean "card share plus cash share").
 - Denormalize snapshots the way the app already does (e.g. patient/doctor/category/test objects embedded
   into a visit) so historical records stay accurate even if config changes later.
 - Location is structured: `district → tehsil → unionCouncil → village` (not a free-text field).

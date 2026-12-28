@@ -28,11 +28,14 @@ const {
   dbOpds,
   dbVisitCategories,
   dbLabTests,
+  dbLabConfig,
   dbProcedures,
   dbLocations,
   dbLedger,
   dbClaims,
   dbAudit,
+  dbAmbulance,
+  dbPharmacy,
 } = require("../db/config");
 
 const { appointmentDesignDoc } = require("../designDocs/appointment.design");
@@ -54,11 +57,15 @@ const { doctorDesignDoc } = require("../designDocs/doctor.design")
 const { opdDesignDoc } = require("../designDocs/opd.design");
 const { visitCategoryDesignDoc } = require("../designDocs/visitcategory.design");
 const { labTestDesignDoc } = require("../designDocs/labtest.design");
+const { lmDesignDoc } = require("../designDocs/lm.design");
 const { procedureDesignDoc } = require("../designDocs/procedure.design");
 const { locationDesignDoc } = require("../designDocs/location.design");
 const { ledgerDesignDoc } = require("../designDocs/ledger.design");
 const { claimDesignDoc } = require("../designDocs/claim.design");
 const { auditDesignDoc } = require("../designDocs/audit.design");
+const { collectionsDesignDoc } = require("../designDocs/collections.design");
+const { ambulanceDesignDoc } = require("../designDocs/ambulance.design");
+const { pharmacyDesignDoc } = require("../designDocs/pharmacy.design");
 const { logInfo, logError } = require("./logger");
 
 /**
@@ -77,6 +84,7 @@ async function setupDesignDocs() {
     { db: dbPatientsId, doc: patientIdDesignDoc },
     { db: dbSettings, doc: settingsDesignDoc },
     { db: dbTransactions, doc: transactionDesignDoc },
+    { db: dbTransactions, doc: collectionsDesignDoc },   // money received after billing (lab balances), by date received
     { db: dbTransactionsRef, doc: transactionRefDesignDoc },
     { db: dbExpenses, doc: expenseDesignDoc },
     { db: dbExpenseCategories, doc: expensecategoryDesignDoc },
@@ -88,11 +96,15 @@ async function setupDesignDocs() {
     { db: dbOpds, doc: opdDesignDoc },
     { db: dbVisitCategories, doc: visitCategoryDesignDoc },
     { db: dbLabTests, doc: labTestDesignDoc },
+    { db: dbLabConfig, doc: lmDesignDoc },   // shared laboratory configuration (replicated): needs the configByType view
+    { db: dbLabTests, doc: lmDesignDoc },    // Laboratory module views (additive; documents `lms:*` only)
     { db: dbProcedures, doc: procedureDesignDoc },
     { db: dbLocations, doc: locationDesignDoc },
     { db: dbLedger, doc: ledgerDesignDoc },
     { db: dbClaims, doc: claimDesignDoc },
     { db: dbAudit, doc: auditDesignDoc },
+    { db: dbAmbulance, doc: ambulanceDesignDoc },
+    { db: dbPharmacy, doc: pharmacyDesignDoc },
   ];
 
   // Process each database and its corresponding design document

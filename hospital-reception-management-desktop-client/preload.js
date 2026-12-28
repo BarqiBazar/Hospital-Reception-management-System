@@ -10,6 +10,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getUserData: () => {
         return ipcRenderer.invoke('get-user-data');
     },
+    savedLogins: {
+      available: () => ipcRenderer.invoke("saved-logins:available"),
+      match: (text) => ipcRenderer.invoke("saved-logins:match", text),
+      password: (username) => ipcRenderer.invoke("saved-logins:password", username),
+      save: (login) => ipcRenderer.invoke("saved-logins:save", login),
+      forget: (username) => ipcRenderer.invoke("saved-logins:forget", username),
+    },
     deleteUserData: () => {
         return ipcRenderer.invoke('delete-user-data');
     },
@@ -37,4 +44,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     discoverServer: () => ipcRenderer.invoke("discover-server"),
     discoverServers: () => ipcRenderer.invoke("discover-servers"),
     openExternal: (url) => ipcRenderer.invoke("open-external", url),
+    appVersion: () => ipcRenderer.invoke("get-app-version"),
+    deskUpdates: {
+        state: () => ipcRenderer.invoke("updates:state"),
+        look: () => ipcRenderer.invoke("updates:look"),
+        install: () => ipcRenderer.invoke("updates:install"),
+    },
 });

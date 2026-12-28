@@ -118,27 +118,31 @@ export const AppointmentForm = ({ initialData, onSuccess, onCancel, mode = "crea
   };
 
   /* --------------------- doctor-schedule-driven time slots --------------------- */
+  // A day can hold several shifts (e.g. a morning shift and a separate evening shift) — every
+  // shift for the chosen day contributes its own run of slots, not just the first match.
   const dayName = DAY_NAMES[localDate(formData.appointmentDate).getDay()];
-  const daySchedule = useMemo(() => {
+  const daySchedules = useMemo(() => {
     const sched = Array.isArray(selectedDoctor?.schedule) ? selectedDoctor.schedule : [];
-    return sched.find((s) => s.day === dayName) || null;
+    return sched.filter((s) => s.day === dayName).sort((a, b) => toMin(a.startTime) - toMin(b.startTime));
   }, [selectedDoctor, dayName]);
 
   const timeSlots = useMemo(() => {
-    if (!selectedDoctor || !daySchedule) return [];
-    const gap = daySchedule.slotLength || settings?.appointmentGap || 15;
-    const endMin = toMin(daySchedule.endTime);
+    if (!selectedDoctor || !daySchedules.length) return [];
     const sel = localDate(formData.appointmentDate);
     const now = new Date();
     const isToday = sel.toDateString() === now.toDateString();
     const nowMin = now.getHours() * 60 + now.getMinutes();
     const slots = [];
-    for (let cur = toMin(daySchedule.startTime); cur < endMin; cur += gap) {
-      if (isToday && cur < nowMin) continue; // skip past slots today
-      slots.push(`${pad(Math.floor(cur / 60))}:${pad(cur % 60)}`);
+    for (const shift of daySchedules) {
+      const gap = shift.slotLength || settings?.appointmentGap || 15;
+      const endMin = toMin(shift.endTime);
+      for (let cur = toMin(shift.startTime); cur < endMin; cur += gap) {
+        if (isToday && cur < nowMin) continue; // skip past slots today
+        slots.push(`${pad(Math.floor(cur / 60))}:${pad(cur % 60)}`);
+      }
     }
     return slots;
-  }, [selectedDoctor, daySchedule, formData.appointmentDate, settings]);
+  }, [selectedDoctor, daySchedules, formData.appointmentDate, settings]);
 
   const isFormValid = !!(formData.referedDoctor && formData.patientId && formData.appointmentDate && formData.appointmentTime && formData.appointmentReason.trim());
 
@@ -184,9 +188,9 @@ export const AppointmentForm = ({ initialData, onSuccess, onCancel, mode = "crea
   const availabilityToday = useMemo(() => {
     if (!selectedDoctor) return null;
     const sched = Array.isArray(selectedDoctor.schedule) ? selectedDoctor.schedule : [];
-    if (!daySchedule) return { tone: "warning", label: `Off on ${dayName}` };
-    return { tone: "success", label: `${daySchedule.startTime}–${daySchedule.endTime}` };
-  }, [selectedDoctor, daySchedule, dayName]);
+    if (!daySchedules.length) return { tone: "warning", label: `Off on ${dayName}` };
+    return { tone: "success", label: daySchedules.map((s) => `${s.startTime}–${s.endTime}`).join(", ") };
+  }, [selectedDoctor, daySchedules, dayName]);
 
   /* ---------------------------------- view ---------------------------------- */
   const header = (
@@ -253,13 +257,13 @@ export const AppointmentForm = ({ initialData, onSuccess, onCancel, mode = "crea
             <label className="block text-sm font-medium mb-1">Appointment Time</label>
             {!selectedDoctor ? (
               <div className="text-sm text-gray-400 p-3 rounded-md bg-gray-50 text-center">Select a doctor to see available times.</div>
-            ) : !daySchedule ? (
+            ) : !daySchedules.length ? (
               <div className="text-sm p-3 rounded-md text-center" style={{ background: "#fff7ed", color: "#b45309" }}>
                 {selectedDoctor.name} is not available on {dayName}.
-                <div className="text-xs mt-1">Available: {(selectedDoctor.schedule || []).map((s) => s.day).join(", ") || "no schedule set"}</div>
+                <div className="text-xs mt-1">Available: {[...new Set((selectedDoctor.schedule || []).map((s) => s.day))].join(", ") || "no schedule set"}</div>
               </div>
             ) : timeSlots.length === 0 ? (
-              <div className="text-sm text-gray-500 p-3 rounded-md bg-gray-50 text-center">No remaining slots for this date ({daySchedule.startTime}–{daySchedule.endTime}).</div>
+              <div className="text-sm text-gray-500 p-3 rounded-md bg-gray-50 text-center">No remaining slots for this date ({daySchedules.map((s) => `${s.startTime}–${s.endTime}`).join(", ")}).</div>
             ) : (
               <div className="grid grid-cols-3 gap-2 max-h-[220px] overflow-auto p-1">
                 {timeSlots.map((time) => {

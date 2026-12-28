@@ -1,11 +1,17 @@
 const { v4: uuidv4 } = require("uuid");
+const bcrypt = require("bcryptjs");
 const { dbSettings, dbAppointments } = require("../db/config");
 const { DEFAULT_PATIENT_TYPES, normalizePatientTypes, withItemIds } = require("../utils/patientBilling");
 const eventBus = require("../utils/eventBus");
+const { normalizeBaseUrl, reportBase } = require("../utils/reportUrl");
 
 // Fees, categories and print text drive what every desk charges and prints. Push the change out so
 // open desk clients refetch instead of running on a cache until they are restarted.
 const announceSettings = () => { try { eventBus.broadcast("settings"); } catch (e) { /* non-fatal */ } };
+
+// The one QR code on a laboratory receipt: the patient's report download link (default) or the patient ID.
+const LAB_RECEIPT_QR = ["report", "patient"];
+const labReceiptQrOf = (settings) => (settings?.labReceiptQr === "patient" ? "patient" : "report");
 
 // Ensure the fee/type config always has sensible values for the client (back-fills older settings docs).
 const withFeeDefaults = (s) => {
@@ -15,6 +21,9 @@ const withFeeDefaults = (s) => {
   return {
   ...s,
   opdFee: s.opdFee ?? s.hospitalFee ?? 0,
+  // Service area (Tehsils/UCs this hospital registers patients from) — see updateServiceArea.
+  facilityLevel: s.facilityLevel === "tehsil" ? "tehsil" : "district",
+  tehsilDistrictId: s.tehsilDistrictId || "",
   // Stamped with a stable id on read as well as write, so catalogues saved before ids existed get
   // one the first time they are loaded rather than only when the Super Admin next saves.
   specialtyTypes: withItemIds(s.specialtyTypes),
@@ -24,6 +33,27 @@ const withFeeDefaults = (s) => {
   opdFeeUniversal: s.opdFeeUniversal !== false,
   // Official day-end closing time (24h HH:mm). If the accountant closes before this, a reason is required.
   closingTime: /^([01]\d|2[0-3]):([0-5]\d)$/.test(s.closingTime || "") ? s.closingTime : "18:00",
+  // Reports password lock — never send the hash to the client; `enabled` is all the UI needs to
+  // decide whether to show the password prompt. The password itself is checked server-side only,
+  // via verifyReportsLock.
+  reportsLock: { enabled: !!s.reportsLock?.enabled },
+  // Pharmacy billing override (Super Admin only, see updatePharmacyBillingMode): "auto" follows
+  // hospitalType as before; "paid"/"free" force the pharmacy to charge or waive regardless of it —
+  // e.g. a COVID/government hospital that still needs to sell certain medicines for a price.
+  pharmacyBillingMode: ["paid", "free"].includes(s.pharmacyBillingMode) ? s.pharmacyBillingMode : "auto",
+  // Whether the Hospital Overview and Revenue Dashboard show their money tiles (Revenue, Cash,
+  // Digital/Bank, Health Card, Employee dues) at all, for every signed-in user — a Super Admin/MS
+  // configuration choice, not a per-browser preference. Hidden until explicitly turned on, since those
+  // screens can be glanced at by whoever is nearby. See updateFinancialVisibility.
+  showFinancialFigures: s.showFinancialFigures === true,
+  // Whether the "My Day" panel (a receptionist's own registrations + cash position) appears on the
+  // Reception app at all — a Super Admin/MS call, not a per-desk preference. Defaults to shown, since
+  // that was the only behavior before this toggle existed. See updateMyDayVisibility.
+  showMyDayPanel: s.showMyDayPanel !== false,
+  // Same idea, for the "My Collections" (Transactions) tab on the Reception app. See
+  // updateMyCollectionsVisibility. Independent of showMyDayPanel — a Super Admin may want one tab
+  // gone and not the other.
+  showMyCollectionsPanel: s.showMyCollectionsPanel !== false,
   };
 };
 
@@ -246,6 +276,38 @@ const updateHospitalNiche = async (req, res) => {
 };
 
 /**
+ * Override whether the PHARMACY specifically charges money, independent of the hospital's own niche.
+ * "auto" (default) follows hospitalType exactly as before. "paid"/"free" force it either way — e.g. a
+ * COVID/government hospital (free OPD) that still needs to sell certain medicines for a price, or a
+ * private hospital running a free-medicine camp. SUPER ADMIN ONLY, same as the niche itself.
+ */
+const updatePharmacyBillingMode = async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({ message: "Only the Super Admin can control pharmacy billing." });
+    }
+    const { pharmacyBillingMode } = req.body;
+    if (!["auto", "paid", "free"].includes(pharmacyBillingMode)) {
+      return res.status(400).json({ message: "pharmacyBillingMode must be auto, paid, or free." });
+    }
+    const key = req.user._id;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    doc.pharmacyBillingMode = pharmacyBillingMode;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Pharmacy billing mode saved", settings: doc });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving pharmacy billing mode", error: err.message });
+  }
+};
+
+/**
  * Update the receipt / prescription PRINT text (footer lines, emergency note, signature label). This is
  * operational config — editable by the Super Admin AND the MS (staffRole "admin"). Kept separate from
  * createSettings so it doesn't require the appointment-time fields.
@@ -255,8 +317,27 @@ const updatePrintSettings = async (req, res) => {
     if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
       return res.status(403).json({ message: "Not allowed to edit print settings." });
     }
-    const { receiptFooter, receiptHeaderLine, slipLogos, invoiceFooter, slipFooter, emergencyText, signatureLabel, printPolicy } = req.body;
+    const { receiptFooter, receiptHeaderLine, slipLogos, invoiceFooter, slipFooter, emergencyText, signatureLabel, printPolicy, reportBaseUrl, labReceiptQr, allowPayLater } = req.body;
+    if (allowPayLater !== undefined && typeof allowPayLater !== "boolean") return res.status(400).json({ message: "Pay later must be on or off." });
     const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    // The laboratory receipt's QR: which code it holds, and the web address inside the report code. Patients' private
+    // links are sent to that address, so only the Super Admin may CHANGE either (re-saving the stored value is not a
+    // change); only a plain http(s) address and one of the two choices are accepted.
+    let reportAddress;
+    if (reportBaseUrl !== undefined) {
+      reportAddress = normalizeBaseUrl(reportBaseUrl);
+      if (reportAddress === null) return res.status(400).json({ message: "Enter the report link address as http(s)://name-or-address, with nothing after it." });
+    }
+    let labQr = labReceiptQr;
+    if (labQr !== undefined && !LAB_RECEIPT_QR.includes(labQr)) return res.status(400).json({ message: "Choose the report QR or the patient ID QR." });
+    if (req.user.role !== "admin" && (reportAddress !== undefined || labQr !== undefined)) {
+      const current = (await dbSettings.query("settings/byUserId", { key, include_docs: true })).rows[0]?.doc;
+      if (reportAddress !== undefined && reportAddress !== (current?.reportBaseUrl || "")) return res.status(403).json({ message: "Only the Super Admin can change the report link web address." });
+      if (labQr !== undefined && labQr !== labReceiptQrOf(current)) return res.status(403).json({ message: "Only the Super Admin can choose the QR code on laboratory receipts." });
+      reportAddress = undefined;
+      labQr = undefined;
+    }
 
     // Apply ONLY this request's fields onto whatever doc is current — used fresh on every retry, so
     // a concurrent editor's unrelated changes are never clobbered by a stale in-memory copy.
@@ -269,6 +350,9 @@ const updatePrintSettings = async (req, res) => {
       if (slipFooter !== undefined) doc.slipFooter = clip(slipFooter);
       if (emergencyText !== undefined) doc.emergencyText = clip(emergencyText);
       if (signatureLabel !== undefined) doc.signatureLabel = clip(signatureLabel);
+      if (reportAddress !== undefined) doc.reportBaseUrl = reportAddress;
+      if (labQr !== undefined) doc.labReceiptQr = labQr;
+      if (allowPayLater !== undefined) doc.allowPayLater = allowPayLater;
       // Central per-desk SLIP FORMAT policy: which output every desk type prints its slip on —
       // "thermal" (80mm raw/HTML, the default), "a5" or "a4" (silent page print). Values are clamped
       // to the whitelist so a bad client can never write an unprintable format; an absent policy
@@ -290,7 +374,10 @@ const updatePrintSettings = async (req, res) => {
             ? `${rawPage.margin}`.toLowerCase() : "normal",
           copies: Math.min(5, Math.max(1, parseInt(rawPage.copies, 10) || 1)),
         };
-        doc.printPolicy = { desks, allowDeskOverride: !!printPolicy?.allowDeskOverride, page };
+        // Locked: the Hospital print configuration section is frozen against accidental changes until
+        // unlocked again — same for every computer, since it's this flag that the UI disables its
+        // controls on, not a per-machine setting.
+        doc.printPolicy = { desks, allowDeskOverride: !!printPolicy?.allowDeskOverride, page, locked: !!printPolicy?.locked };
       }
       doc.updatedAt = new Date().toISOString();
       return doc;
@@ -382,6 +469,38 @@ const updateFeeConfig = async (req, res) => {
 };
 
 /**
+ * Set the hospital's SERVICE AREA (Tehsils + Union Councils it registers patients from).
+ *   facilityLevel: "district" | "tehsil" — controls what Reception sees: a District-level hospital
+ *       picks a Tehsil then a Union Council; a Tehsil Headquarters picks only a Union Council.
+ *   tehsilDistrictId: the _id of a single hidden `locations` district node that privately holds this
+ *       hospital's own Tehsil/UC nodes (created once, client-side, the first time a Tehsil is added —
+ *       never shown to the admin). Editable by the Super Admin AND the MS (staffRole "admin").
+ */
+const updateServiceArea = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
+      return res.status(403).json({ message: "Only the Super Admin or MS can set the service area." });
+    }
+    const { facilityLevel, tehsilDistrictId } = req.body;
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    if (facilityLevel !== undefined) doc.facilityLevel = facilityLevel === "tehsil" ? "tehsil" : "district";
+    if (tehsilDistrictId !== undefined) doc.tehsilDistrictId = `${tehsilDistrictId || ""}`;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Service area saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving service area", error: err.message });
+  }
+};
+
+/**
  * Set the official DAY-END CLOSING TIME (24h HH:mm). Editable by the Super Admin AND the MS
  * (staffRole "admin"). The accountant may close the day earlier, but must give a reason when they do.
  */
@@ -411,13 +530,206 @@ const updateClosingConfig = async (req, res) => {
   }
 };
 
+/** Show/hide the money tiles on Hospital Overview and Revenue Dashboard, for every signed-in user. */
+const updateFinancialVisibility = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
+      return res.status(403).json({ message: "Only the Super Admin or MS can change this." });
+    }
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    doc.showFinancialFigures = req.body.showFinancialFigures === true;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving setting", error: err.message });
+  }
+};
+
+/** Show/hide the "My Day" panel (a receptionist's own registrations + cash position) on the Reception app. */
+const updateMyDayVisibility = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
+      return res.status(403).json({ message: "Only the Super Admin or MS can change this." });
+    }
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    doc.showMyDayPanel = req.body.showMyDayPanel === true;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving setting", error: err.message });
+  }
+};
+
+/** Show/hide the "My Collections" (Transactions) tab on the Reception app. */
+const updateMyCollectionsVisibility = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) {
+      return res.status(403).json({ message: "Only the Super Admin or MS can change this." });
+    }
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    doc.showMyCollectionsPanel = req.body.showMyCollectionsPanel === true;
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: "Saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving setting", error: err.message });
+  }
+};
+
+/**
+ * REPORTS PASSWORD LOCK — Super Admin only. Gates the Reports section behind a password shared with
+ * whoever is trusted to see revenue/financial data, on top of (not instead of) the normal
+ * `financialreports.view` permission check.
+ *   POST /settings/reports-lock  { enabled, password? }
+ *     - turning the lock ON requires a password (new, or unchanged if one is already set and none is given)
+ *     - turning it OFF (reset) clears the stored password too, so re-enabling later always needs a fresh one
+ * Only the hash is ever stored; withFeeDefaults strips it back out of every read.
+ */
+const updateReportsLock = async (req, res) => {
+  try {
+    if (req.user.role !== "admin") {
+      return res.status(403).json({ message: "Only the Super Admin can change the Reports password lock." });
+    }
+    const { enabled, password } = req.body;
+    const key = req.user._id;
+
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    let doc = result.rows.length > 0 ? result.rows[0].doc : { _id: uuidv4(), createdBy: key, createdAt: new Date().toISOString() };
+
+    if (enabled === false) {
+      // Reset: switch the lock off and forget the password — the next time it's turned on, a new
+      // password must be set (never silently re-enabled with a stale one nobody remembers).
+      doc.reportsLock = { enabled: false, passwordHash: "" };
+    } else if (enabled === true) {
+      const hadPassword = !!doc.reportsLock?.passwordHash;
+      if (!password && !hadPassword) {
+        return res.status(400).json({ message: "Set a password to turn the lock on." });
+      }
+      if (password && password.length < 4) {
+        return res.status(400).json({ message: "The password must be at least 4 characters." });
+      }
+      doc.reportsLock = {
+        enabled: true,
+        passwordHash: password ? await bcrypt.hash(password, 10) : (doc.reportsLock?.passwordHash || ""),
+      };
+    }
+    doc.updatedAt = new Date().toISOString();
+
+    await dbSettings.put(doc);
+    announceSettings();
+    res.status(200).json({ message: enabled === false ? "Reports lock reset" : "Reports lock saved", settings: withFeeDefaults(doc) });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Error saving the Reports lock", error: err.message });
+  }
+};
+
+/**
+ * POST /settings/reports-lock/verify — any authenticated user (the ones who already passed
+ * `financialreports.view`) checks a password attempt against the stored hash. Never reveals whether
+ * the lock is even on; a wrong guess and "not locked" look the same from the caller's side except for
+ * the message, and no hash or other secret ever leaves the server.
+ */
+const verifyReportsLock = async (req, res) => {
+  try {
+    const { password } = req.body;
+    const key = req.user.role !== "admin" ? req.user.adminId : req.user._id;
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    const lock = result.rows[0]?.doc?.reportsLock;
+    if (!lock?.enabled || !lock?.passwordHash) return res.status(200).json({ ok: true });
+    const ok = !!password && await bcrypt.compare(password, lock.passwordHash);
+    return res.status(200).json({ ok });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: "Could not check the Reports password." });
+  }
+};
+
+/**
+ * GET /settings/report-address — what the report QR codes on laboratory receipts point at right now: the configured web
+ * address, else this server's network address (hospital network only). Super Admin and MS.
+ */
+const getReportAddress = async (req, res) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) return res.status(403).json({ message: "Not allowed." });
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    const configured = result.rows[0]?.doc?.reportBaseUrl || "";
+    const { base, source } = reportBase({ configured });
+    return res.status(200).json({ configured, effective: base, source, publicPort: Number(process.env.REPORT_PUBLIC_PORT ?? 8180), labReceiptQr: labReceiptQrOf(result.rows[0]?.doc) });
+  } catch (err) {
+    console.error(err.message);
+    return res.status(500).json({ message: "Could not read the report link address." });
+  }
+};
+
+/**
+ * GET /settings/report-address/check — does the report link web address really reach THIS server? (Super Admin + MS)
+ * The server asks its own address for a link that cannot exist and checks that the answer carries its own random id
+ * (routes/publicReport.routes). Only the saved address is ever asked; nothing about a patient is sent.
+ */
+const checkReportAddress = async (req, res, { fetchImpl = fetch } = {}) => {
+  try {
+    if (!(req.user.role === "admin" || req.user.staffRole === "admin")) return res.status(403).json({ message: "Not allowed." });
+    const key = req.user.role === "admin" ? req.user._id : req.user.adminId;
+    const result = await dbSettings.query("settings/byUserId", { key, include_docs: true });
+    const { base, source } = reportBase({ configured: result.rows[0]?.doc?.reportBaseUrl || "" });
+    if (!base) return res.status(200).json({ ok: false, base, source, reason: "This computer has no network address." });
+    const { INSTANCE_ID, INSTANCE_HEADER } = require("../routes/publicReport.routes");
+    let r;
+    try { r = await fetchImpl(`${base}/R/${"A".repeat(52)}`, { redirect: "manual", signal: AbortSignal.timeout(15000) }); }
+    catch (e) {
+      const code = e?.cause?.code || e?.name || "";
+      return res.status(200).json({ ok: false, base, source, reason: code === "TimeoutError" ? "No answer within 15 seconds." : `The address cannot be reached (${code || "network error"}).` });
+    }
+    if (r.headers.get(INSTANCE_HEADER) === INSTANCE_ID) return res.status(200).json({ ok: true, base, source, reason: source === "configured" ? "Phones can open report links through this address." : "Phones on the hospital network can open report links." });
+    if (r.headers.get(INSTANCE_HEADER)) return res.status(200).json({ ok: false, base, source, reason: "The address reaches a DIFFERENT hospital server, not this one." });
+    return res.status(200).json({ ok: false, base, source, reason: `The address answers (HTTP ${r.status}) but does not forward report links to this server. Forward /r/ on it to port ${Number(process.env.REPORT_PUBLIC_PORT ?? 8180)} of this computer.` });
+  } catch (err) {
+    console.error(err.message);
+    return res.status(500).json({ message: "Could not check the report link address." });
+  }
+};
+
 module.exports = {
+  getReportAddress,
+  checkReportAddress,
   // Exported so the fee engine can price a visit against the same back-filled settings the desks read.
   withFeeDefaults,
   createSettings,
   getSettings,
   updateHospitalNiche,
+  updatePharmacyBillingMode,
   updatePrintSettings,
   updateFeeConfig,
   updateClosingConfig,
+  updateFinancialVisibility,
+  updateMyDayVisibility,
+  updateMyCollectionsVisibility,
+  updateServiceArea,
+  updateReportsLock,
+  verifyReportsLock,
 };

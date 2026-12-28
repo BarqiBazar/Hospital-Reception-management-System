@@ -9,6 +9,7 @@ import { useDoctor } from "../hooks/useDoctor";
 import { useAuth } from "@/hooks/useAuth";
 import { DebouncedSearch } from "@/components/DebouncedSearch";
 import { EditDoctorDialog } from "./EditDoctorDialog";
+import { ScheduleDownloadDialog } from "./ScheduleDownloadDialog";
 
 const pkr = (n) => new Intl.NumberFormat("en-PK", { style: "currency", currency: "PKR" }).format(Number(n) || 0);
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -21,7 +22,7 @@ const initials = (name) => (name || "?").replace(/^dr\.?\s*/i, "").split(/\s+/).
  * live availability. Visible to every role (read-only); the MS / Super Admin can add or edit a doctor's
  * details, specialisation and day-wise timings inline.
  */
-export const DoctorScheduleView = () => {
+export const DoctorScheduleView = ({ embedded = false }) => {
   const navigate = useNavigate();
   const { getAllDoctors } = useDoctor();
   const { isAdmin, userPermissions } = useAuth();
@@ -33,6 +34,7 @@ export const DoctorScheduleView = () => {
   const [q, setQ] = useState("");
   const [spec, setSpec] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [downloading, setDownloading] = useState(false);
 
   const now = new Date();
   const todayName = DAY_NAMES[now.getDay()];
@@ -59,9 +61,9 @@ export const DoctorScheduleView = () => {
   }, [doctors, q, spec]);
 
   const availableToday = (d) => {
-    const s = (d.schedule || []).find((x) => x.day === todayName);
-    if (!s) return null;
-    return nowMin >= toMin(s.startTime) && nowMin <= toMin(s.endTime);
+    const today = (d.schedule || []).filter((x) => x.day === todayName);
+    if (!today.length) return null;
+    return today.some((s) => nowMin >= toMin(s.startTime) && nowMin <= toMin(s.endTime));
   };
 
   const nameBody = (d) => {
@@ -78,10 +80,20 @@ export const DoctorScheduleView = () => {
   };
 
   const dayBody = (d, day) => {
-    const s = (d.schedule || []).find((x) => x.day === day);
-    if (!s) return <span className="text-gray-300">—</span>;
+    const shifts = (d.schedule || [])
+      .filter((x) => x.day === day)
+      .sort((a, b) => toMin(a.startTime) - toMin(b.startTime));
+    if (!shifts.length) return <span className="text-gray-300">—</span>;
     const isToday = day === todayName;
-    return <span className="text-sm" style={{ fontWeight: isToday ? 700 : 500, color: isToday ? "#1e40af" : "#334155", whiteSpace: "nowrap" }}>{s.startTime}–{s.endTime}</span>;
+    return (
+      <div className="flex flex-col items-center gap-0.5">
+        {shifts.map((s, i) => (
+          <span key={i} className="text-sm" style={{ fontWeight: isToday ? 700 : 500, color: isToday ? "#1e40af" : "#334155", whiteSpace: "nowrap" }}>
+            {s.label ? `${s.label}: ` : ""}{s.startTime}–{s.endTime}
+          </span>
+        ))}
+      </div>
+    );
   };
   const dayHeader = (day) => (
     <span style={{ color: day === todayName ? "#2563eb" : undefined, fontWeight: day === todayName ? 700 : 600 }}>
@@ -95,20 +107,21 @@ export const DoctorScheduleView = () => {
 
   return (
     <div className="w-full">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <i className="pi pi-calendar-clock" style={{ color: "#2563eb", fontSize: "1.3rem" }} />
-            <span className="text-2xl font-bold">Doctor Schedule</span>
-          </div>
-          <div className="text-sm text-gray-500 mt-1">Weekly roster — each doctor's working days &amp; hours. Today ({todayName}) is highlighted.</div>
-        </div>
-        {(canCreate || canEdit) && (
-          <div className="flex gap-2">
-            {canCreate && <Button label="Add Doctor" icon="pi pi-plus" onClick={() => navigate("/doctor/create")} />}
-            <Button label="Manage Doctors" icon="pi pi-cog" outlined onClick={() => navigate("/doctors")} />
+      <div className={`flex flex-wrap items-center gap-2 mb-4 ${embedded ? "justify-end" : "justify-between"}`}>
+        {!embedded && (
+          <div>
+            <div className="flex items-center gap-2">
+              <i className="pi pi-calendar-clock" style={{ color: "#2563eb", fontSize: "1.3rem" }} />
+              <span className="text-2xl font-bold">Doctor Schedule</span>
+            </div>
+            <div className="text-sm text-gray-500 mt-1">Weekly roster — each doctor's working days &amp; hours. Today ({todayName}) is highlighted.</div>
           </div>
         )}
+        <div className="flex gap-2">
+          <Button label="Download Schedule" icon="pi pi-file-pdf" outlined onClick={() => setDownloading(true)} />
+          {canCreate && <Button label="Add Doctor" icon="pi pi-plus" onClick={() => navigate("/doctor/create")} />}
+          {(canCreate || canEdit) && <Button label="Manage Doctors" icon="pi pi-cog" outlined onClick={() => navigate("/doctors")} />}
+        </div>
       </div>
 
       <div className="card p-3">
@@ -140,6 +153,8 @@ export const DoctorScheduleView = () => {
       {canEdit && (
         <EditDoctorDialog visible={!!editing} doctor={editing} onHide={() => setEditing(null)} onSuccess={load} />
       )}
+
+      <ScheduleDownloadDialog visible={downloading} onHide={() => setDownloading(false)} doctors={doctors} />
     </div>
   );
 };

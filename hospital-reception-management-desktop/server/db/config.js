@@ -13,6 +13,8 @@ const fs = require("fs");
 const pouchDB = require("pouchdb");
 const { logInfo, logError } = require("../utils/logger");
 const syncTracker = require("../utils/syncTracker");
+const { createSyncScheduler, settingsFromEnv } = require("./syncScheduler");
+const { createConnectivityWatcher } = require("./connectivityWatcher");
 
 // ----------------------------------------------------------------------------------------------
 // Environment: "local" | "production". Chosen in the System screen (persisted via utils/envConfig)
@@ -91,7 +93,13 @@ if (!fs.existsSync(appDataPath)) {
 // default, so a hospital's long-running ledger (queue-status updates, handovers, claim stamps all
 // rewrite the same docs) grows without bound and reads slow down. Auto-compaction keeps only the
 // latest revision on disk. Sync is unaffected — replication checkpoints don't need old revisions.
-const openLocal = (name) => new pouchDB(path.join(appDataPath, name), { auto_compaction: true });
+const opened = [];
+const syncHandles = [];
+const openLocal = (name) => {
+  const db = new pouchDB(path.join(appDataPath, name), { auto_compaction: true });
+  opened.push(db);
+  return db;
+};
 
 // One-time migration, on first boot as PRODUCTION with an empty production folder: this app used to
 // default to a separate "test" environment (`databases/test/`), and even earlier builds stored the DBs
@@ -151,6 +159,15 @@ const dbDoctors = openLocal("doctor")
 const dbOpds = openLocal("opds");
 const dbVisitCategories = openLocal("visitcategories");
 const dbLabTests = openLocal("labtests");
+// Laboratory (LM) SHARED CONFIGURATION: categories, tests, result templates (+ their versions), sample types, rejection
+// reasons, report/label settings. Contains NO patient data, so unlike `labtests` it IS replicated with the central HMS
+// CouchDB (`hrms_labconfig`): every installation of the hospital loads the same catalogue instead of re-entering it.
+const dbLabConfig = openLocal("labconfig");
+// Laboratory report PDFs, mirrored from the private lms-files folder: one doc per file (lmsfile:<id>) with the PDF as an
+// attachment. Replicated to CouchDB (hrms_labfiles) so reports can later be served online (patient email / link access).
+const dbLabFiles = openLocal("labfiles");
+// OUTBOX of laboratory reports waiting to be delivered to patients through the hospital's report service. LOCAL ONLY: never replicated.
+const dbReportOutbox = openLocal("report_outbox");
 // Procedure / surgery catalog (name + fee) — reception picks one or types a custom on a procedure visit.
 const dbProcedures = openLocal("procedures");
 // Location hierarchy reference data (Phase 4): District -> Tehsil -> Union Council -> Village.
@@ -169,47 +186,66 @@ const dbClaims = openLocal("claims");
 // Precomputed DAILY ROLLUP summaries (one doc per day per hospital) — the materialized aggregates that
 // let reports/dashboards read O(days) instead of scanning O(transactions). Invalidated on each write.
 const dbRollups = openLocal("rollups");
+// Ambulance module: vehicles, drivers and trips (the dispatch token), one db for all three — see
+// designDocs/ambulance.design.js for how they share it.
+const dbAmbulance = openLocal("ambulance");
+// Pharmacy module: categories, medicines, suppliers, stock batches (more types added in later
+// phases) — one db for all of them, same shape as dbAmbulance. See designDocs/pharmacy.design.js.
+const dbPharmacy = openLocal("pharmacy");
 
 
 /**
- * Function to synchronize a local database with a remote CouchDB database.
+ * Register a local database for synchronisation with its remote CouchDB database.
+ *
+ * Replication runs in scheduled ROUNDS (see ./syncScheduler): at start, then at a random moment 45-60 minutes after the previous
+ * round (SYNC_INTERVAL_MINUTES / SYNC_JITTER_PERCENT), and again at once on "Sync now". SYNC_MODE=live keeps the old behaviour (one
+ * continuous replication per database) for a LAN server that must mirror changes immediately.
  *
  * @param {Object} localDB - The local PouchDB instance
  * @param {string} remoteDBName - The name of the remote CouchDB database
  */
+const syncSettings = settingsFromEnv();
+const syncTargets = [];
+const syncScheduler = createSyncScheduler({
+  targets: () => syncTargets,
+  syncOnce: (t, ctx) => new Promise((resolve, reject) => {
+    const handle = t.local.sync(t.remote, { retry: false });
+    syncHandles.push(handle);
+    const done = () => { const i = syncHandles.indexOf(handle); if (i >= 0) syncHandles.splice(i, 1); };
+    if (ctx) ctx.cancel = () => { done(); handle.cancel(); };      // used by the scheduler's no-progress watchdog
+    handle
+      .on("change", (info) => { if (ctx) ctx.progress(); const c = info && info.change ? info.change : {}; syncTracker.onChange(t.name, c.docs_written || 0, c.pending); })
+      .on("complete", (r) => { done(); resolve(r); })
+      .on("error", (e) => { done(); reject(e); });
+  }),
+  tracker: syncTracker,
+  settings: syncSettings,
+  logError,
+});
+
 function syncDatabase(localDB, remoteDBName) {
   // Local-only mode: nothing to sync to. The app is fully functional on the local PouchDB.
   if (!SYNC_ENABLED) return;
 
   try {
-    const remoteDB = new pouchDB(`${COUCH_DB_URI}/${DB_PREFIX}${remoteDBName}`);
-    syncTracker.setStatus(remoteDBName, "active");
-
-    localDB
-      .sync(remoteDB, {
-        live: true,
-        retry: true,
-      })
-      .on("change", (info) => {
-        // Feed the live tracker: docs written this batch + docs still pending (when reported).
-        const c = info && info.change ? info.change : {};
-        syncTracker.onChange(remoteDBName, c.docs_written || 0, c.pending);
-      })
-      .on("paused", (err) => {
-        // paused with no error = caught up (nothing left to sync); with error = stalled/retrying.
-        syncTracker.setStatus(remoteDBName, err ? "error" : "paused", err && (err.message || `${err}`));
-      })
-      .on("active", () => {
-        syncTracker.setStatus(remoteDBName, "active");
-      })
-      .on("denied", (err) => {
-        syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`));
-      })
-      .on("error", (err) => {
-        // A missing/unreachable CouchDB must never break the local-first app; `retry:true`
-        // keeps trying in the background, so we just record it and carry on.
-        syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`));
-      });
+    const remoteDB = new pouchDB(`${COUCH_DB_URI}/${DB_PREFIX}${remoteDBName}`, { ajax: { timeout: 60000 } });
+    if (syncSettings.mode === "live") {
+      syncTracker.setStatus(remoteDBName, "active");
+      const handle = localDB.sync(remoteDB, { live: true, retry: true });
+      syncHandles.push(handle);
+      handle
+        .on("change", (info) => {
+          const c = info && info.change ? info.change : {};
+          syncTracker.onChange(remoteDBName, c.docs_written || 0, c.pending);
+        })
+        .on("paused", (err) => { syncTracker.setStatus(remoteDBName, err ? "error" : "paused", err && (err.message || `${err}`)); })
+        .on("active", () => { syncTracker.setStatus(remoteDBName, "active"); })
+        .on("denied", (err) => { syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`)); })
+        .on("error", (err) => { syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`)); });
+      return;
+    }
+    syncTracker.setStatus(remoteDBName, "idle");
+    syncTargets.push({ name: remoteDBName, local: localDB, remote: remoteDB });
   } catch (err) {
     syncTracker.setStatus(remoteDBName, "error", err && (err.message || `${err}`));
     console.error(`${remoteDBName} sync could not start:`, err && err.message ? err.message : err);
@@ -237,13 +273,20 @@ syncDatabase(dbExpenses, "expenses");
 syncDatabase(dbExpenseCategories, "expensecategories");
 syncDatabase(dbProducts, "products");
 syncDatabase(dbStock, "stock");
-syncDatabase(dbStockHistory, "stockHistory");
+// Remote name is snake_case, unlike the local one: CouchDB rejects a database name with capital letters.
+syncDatabase(dbStockHistory, "stock_history");
 syncDatabase(dbRefund, "refund");
-syncDatabase(dbRefundRef, "refundRef");
+syncDatabase(dbRefundRef, "refund_ref");
 syncDatabase(dbDoctors, "doctor")
 syncDatabase(dbOpds, "opds");
 syncDatabase(dbVisitCategories, "visitcategories");
+// `labtests` holds the Laboratory module's patient data (documents `lms:*`). It is now replicated to the
+// central CouchDB (`hrms_labtests`) as an off-site copy. Make sure the CouchDB URL uses a trusted, preferably
+// HTTPS, endpoint. The LM keeps its own file backup (server/lm/backup), and report PDFs are NOT part of this sync.
 syncDatabase(dbLabTests, "labtests");
+syncDatabase(dbLabFiles, "labfiles");
+// The laboratory CONFIGURATION (no patient data) is the opposite: it is shared. See dbLabConfig above.
+syncDatabase(dbLabConfig, "labconfig");
 syncDatabase(dbProcedures, "procedures");
 syncDatabase(dbLocations, "locations");
 syncDatabase(dbClosings, "closings");
@@ -251,11 +294,41 @@ syncDatabase(dbLedger, "ledger");
 syncDatabase(dbClaims, "claims");
 syncDatabase(dbRollups, "rollups");
 syncDatabase(dbAudit, "audit");
+syncDatabase(dbAmbulance, "ambulance");
+syncDatabase(dbPharmacy, "pharmacy");
+if (SYNC_ENABLED && syncSettings.mode !== "live") syncScheduler.start();
 
+// The moment the internet/LAN to CouchDB comes back after being down, sync right away instead of
+// waiting for the next scheduled round (up to an hour away). The scheduled round stays on as a
+// backstop for failures that aren't a connectivity drop.
+const connectivityWatcher = createConnectivityWatcher({
+  url: COUCH_DB_URI,
+  onOnline: () => { console.log("[Sync] connection to CouchDB restored — syncing now"); syncScheduler.syncNow(); },
+  logError,
+});
+if (SYNC_ENABLED && syncSettings.mode !== "live") connectivityWatcher.start();
+
+
+/** Stop the sync and close every database (shutdown). Gives up after `timeoutMs`: quitting must never hang. */
+async function closeDatabases({ timeoutMs = 8000 } = {}) {
+  try { syncScheduler.stop(); } catch (e) { /* nothing to stop */ }
+  try { connectivityWatcher.stop(); } catch (e) { /* nothing to stop */ }
+  for (const handle of syncHandles.splice(0)) {
+    try { handle.cancel(); } catch (e) { /* already stopped */ }
+  }
+  let timer;
+  const gaveUp = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); });
+  await Promise.race([Promise.allSettled(opened.splice(0).map((db) => db.close())), gaveUp]);
+  clearTimeout(timer);
+}
 
 module.exports = {
+  closeDatabases,
+  syncNow: () => syncScheduler.syncNow(),
+  syncSchedule: () => (SYNC_ENABLED ? (syncSettings.mode === "live" ? { mode: "live" } : syncScheduler.status()) : { mode: "off" }),
   // Environment + resolved sync target (read-only reporting for the System screens).
   HMS_ENV,
+  DB_DIR: appDataPath,          // folder holding the local databases (the patient search snapshot is kept beside them)
   COUCH_DB_URI,
   SYNC_ENABLED,
   dbAdmin,
@@ -277,6 +350,9 @@ module.exports = {
   dbOpds,
   dbVisitCategories,
   dbLabTests,
+  dbLabConfig,
+  dbLabFiles,
+  dbReportOutbox,
   dbProcedures,
   dbLocations,
   dbClosings,
@@ -284,4 +360,6 @@ module.exports = {
   dbClaims,
   dbRollups,
   dbAudit,
+  dbAmbulance,
+  dbPharmacy,
 }

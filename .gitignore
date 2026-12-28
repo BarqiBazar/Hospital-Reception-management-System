@@ -51,6 +51,9 @@ databases/
 *.zip
 *.7z
 
+# Release builds and the upload folder (scripts/release.js)
+/release/
+
 # Logs
 *.log
 logs/

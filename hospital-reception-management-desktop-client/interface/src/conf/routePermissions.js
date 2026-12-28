@@ -17,7 +17,18 @@ export const routePermissions = {
     "/staff/create": "staff.create",
     "/doctors": "doctors.view",
     "/doctor/create": "doctors.create",
-    "/doctor-schedule": "dashboard.view",
+    // "/doctor-schedule" is deliberately absent: it only ever redirects to /configuration?section=doctors (see main.jsx).
+    "/ambulance": "ambulance.view",
+    // "/pharmacy" itself is deliberately absent: it only ever redirects to /pharmacy/dashboard (see
+    // main.jsx), so the real permission check happens on the dashboard route below.
+    "/pharmacy/dashboard": ["pharmacyreports.view", "pharmacydispense.view", "pharmacydispense.create", "pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/dispense": ["pharmacydispense.view", "pharmacydispense.create"],
+    "/pharmacy/stock": ["pharmacycatalog.view", "pharmacycatalog.manage", "pharmacypurchase.view", "pharmacypurchase.manage"],
+    "/pharmacy/medicines": ["pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/suppliers": ["pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/categories": ["pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/reports": ["pharmacyreports.view", "pharmacycatalog.view", "pharmacycatalog.manage"],
+    "/pharmacy/expenses": ["pharmacyexpenses.view", "pharmacyexpenses.create", "pharmacyexpenses.edit", "pharmacyexpenses.delete"],
     // Hospital Setup is Super-Admin territory for FEES (the server refuses staff writes), but the
     // Medical Superintendent must reach it to set the day-end closing time — the one control on that
     // screen they are allowed to change. Gating it on "staff.view" (which only the MS preset grants)
@@ -64,7 +75,26 @@ export const routePermissions = {
     "/expensecategory/create": "expensecategories.create",
     "/report/financial": "financialreports.view",
     "/report/salesummary": "salesummary.view",
+    // Laboratory module. Only the Laboratory Technician holds "laborders" (the server also requires the
+    // lab_technician role). "/lms/backup" is deliberately absent: it is Super Admin only.
+    "/lms/dashboard": "laborders.view",
+    "/lms/orders": "laborders.view",
+    "/lms/samples": "laborders.view",
+    "/lms/results": "laborders.view",
+    "/lms/reports": "laborders.view",
+    "/lms/lab-reports": "labreports.view",     // (/lms/config and /lms/backup are deliberately absent: Super Admin only)
 };
+
+/**
+ * Laboratory screens that are the Technician's daily work. The Super Admin bypasses the permission map everywhere else, but NOT
+ * here: Lab Orders, Samples, Results and the Reports worklist are hidden from the Super Admin's menus and the route guard sends them
+ * home (the server refuses the same calls for the Super Admin: server/lm/authorization/access.js, rules marked `work`).
+ * Configuration, Backup, the Laboratory dashboard and the administrator's "Laboratory Reports" page stay with the Super Admin.
+ */
+export const ADMIN_HIDDEN_ROUTES = new Set(["/lms/orders", "/lms/samples", "/lms/results", "/lms/reports"]);
+
+/** May the Super Admin open `path`? Everything except the technician's work screens. */
+export const adminCanOpen = (path) => !ADMIN_HIDDEN_ROUTES.has(path);
 
 /**
  * Routes any SIGNED-IN user may open regardless of module permissions.
@@ -115,6 +145,11 @@ export const resolveLandingRoute = (permissions, staffRole) => {
         receptionist: ["/", "/registration", "/queue", "/patients"],
         accountant: ["/", "/reconciliation", "/transactions", "/dashboard", "/expenses"],
         admin: ["/", "/registration", "/transactions", "/dashboard", "/patients"],
+        // The laboratory technician works from the laboratory worklist.
+        lab_technician: ["/lms/orders", "/"],
+        // The pharmacist has no "dashboard.view" (that's the general home, a different permission),
+        // so without this they'd land on "/" — always openable (OPEN_ROUTES) but blank for them.
+        pharmacist: ["/pharmacy/dashboard", "/pharmacy/dispense", "/pharmacy/stock", "/"],
     }[staffRole] || ["/"];
 
     for (const route of preferred) {

@@ -6,7 +6,7 @@ const bcrypt = require("bcryptjs");
 const {
   dbStaff, dbAdmin, dbAppointments, dbPatients, dbPatientsId, dbSettings,
   dbTransactions, dbTransactionsRef, dbExpenses, dbExpenseCategories, dbDoctors,
-  dbOpds, dbVisitCategories, dbLabTests, dbLocations, dbClosings,
+  dbOpds, dbVisitCategories, dbLabTests, dbLocations, dbClosings, dbPharmacy,
   HMS_ENV, COUCH_DB_URI, SYNC_ENABLED,
 } = require("../db/config");
 const { logError } = require("../utils/logger");
@@ -15,9 +15,13 @@ const backup = require("../utils/backup");
 const syncTracker = require("../utils/syncTracker");
 const envConfig = require("../utils/envConfig");
 const bootstrap = require("../utils/bootstrap");
+// Laboratory (LM) documents live in the `labtests` database but are handled by the LM module's own backup,
+// restore and protection. These HMS tools must never export, overwrite, push or wipe them.
+const { withoutLmDocs, isLmDocId, cloudPushOptions } = require("../lm/database/exclusions");
 
 // System administration (Super Admin surface, Phase 11). Backup/restore covers the HRMS core
-// data databases (the legacy pharmacy plumbing DBs are intentionally excluded — Phase 10b removes them).
+// data databases (the legacy pharmacy plumbing DBs are intentionally excluded — Phase 10b removes them;
+// `pharmacy` below is the NEW Pharmacy module's own db, unrelated to that legacy plumbing).
 const CORE_DBS = {
   staff: dbStaff,
   admin: dbAdmin,
@@ -35,6 +39,7 @@ const CORE_DBS = {
   labtests: dbLabTests,
   locations: dbLocations,
   closings: dbClosings,
+  pharmacy: dbPharmacy,
 };
 
 let appVersion = "1.0.0";
@@ -136,6 +141,18 @@ const getReadiness = async (req, res) => {
         "Hospital Setup → identity & branding");
     } catch (e) { add("identity", "Hospital identity set", "warn", "Could not verify."); }
 
+    // 7) Laboratory (LM) backup: records + PDF files, integrity check and restore test
+    try {
+      const lm = require("../lm").getServices();
+      if (lm) {
+        const o = lm.backup.getOverview();
+        const failed = (o.status.lastVerify && !o.status.lastVerify.ok) || (o.status.lastRestoreTest && !o.status.lastRestoreTest.ok);
+        add("lmsbackup", "Laboratory (LM) backup", o.healthy ? "ok" : failed ? "fail" : "warn",
+          o.healthy ? `Last backup ${o.status.lastBackupAt}; restore test passed.` : o.warnings.join(" "),
+          "Laboratory -> Backup status (or System -> backup folder)");
+      }
+    } catch (e) { add("lmsbackup", "Laboratory (LM) backup", "warn", "Could not verify."); }
+
     const fails = checks.filter((c) => c.status === "fail").length;
     const warns = checks.filter((c) => c.status === "warn").length;
     res.status(200).json({ env: HMS_ENV, ready: fails === 0 && warns === 0, fails, warns, checks });
@@ -154,9 +171,9 @@ const getBackup = async (req, res) => {
     for (const [name, db] of Object.entries(CORE_DBS)) {
       const result = await db.allDocs({ include_docs: true });
       // Exclude CouchDB design documents; keep everything else.
-      data[name] = result.rows
+      data[name] = withoutLmDocs(result.rows
         .map((r) => r.doc)
-        .filter((d) => d && !String(d._id).startsWith("_design/"));
+        .filter((d) => d && !String(d._id).startsWith("_design/")));
     }
     res.status(200).json({
       type: "hrms-backup",
@@ -187,6 +204,9 @@ const restoreBackup = async (req, res) => {
       let restored = 0;
       for (const doc of docs) {
         if (!doc || !doc._id || String(doc._id).startsWith("_design/")) continue;
+        // This restore overwrites without a revision check, so it must never touch laboratory data: an old
+        // HMS backup could silently replace newer results. LM data is restored only by the LM restore.
+        if (isLmDocId(doc._id)) continue;
         try {
           // Upsert: preserve the current _rev if the doc already exists, else insert fresh.
           const clean = { ...doc };
@@ -291,6 +311,18 @@ const getSyncStatus = async (req, res) => {
   res.status(200).json(syncTracker.snapshot());
 };
 
+// Run a replication round right now (scheduled mode). Privileged. Returns at once: the round continues in the background and the
+// System -> Sync screen shows its progress.
+const syncNowRequest = async (req, res) => {
+  if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
+  const cfg = require("../db/config");
+  if (!cfg.SYNC_ENABLED) return res.status(409).json({ message: "Sync is off: this installation runs on the local database only." });
+  const sch = cfg.syncSchedule();
+  if (sch.mode === "live") return res.status(409).json({ message: "Sync is continuous on this installation; there is nothing to start." });
+  cfg.syncNow().catch(() => {});
+  res.status(202).json({ message: "Sync started", schedule: cfg.syncSchedule() });
+};
+
 // ---- Environment selection (Local / Production) ----
 // Current environment + what each target is configured as. `active` = the env this running server
 // booted with; `selected` = the persisted choice (differs from active until the app is restarted).
@@ -353,7 +385,7 @@ const resetLocalDatabase = async (req, res) => {
     for (const [name, db] of Object.entries(CORE_DBS)) {
       const all = await db.allDocs();
       const dels = all.rows
-        .filter((r) => !String(r.id).startsWith("_design/"))
+        .filter((r) => !String(r.id).startsWith("_design/") && !isLmDocId(r.id))   // never wipe laboratory data
         .map((r) => ({ _id: r.id, _rev: r.value.rev, _deleted: true }));
       if (dels.length) await db.bulkDocs(dels);
       wiped[name] = dels.length;
@@ -370,15 +402,42 @@ const resetLocalDatabase = async (req, res) => {
   }
 };
 
+/** What a screen may see: never the URL itself (it carries the remote CouchDB's own password) - only
+ * whether one is configured, whether it is lock-protected, and a safe host-only hint. */
+const cloudView = () => ({ configured: !!systemState.getCloudUrl(), locked: systemState.cloudLocked(), urlHint: systemState.cloudUrlHint() });
+
 const getCloudConfig = async (req, res) => {
   if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  res.status(200).json({ cloudSyncUrl: systemState.getCloudUrl() });
+  res.status(200).json(cloudView());
 };
 
+/**
+ * Not locked yet: `newPassword` is required and locks it. Locked: `password` must open the lock, and a
+ * `newPassword` with it changes the lock password. `cloudSyncUrl` left out of the body keeps the saved one;
+ * an explicit empty string clears it (turns cloud sync off).
+ */
 const saveCloudConfig = async (req, res) => {
   if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
-  systemState.setCloudUrl(req.body?.cloudSyncUrl || "");
-  res.status(200).json({ message: "Cloud sync URL saved" });
+  const { cloudSyncUrl, password, newPassword } = req.body || {};
+  const wasLocked = systemState.cloudLocked();
+  const unlocked = systemState.unlockCloud(password);
+  if (!unlocked.ok) return res.status(unlocked.blocked ? 429 : 403).json({ message: unlocked.message, field: "password" });
+  if (!wasLocked || newPassword !== undefined) {
+    if (typeof newPassword !== "string" || newPassword.length < 8 || newPassword.length > 200) {
+      return res.status(422).json({ message: "Choose a lock password of at least 8 characters.", field: "newPassword" });
+    }
+  }
+  if (typeof cloudSyncUrl === "string") systemState.setCloudUrl(cloudSyncUrl);
+  if (newPassword !== undefined) systemState.setCloudLock(newPassword);
+  res.status(200).json(cloudView());
+};
+
+/** Checks the lock password only (counts towards the 5 tries); changes nothing. For an "Unlock to edit" button. */
+const unlockCloudConfig = async (req, res) => {
+  if (!isPrivileged(req)) return res.status(403).json({ message: "Not allowed" });
+  const r = systemState.unlockCloud(req.body?.password);
+  if (!r.ok) return res.status(r.blocked ? 429 : 403).json({ message: r.message, field: "password" });
+  res.status(200).json({ ok: true });
 };
 
 const testCloud = async (req, res) => {
@@ -402,7 +461,8 @@ const syncCloud = async (req, res) => {
     for (const [name, localDB] of Object.entries(CORE_DBS)) {
       const target = `${base}/hrms_${name}`;
       try {
-        const r = await localDB.replicate.to(target, { create_target: true });
+        // `labtests` also holds laboratory (LM) documents, which must not leave the Server PC.
+        const r = await localDB.replicate.to(target, name === "labtests" ? cloudPushOptions({ create_target: true }) : { create_target: true });
         summary[name] = r?.ok ? (r?.docs_written ?? "ok") : "failed";
       } catch (e) {
         summary[name] = "error: " + (e.message || "").slice(0, 60);
@@ -454,6 +514,6 @@ module.exports = {
   getSystemInfo, getReadiness, getBackup, restoreBackup,
   getBackupConfig, updateBackupConfig, runBackupNow, listBackupFiles,
   getDevices, blockDeviceHandler, unblockDeviceHandler,
-  getCloudConfig, saveCloudConfig, testCloud, syncCloud, getSyncStatus,
+  getCloudConfig, saveCloudConfig, unlockCloudConfig, testCloud, syncCloud, getSyncStatus, syncNowRequest,
   getEnvConfig, setEnvConfig, getEnvHealth, resetLocalDatabase,
 };

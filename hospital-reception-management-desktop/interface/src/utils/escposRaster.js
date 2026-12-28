@@ -264,29 +264,38 @@ export const drawTextInto = (bmp, lines, {
  *
  * @param {string[]} lines   already laid out, one per row
  * @param {string}   ref     QR payload
- * @param {object}   opts    { width, module, charW, lineH, gap }
+ * @param {object}   opts    { width, module, charW, lineH, gap, box }
+ *                           `box`: a fixed square (dots) the code must fit, whatever its version; the module size follows.
  * @returns {number[]|null}  GS v 0 byte sequence, or null when there is nothing to draw
  */
 export const detailBandRaster = (lines, ref, {
-  width = 504, module = 4, charW = 12, lineH = 24, gap = 8, quiet = 4,
+  width = 504, module = 4, charW = 12, lineH = 24, gap = 8, quiet = 4, box,
 } = {}) => {
   if (!ref || !lines?.length) return null;
   const m = qrMatrix(ref, "M");
-  const side = Bitmap.qrSide(m, module, quiet);
+  const side = box || Bitmap.qrSide(m, module, quiet);
   const textH = lines.length * lineH;
   const h = Math.max(textH, side);
   const bmp = new Bitmap(width, h);
   const qrX = Math.max(0, bmp.w - side);
   // The QR is vertically centred against the text block so the band does not look bottom-heavy when
   // the patient has fewer fields than the symbol is tall.
-  bmp.drawQr(m, qrX, Math.max(0, Math.floor((h - side) / 2)), module, quiet);
+  const qrY = Math.max(0, Math.floor((h - side) / 2));
+  if (box) {
+    // Largest whole module that fits, centred in the box; the slip's white paper adds to the clear margin around it.
+    const fitted = Math.max(1, Math.floor(box / (m.size + 1)));
+    const inset = Math.floor((box - m.size * fitted) / 2);
+    bmp.drawQr(m, qrX + inset, qrY + inset, fitted, 0);
+  } else {
+    bmp.drawQr(m, qrX, qrY, module, quiet);
+  }
   drawTextInto(bmp, lines, { x: 0, y: 0, charW, lineH });
   return bmp.toEscpos();
 };
 
 /** Columns of text that fit to the left of the QR, so the caller can lay lines out before drawing. */
-export const bandTextCols = (ref, { width = 504, module = 4, charW = 12, gap = 8, quiet = 4 } = {}) => {
+export const bandTextCols = (ref, { width = 504, module = 4, charW = 12, gap = 8, quiet = 4, box } = {}) => {
   if (!ref) return Math.floor(width / charW);
-  const side = Bitmap.qrSide(qrMatrix(ref, "M"), module, quiet);
+  const side = box || Bitmap.qrSide(qrMatrix(ref, "M"), module, quiet);
   return Math.max(8, Math.floor((width - side - gap) / charW));
 };

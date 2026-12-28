@@ -11,7 +11,6 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execSync } = require('child_process');
 
 // Derive the primary MAC from Node's built-in `os` (no external package — the previous `macaddress`
 // dependency failed to load inside the packaged app and crashed startup). Returns "" if none found.
@@ -39,18 +38,16 @@ const basePath = electronApp && electronApp.isPackaged
   ? path.join(process.resourcesPath, 'app', 'server')
   : __dirname;
 
-const envPath = path.join(basePath, '.env');
-console.log(`Loading .env file from: ${envPath}`);
-if (fs.existsSync(envPath)) {
-  require('dotenv').config({ path: envPath });
-  console.log('.env file loaded successfully');
-} else {
-  console.log('.env file not found, using default environment variables');
-}
-
 const requireFromBase = (modulePath) => {
   return require(path.join(basePath, modulePath));
 };
+
+// Settings first: everything below reads them. They live in the data folder, so an update cannot remove them.
+requireFromBase('./utils/settingsFiles').prepareSettings({
+  dataDir: requireFromBase('./utils/paths').appDataBase,
+  programDir: basePath,
+  packaged: !!(electronApp && electronApp.isPackaged),
+});
 
 const express = require('express');
 const http = require('http');
@@ -58,6 +55,7 @@ const { authenticateToken } = requireFromBase('./middlewares/auth');
 const { setupDesignDocs } = requireFromBase('./utils/setupDesignDocs');
 const systemState = requireFromBase('./utils/systemState');
 const security = requireFromBase('./utils/security');
+const reportRoutes = requireFromBase('./routes/publicReport.routes');
 const app = express();
 
 // Ensure a strong JWT secret exists before any token is signed/verified.
@@ -65,37 +63,42 @@ security.ensureJwtSecret();
 
 const PORT = process.env.PORT || 8100;
 let server;
-
-const killProcessOnPort = (port) => {
-  try {
-    // Get the PID of the process using the port
-    const result = execSync(`netstat -ano | findstr :${port}`).toString().trim();
-    const lines = result.split('\n');
-    if (lines.length > 0) {
-      const pid = lines[0].trim().split(/\s+/).pop();
-      console.log(`Killing process on port ${port} (PID: ${pid})`);
-
-      // Kill the process by PID
-      execSync(`taskkill /PID ${pid} /F`);
-      console.log(`Process on port ${port} killed successfully`);
-    }
-  } catch (error) {
-    if (error.message.includes('findstr')) {
-      console.log(`No process running on port ${port}`);
-    } else {
-      console.error(`Error killing process on port ${port}: ${error.message}`);
-    }
-  }
-};
+// The patient report link on its own listener, for a public tunnel / reverse proxy (see routes/publicReport.routes).
+// 0 switches it off. It listens on this computer only unless REPORT_PUBLIC_HOST says otherwise.
+const REPORT_PUBLIC_PORT = Number(process.env.REPORT_PUBLIC_PORT ?? 8180);
+const REPORT_PUBLIC_HOST = process.env.REPORT_PUBLIC_HOST || '127.0.0.1';
+let publicReportServer;
 
 app.use(security.securityHeaders);
+// CORS for browser-based clients (the packaged Electron apps aren't subject to this — they load from
+// file:// and are unaffected either way). Scoped to local/LAN origins only, since this server is never
+// meant to be reached from the public internet: localhost/127.0.0.1 (any port, e.g. the Vite dev server
+// on :5173) and private LAN ranges (a desk reached over the hospital network from a browser instead of
+// the Electron app). Auth is a Bearer token, never a cookie, so this carries none of the CSRF risk a
+// cookie-based session would.
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/;
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && LOCAL_ORIGIN.test(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Device-Mac");
+  }
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+// PUBLIC patient report link (QR code on laboratory receipts). Before the device monitor and authentication: a patient's
+// phone is not a hospital device and has no login. It serves only /r/:txId/:token and checks everything itself.
+app.use(reportRoutes.createReportRouter());
 // Gzip every JSON response over the LAN — a 1000-row transactions page is ~1.2 MB raw and ~100 KB
 // compressed, which is the difference between instant and sluggish on hospital wiring. The live
 // event stream (/events, SSE) must NOT be compressed: compression buffers it, and a buffered event
 // stream delivers nothing until the connection closes.
 const compression = require('compression');
+// Update installers are already compressed, and compressing them would break resuming a download.
 app.use(compression({
-  filter: (req, res) => req.path !== '/events' && compression.filter(req, res),
+  filter: (req, res) => req.path !== '/events' && !req.path.startsWith('/updates/') && compression.filter(req, res),
 }));
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ limit: '5mb', extended: true }));
@@ -130,6 +133,15 @@ app.post('/login/unlock', (req, res) => {
 // nothing sensitive on the wire.
 const eventBus = requireFromBase('./utils/eventBus');
 app.get('/events', eventBus.handler);
+
+// The server's version, before sign-in: a desk checks it is not too old for this server, and the server app checks
+// that whatever already answers on its port really is this system.
+const { versionInfo } = requireFromBase('./utils/appVersion');
+app.get('/version', (req, res) => res.status(200).json(versionInfo()));
+
+// Update files for this hospital's computers (before sign-in; see the route file).
+let updateStore = null;
+app.use(requireFromBase('./routes/updates.routes').createUpdatesRouter(() => updateStore));
 
 app.use(authenticateToken);
 
@@ -180,6 +192,13 @@ const routes = [
   './routes/system.routes',
   // Public (no-auth) hospital identity for the login screen
   './routes/public.routes',
+  // Laboratory Module (LM) (everything under /lms); permission-guarded in server/lm
+  './routes/lm.routes',
+  // Ambulance module: fleet, drivers, dispatch tokens
+  './routes/ambulance.routes',
+  // Pharmacy module: catalogue (medicines/suppliers), stock, dispense/sell counter; permission-guarded
+  // in server/pharmacy/authorization
+  './routes/pharmacy.routes',
 ];
 
 routes.forEach(route => app.use('/', requireFromBase(route)));
@@ -193,18 +212,19 @@ async function warmViews() {
     await Promise.allSettled([
       db.dbTransactions.query('transactions/listByDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/byCategoryDate', { limit: 1, reduce: false }),
+      // Later payments of lab balances: every revenue report reads it. Its first build walks the whole ledger.
+      db.dbTransactions.query('collections/byDate', { limit: 1 }),
       // Patient-category filter on the ledger. Measured cold on 250k rows: ~3 MINUTES to build — so the
       // first person to pick a patient type must never be the one who triggers it.
       db.dbTransactions.query('transactions/byPatientTypeDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/byPatient', { limit: 1, reduce: false }),
       db.dbPatients.query('patients/byPatientRef', { limit: 1, reduce: false }),
-      db.dbPatients.query('patients/search', { limit: 1, reduce: false }),
-      db.dbPatients.query('patients/byPhoneDigits', { limit: 1, reduce: false }),
+      // patients/search, patients/byPhoneDigits and patients/byCreatedAt are NOT warmed any more: name / phone /
+      // card / date lookups run on the in-memory patient search list (utils/patientSearchIndex.js). Building
+      // those three views at 80 lakh patients took hours and starved the whole server while it did.
       // Fee creation resolves the patient snapshot through THIS view on every single registration —
       // measured cold at 30k patients: ~50 SECONDS to build. A desk must never be the one to pay it.
       db.dbPatients.query('patients/byUserIdAndId', { limit: 1, reduce: false }),
-      // Date-filtered patient lists ("today", ranges) — built here, not on the first filter click.
-      db.dbPatients.query('patients/byCreatedAt', { limit: 1, reduce: false }),
       // Refund headroom + refund reporting; queried on every refund and by the financial reports.
       db.dbRefund && db.dbRefund.query('refunds/byAdminAndDate', { limit: 1, reduce: false }),
       db.dbRefund && db.dbRefund.query('refunds/byAdminAndTransaction', { limit: 1, reduce: false }),
@@ -212,10 +232,21 @@ async function warmViews() {
       db.dbClaims && db.dbClaims.query('claims/byTransaction', { limit: 1, reduce: false }),
       db.dbAudit && db.dbAudit.query('audit/byAdminAndDate', { limit: 1, reduce: false }),
       db.dbTransactions.query('transactions/facets', { limit: 1, reduce: false }),
+      // Saving a visit looks the patient's recent visits up first (duplicate guard); the lists reception and the lab open use these too.
+      db.dbTransactions.query('transactions/byPatient', { limit: 1, reduce: false }),
+      db.dbTransactions.query('transactions/listByDate', { limit: 1, reduce: false }),
+      db.dbTransactions.query('transactions/byCategoryDate', { limit: 1, reduce: false }),
       db.dbLedger && db.dbLedger.query('ledger/byStaff', { limit: 1 }),
       db.dbStaff.query('staff/byAdminId', { limit: 1, reduce: false }),
+      // Laboratory lists and their searches (Orders, Samples, Reports): the first search of the day must not be the one that builds them.
+      ...(db.dbLabTests ? ['ordersByTime', 'ordersByPatientRef', 'ordersByOrderNumber', 'samplesByTime', 'samplesByPatientRef', 'samplesByStatus', 'resultsByStatus', 'reportsByTime', 'auditByTime', 'configByType']
+        .map((v) => db.dbLabTests.query(`lms/${v}`, { limit: 0 })) : []),
+      // The patient-ID lists behind the Orders / Samples ID search (built once, then kept up to date).
+      (() => { try { return require('./lm').getServices()?.store?.warmPatientRefs?.(); } catch (e) { return null; } })(),
     ].filter(Boolean));
     console.log(`[Warm] heavy views warmed in ${((Date.now() - t) / 1000).toFixed(1)}s`);
+    // The laboratory dashboard's first figures (cached until the next laboratory write), so the first screen load is not the slow one.
+    try { const lm = require('./lm').getServices(); if (lm && lm.dashboard) for (const h of await lm.hospitalIds()) await lm.dashboard.overview({ hospitalId: h, admin: false }); console.log('[Warm] laboratory dashboard ready'); } catch (e) { console.error('[Warm] dashboard warm-up failed (non-fatal):', e && e.message); }
   } catch (e) {
     console.error('[Warm] view warm-up failed (non-fatal):', e.message);
   }
@@ -278,6 +309,10 @@ async function startServer() {
       const perm = await bootstrap.ensureAccountantPermissions();
       if (perm.updated) console.log(`[Bootstrap] Granted Health Card + Patient Flow to ${perm.updated} accountant account(s).`);
 
+      // Receptionists see the laboratory reports of their own patients (view / download / print only).
+      const labRep = await bootstrap.ensureReceptionistLabReports();
+      if (labRep.updated) console.log(`[Bootstrap] Granted laboratory report viewing to ${labRep.updated} receptionist account(s).`);
+
       // Bring SEEDED accounts on an already-synced install onto the documented defaults. Seeding above
       // only runs on an empty database, so without this a machine that has ever synced keeps whatever
       // usernames and starter passwords an older build created — and the release notes describe
@@ -296,10 +331,23 @@ async function startServer() {
         console.log(`Server is running on http://localhost:${PORT}`);
         // Post-start hardening/ops: warn about default credentials.
         try { security.runStartupAudit(); } catch (e) { console.error('Startup audit failed:', e.message); }
+        // Patient search list: built once in the background (small pages, the server keeps answering), saved to disk,
+        // and kept current from the change feed. Until it is ready, searches answer "being prepared" (HTTP 503).
+        try {
+          const db = requireFromBase('./db/config');
+          const { PatientSearchIndex, enable } = requireFromBase('./utils/patientSearchIndex');
+          const idx = enable(new PatientSearchIndex({ db: db.dbPatients, file: path.join(db.DB_DIR, 'patient-search.idx') }));
+          setImmediate(() => { idx.start(); });
+        } catch (e) { console.error('[PatientIndex] could not start (non-fatal):', e.message); }
         // Warm the heavy indexes in the background so the first dashboard/list/report is instant.
         setImmediate(() => { warmViews(); });
         // Automatic scheduled local backups are DISABLED — the admin downloads a backup on demand
         // (System → Data & Backup → Download Backup) and CouchDB sync provides the live off-machine copy.
+        // The Laboratory module is the exception to the note above: its data is NOT synced to CouchDB, so it
+        // runs its own automatic backups (records + PDF files, integrity check, restore test) and an order
+        // catch-up job.
+        try { requireFromBase('./lm').startLm(); } catch (e) { console.error('[LM] failed to start (non-fatal):', e.message); }
+        startPublicReportServer();
         resolve();
       });
       server.on('error', (error) => {
@@ -314,27 +362,57 @@ async function startServer() {
   }
 }
 
-function stopServer(killProcess = false) {
-  return new Promise((resolve, reject) => {
-    if (server) {
-      console.log('Shutting down server...');
-      server.close((err) => {
-        if (err) {
-          console.error(`Error closing server: ${err.message}`);
-          reject(err);
-        } else {
-          console.log('Server shut down successfully');
-          if (killProcess) {
-            killProcessOnPort(PORT);
-          }
-          resolve();
-        }
-      });
-    } else {
-      console.log('No server instance to stop');
-      resolve();
-    }
-  });
+/** Never fatal: if its port is busy the rest of HMS runs normally and the link still works on the hospital network. */
+function startPublicReportServer() {
+  if (!REPORT_PUBLIC_PORT || publicReportServer) return;
+  try {
+    const listener = http.createServer(reportRoutes.createPublicReportApp());
+    listener.on('error', (e) => { console.error(`[Report link] listener on port ${REPORT_PUBLIC_PORT} could not start: ${e.message}`); publicReportServer = null; });
+    listener.listen(REPORT_PUBLIC_PORT, REPORT_PUBLIC_HOST, () => console.log(`[Report link] public listener on ${REPORT_PUBLIC_HOST}:${REPORT_PUBLIC_PORT} (report downloads only)`));
+    publicReportServer = listener;
+  } catch (e) {
+    console.error('[Report link] listener could not start:', e.message);
+  }
 }
 
-module.exports = { startServer, stopServer };
+const closeServer = (target, graceMs) => new Promise((resolve) => {
+  const force = setTimeout(() => { try { target.closeAllConnections(); } catch (e) { /* non-fatal */ } }, graceMs);
+  target.close(() => { clearTimeout(force); resolve(); });
+  try { target.closeIdleConnections(); } catch (e) { /* non-fatal */ }
+});
+
+/**
+ * Shut down cleanly, before the app quits or an update is installed: stop taking requests (those already running get
+ * `graceMs` to finish), then stop the background jobs, the CouchDB sync and the databases.
+ */
+async function stopServer({ graceMs = 5000 } = {}) {
+  const listeners = [publicReportServer, server].filter((s) => s && s.listening);
+  publicReportServer = null;
+  server = null;
+  if (!listeners.length) return;
+  console.log('Shutting down server...');
+  try { requireFromBase('./lm').stopLm(); } catch (e) { /* non-fatal */ }
+  try { requireFromBase('./utils/eventBus').closeAll(); } catch (e) { /* non-fatal */ }   // live streams never end by themselves
+  await Promise.all(listeners.map((s) => closeServer(s, graceMs)));
+  try { await requireFromBase('./db/config').closeDatabases(); }
+  catch (e) { console.error(`Error closing the databases: ${e.message}`); }
+  console.log('Server shut down successfully');
+}
+
+/** Is this the sign-in token of an administrator? (For actions of the server app itself, such as updating.) */
+const isAdminToken = async (token) => {
+  try {
+    const { resolveAdminFromToken } = requireFromBase('./controllers/admin.controller');
+    return (await resolveAdminFromToken(token)).status === 200;
+  } catch (e) {
+    return false;
+  }
+};
+
+/** The server app hands over the downloaded releases, to be served to the desks. */
+const setUpdateStore = (store) => { updateStore = store; };
+
+/** Tell every connected desk something (see utils/eventBus). */
+const announce = (topic, payload) => requireFromBase('./utils/eventBus').broadcast(topic, payload);
+
+module.exports = { startServer, stopServer, isAdminToken, setUpdateStore, announce };

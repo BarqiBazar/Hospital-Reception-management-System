@@ -3,12 +3,14 @@ if (setupEvents.handleSquirrelEvent()) {
   return;
 }
 
-const { app, BrowserWindow, screen, ipcMain, dialog, Menu, shell } = require("electron");
+const { app, BrowserWindow, screen, ipcMain, dialog, Menu, shell, safeStorage } = require("electron");
+const sessionVault = require("./updater/sessionVault");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const { logInfo, logError, getLogPath } = require("./logger");
 const { printRaw } = require("./rawPrint");
+const { registerDeskUpdates } = require("./updater/desk");
 
 // -------------------------------
 // App-scoped state
@@ -86,7 +88,7 @@ function getServerUrl() {
 function saveUserData(userData) {
   try {
     if (!store) throw new Error("Store is not initialized");
-    store.set("userData", userData || null); // store object directly
+    store.set("userData", sessionVault.seal(safeStorage, userData || null));   // the login token is saved encrypted, never the password
     logInfo("User data saved");
   } catch (e) {
     logError(`saveUserData failed: ${e.message}`);
@@ -96,8 +98,9 @@ function saveUserData(userData) {
 function getUserData() {
   try {
     if (!store) throw new Error("Store is not initialized");
-    const userData = store.get("userData", null);
+    const { value: userData, upgrade } = sessionVault.open(safeStorage, store.get("userData", null));
     if (!userData) logInfo("No user data found");
+    if (upgrade) store.set("userData", sessionVault.seal(safeStorage, userData));   // an older plain-text session is re-saved encrypted
     return userData;
   } catch (e) {
     logError(`getUserData failed: ${e.message}`);
@@ -147,11 +150,11 @@ function createCustomMenu() {
       submenu: [
         { label: "Check for Updates", click: () => logInfo("Todo - Implement Check for updates") },
         { label: "Report an Issue", click: () => logInfo("Todo - Implement Reporting") },
-        {
+        ...(DEV_TOOLS ? [{
           label: "Toggle Developer Tools",
           accelerator: "Ctrl+Shift+I",
           click: (_menuItem, focusedWindow) => focusedWindow && focusedWindow.webContents.toggleDevTools(),
-        },
+        }] : []),
       ],
     },
   ];
@@ -165,7 +168,11 @@ function createCustomMenu() {
 // When `npm run dev` starts the Vite dev server, it exports this URL so the window loads the live
 // (hot-reloading) UI instead of the built interface/dist. Empty in packaged/prod builds → prod behaves
 // exactly as before (loads interface/dist, webSecurity stays on).
-const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "";
+// SECURITY: an INSTALLED app never honours it. Otherwise anyone able to set an environment variable on a hospital PC could make
+// the app load a page of their choice with web security off and the full preload bridge (printing, files, saved logins).
+const DEV_SERVER_URL = app.isPackaged ? "" : (process.env.VITE_DEV_SERVER_URL || "");
+// Developer tools only while developing: in an installed app they would let anyone change what the screens send to the server.
+const DEV_TOOLS = !app.isPackaged;
 
 function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -178,7 +185,7 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, "preload.js"),
-      devTools: true,
+      devTools: DEV_TOOLS,
       // Dev only: allow the :5174 renderer to reach the LAN server cross-origin. Stays true (secure)
       // in packaged builds.
       webSecurity: !DEV_SERVER_URL,
@@ -258,6 +265,18 @@ if (!gotLock) {
 }
 
 // -------------------------------
+// Updates: fetched from the server PC, installed from the sign-in screen
+// -------------------------------
+registerDeskUpdates({
+  appName: "client",
+  packageName: "hospital-reception-management-system-client",
+  electronApp: app,
+  ipcMain,
+  getServerUrl: async () => { await ensureStore(); return getServerUrl(); },
+  log: logInfo,
+});
+
+// -------------------------------
 // App lifecycle
 // -------------------------------
 app.whenReady().then(async () => {
@@ -279,6 +298,13 @@ app.whenReady().then(async () => {
       createWindow();
     }
   });
+});
+
+// "Stay signed in" unticked at sign-in: the session is forgotten when the app closes.
+app.on("before-quit", () => {
+  try {
+    if (store && !sessionVault.keepOnExit(getUserData())) deleteUserData();
+  } catch (e) { /* never block quitting */ }
 });
 
 app.on("window-all-closed", () => {
@@ -342,6 +368,37 @@ ipcMain.handle("delete-user-data", async () => {
     return { success: false, error: error.message };
   }
 });
+
+// -------------------------------
+// Saved logins: "Save this login on this PC". Username + password are kept SEALED (Windows protection, this PC and
+// Windows user only). The sign-in screen asks for suggestions after two or three letters; the list holds names only,
+// and a password is handed out for the one name that was picked.
+// -------------------------------
+const cleanLogin = (v) => {
+  const username = typeof v?.username === "string" ? v.username.trim() : "";
+  const password = typeof v?.password === "string" ? v.password : "";
+  if (!username || username.length > 60 || !password || password.length > 200) return null;
+  return { username, password };
+};
+const readLogins = () => {
+  const { value } = sessionVault.open(safeStorage, store.get("savedLogins", null));
+  return Array.isArray(value) ? value : [];
+};
+const writeLogins = (list) => store.set("savedLogins", sessionVault.seal(safeStorage, list));
+ipcMain.handle("saved-logins:available", async () => { await ensureStore(); return sessionVault.canSeal(safeStorage); });
+ipcMain.handle("saved-logins:match", async (_e, text) => { try { await ensureStore(); return sessionVault.matchLogins(readLogins(), text); } catch (e) { return []; } });
+ipcMain.handle("saved-logins:password", async (_e, username) => { try { await ensureStore(); return sessionVault.passwordFor(readLogins(), username); } catch (e) { return null; } });
+ipcMain.handle("saved-logins:save", async (_e, login) => {
+  try {
+    await ensureStore();
+    const clean = cleanLogin(login);
+    if (!clean) return { success: false, error: "invalid" };
+    if (!sessionVault.canSeal(safeStorage)) return { success: false, error: "encryption-unavailable" };   // never save a password in plain text
+    writeLogins(sessionVault.upsertLogin(readLogins(), clean));
+    return { success: true };
+  } catch (e) { logError(`saved-logins:save failed: ${e.message}`); return { success: false, error: "failed" }; }
+});
+ipcMain.handle("saved-logins:forget", async (_e, username) => { try { await ensureStore(); writeLogins(sessionVault.forgetLogin(readLogins(), username)); return { success: true }; } catch (e) { return { success: false }; } });
 
 ipcMain.handle("save-server-url", async (_event, serverIp) => {
   try {
@@ -604,7 +661,7 @@ const ROLL_FEED_MM = 16;
 // Print the given (inline-styled) HTML silently to a chosen printer (no OS dialog). The receipt/slip
 // documents use inline styles, so an offscreen window renders them correctly without the app CSS.
 ipcMain.handle("print-html", async (_evt, payload) => {
-  const { html, deviceName, widthMm } = payload || {};
+  const { html, deviceName, widthMm, silent = true } = payload || {};
   if (!html) return { success: false, reason: "no-content" };
   // Roll STOCK width — 58mm receipt printers exist alongside the deployed 80mm ones. The margin is
   // the head's unprintable edge and is the same on both stocks.
@@ -662,7 +719,11 @@ ipcMain.handle("print-html", async (_evt, payload) => {
           ` /@page\\{[^}]*\\}/, '@page{size:${rollW}mm ${h}mm;margin:${ROLL_MARGIN_MM}mm}'), true`
         );
 
-        const opts = { silent: true, printBackground: true, margins: { marginType: "none" } };
+        // No default printer chosen: `silent` is false here, so this shows the OS's own
+        // printer-picker dialog instead of guessing a device. The dialog is native, independent of
+        // this window's (hidden) visibility, and the callback below only fires once the user has
+        // printed or cancelled it.
+        const opts = { silent, printBackground: true, margins: { marginType: "none" } };
         if (deviceName) opts.deviceName = deviceName;
         win.webContents.print(opts, (success, reason) => finish({ success, reason: reason || null }));
       } catch (e) {
@@ -670,7 +731,9 @@ ipcMain.handle("print-html", async (_evt, payload) => {
       }
     });
     win.webContents.once("did-fail-load", (_e, _c, desc) => finish({ success: false, reason: desc || "load-failed" }));
-    setTimeout(() => finish({ success: false, reason: "timeout" }), 12000);
+    // A silent print is fast — 12s catches a genuinely stuck job. A non-silent one waits on the
+    // user to see the dialog, pick a printer and click Print, so it needs minutes, not seconds.
+    setTimeout(() => finish({ success: false, reason: "timeout" }), silent ? 12000 : 5 * 60 * 1000);
   });
 });
 

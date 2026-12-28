@@ -44,7 +44,7 @@ const newId = () => `i-new-${Math.random().toString(36).slice(2, 10)}`;
  *
  *   Civil / …     one tab per category — the four boxes holding what THAT category pays
  *   +             adds another category (the one dialog here: a stray click must not create one)
- *   Base Prices   General OPD · Emergency · Specialist list · Laboratory list, pushed to the far
+ *   Base Prices   General OPD · Emergency · Specialist list, pushed to the far
  *                 RIGHT because it is the hospital's reference price list, not the daily job
  *
  * Apart from adding a category, nothing opens a dialog. Names and prices are typed where they are
@@ -55,7 +55,7 @@ const newId = () => `i-new-${Math.random().toString(36).slice(2, 10)}`;
  * once at commissioning) and anything about whether a patient's card is active (a per-visit question,
  * answered at the registration desk).
  */
-export const HospitalSetup = () => {
+export const HospitalSetup = ({ embedded = false } = {}) => {
   const { isAdmin, staffRole } = useAuth();
   const { settings, setSettings } = useSettings();
   const { showGlobalToast } = useContext(GlobalToastContext);
@@ -63,7 +63,6 @@ export const HospitalSetup = () => {
 
   const [opdFee, setOpdFee] = useState(0);
   const [specialtyTypes, setSpecialtyTypes] = useState([]);
-  const [labTests, setLabTests] = useState([]);
   const [patientTypes, setPatientTypes] = useState([]);
   const [closingTime, setClosingTime] = useState("18:00");
   const [opdUniversal, setOpdUniversal] = useState(true);
@@ -80,9 +79,14 @@ export const HospitalSetup = () => {
   const [catDraft, setCatDraft] = useState(null);
   const isPrivate = hospitalType === "private";
 
-  // The screen fills the viewport: the lists scroll inside their own boxes, the page never does.
+  // The screen fills the viewport: the lists scroll inside their own boxes, the page never does. That
+  // suits the standalone screen, but embedded inside System Config's sidebar layout the remaining
+  // height was too short for an 11-row list to feel readable without an inner scrollbar — there, the
+  // list grows to its natural height instead and the SYSTEM CONFIG PAGE scrolls, same as its other
+  // sections (Data & Backup, Devices, …) already do.
   const screenRef = useRef(null);
-  const screenHeight = useFillViewport(screenRef, { gap: 40 });
+  const fillHeight = useFillViewport(screenRef, { gap: 40 });
+  const screenHeight = embedded ? undefined : fillHeight;
 
   // Everything the Save button writes, as one comparable value — the dirty check and the payload.
   const snapshot = (o) => JSON.stringify({
@@ -90,7 +94,6 @@ export const HospitalSetup = () => {
     opdUniversal: !!o.opdUniversal,
     closingTime: o.closingTime,
     specialtyTypes: o.specialtyTypes,
-    labTests: o.labTests,
     patientTypes: o.patientTypes,
   });
 
@@ -114,7 +117,6 @@ export const HospitalSetup = () => {
       opdUniversal: settings?.opdFeeUniversal !== false,
       closingTime: /^([01]\d|2[0-3]):([0-5]\d)$/.test(settings?.closingTime || "") ? settings.closingTime : "18:00",
       specialtyTypes: Array.isArray(settings?.specialtyTypes) ? settings.specialtyTypes.map((s) => ({ ...s })) : [],
-      labTests: Array.isArray(settings?.labTests) ? settings.labTests.map((t) => ({ ...t })) : [],
       // Normalizing back-fills the per-service billing on categories saved before it existed, and
       // folds a legacy "Service Card" into "Government Employee".
       patientTypes: normalizePatientTypes(settings?.patientTypes),
@@ -128,7 +130,6 @@ export const HospitalSetup = () => {
     setOpdUniversal((cur) => merge(cur, prev?.opdUniversal, incoming.opdUniversal));
     setClosingTime((cur) => merge(cur, prev?.closingTime, incoming.closingTime));
     setSpecialtyTypes((cur) => merge(cur, prev?.specialtyTypes, incoming.specialtyTypes));
-    setLabTests((cur) => merge(cur, prev?.labTests, incoming.labTests));
     setPatientTypes((cur) => merge(cur, prev?.patientTypes, incoming.patientTypes));
 
     savedRef.current = incoming;
@@ -139,7 +140,7 @@ export const HospitalSetup = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
 
-  const current = snapshot({ opdFee, opdUniversal, closingTime, specialtyTypes, labTests, patientTypes });
+  const current = snapshot({ opdFee, opdUniversal, closingTime, specialtyTypes, patientTypes });
   const dirty = !!baseline && current !== baseline;
 
   // Deleting the last category, or a reload returning fewer, must never leave the view on a tab index
@@ -167,7 +168,6 @@ export const HospitalSetup = () => {
         opdFee: Number(opdFee) || 0,
         opdFeeUniversal: !!opdUniversal,
         specialtyTypes: specialtyTypes.filter((s) => (s.name || "").trim()),
-        labTests: labTests.filter((t) => (t.name || "").trim()),
         patientTypes: patientTypes.filter((p) => (p.name || "").trim()),
       });
       setSettings?.((prev) => ({ ...(prev || {}), ...(res?.settings || {}) }));
@@ -199,7 +199,6 @@ export const HospitalSetup = () => {
         opdFee: Number(draft.opdFee) || 0,
         opdFeeUniversal: !!draft.opdUniversal,
         specialtyTypes: (draft.specialtyTypes || []).filter((x) => (x.name || "").trim()),
-        labTests: (draft.labTests || []).filter((x) => (x.name || "").trim()),
         patientTypes: (draft.patientTypes || []).filter((x) => (x.name || "").trim()),
       });
       setSettings?.((prev) => ({ ...(prev || {}), ...(res?.settings || {}) }));
@@ -213,7 +212,7 @@ export const HospitalSetup = () => {
 
   /** The saved copy of one catalogue item, matched by its stable id (falling back to name). */
   const savedItem = (kind, item) => {
-    const list = (kind === "spec" ? savedState?.specialtyTypes : savedState?.labTests) || [];
+    const list = savedState?.specialtyTypes || [];
     return list.find((x) => (item.id && x.id === item.id) || (!item.id && x.name === item.name)) || null;
   };
 
@@ -229,7 +228,7 @@ export const HospitalSetup = () => {
     `${kind}:${item.id || item.name}`,
     `“${(item.name || "").trim() || "Item"}”`,
     (draft) => {
-      const list = kind === "spec" ? (draft.specialtyTypes ||= []) : (draft.labTests ||= []);
+      const list = (draft.specialtyTypes ||= []);
       const at = list.findIndex((x) => (item.id && x.id === item.id) || (!item.id && x.name === item.name));
       const row = { ...(at >= 0 ? list[at] : {}), id: item.id, name: item.name, [priceKey]: Number(item[priceKey]) || 0 };
       if (at >= 0) list[at] = row; else list.push(row);
@@ -319,12 +318,12 @@ export const HospitalSetup = () => {
 
   // ---- Catalogue editing — every field in place, nothing in a dialog ----------------------------
   const setItem = (kind, i, patch) => {
-    const set = kind === "spec" ? setSpecialtyTypes : setLabTests;
+    const set = setSpecialtyTypes;
     set((list) => list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   };
   const addItem = (kind) => {
-    const set = kind === "spec" ? setSpecialtyTypes : setLabTests;
-    const blank = kind === "spec" ? { id: newId(), name: "", fee: 0 } : { id: newId(), name: "", price: 0 };
+    const set = setSpecialtyTypes;
+    const blank = { id: newId(), name: "", fee: 0 };
     set((list) => [...list, blank]);
   };
   /**
@@ -333,10 +332,10 @@ export const HospitalSetup = () => {
    * remembers setting.
    */
   const removeItem = (kind, i) => {
-    const serviceKey = kind === "spec" ? "specialist" : "laboratory";
-    const list = kind === "spec" ? specialtyTypes : labTests;
+    const serviceKey = "specialist";
+    const list = specialtyTypes;
     const gone = list[i];
-    (kind === "spec" ? setSpecialtyTypes : setLabTests)((l) => l.filter((_, j) => j !== i));
+    setSpecialtyTypes((l) => l.filter((_, j) => j !== i));
     if (!gone) return;
     setPatientTypes((types) => types.map((p) => {
       const rule = ruleFor(p, serviceKey);
@@ -403,7 +402,6 @@ export const HospitalSetup = () => {
   const generalBase = isPrivate ? Number(consultationFee) || 0 : Number(opdFee) || 0;
   const generalLabel = isPrivate ? "Consultation" : "General OPD";
   const specTotal = specialtyTypes.reduce((s, x) => s + (Number(x.fee) || 0), 0);
-  const labTotal = labTests.reduce((s, x) => s + (Number(x.price) || 0), 0);
 
   /** One editable catalogue row: number, name, price, remove. */
   const catalogueRow = (kind, x, i, priceKey) => {
@@ -444,17 +442,24 @@ export const HospitalSetup = () => {
 
   return (
     <div ref={screenRef} className="w-full flex flex-col" style={{ height: screenHeight }}>
-      {/* ===== HEADER — identity and the ONE Save button for the whole screen ===== */}
+      {/* ===== HEADER — identity and the ONE Save button for the whole screen =====
+          Embedded in System Config, the icon/title/subtitle would just repeat the section header the
+          host page already prints above this component — only the Save button (and dirty badge) earn
+          their place here, and dropping the rest gives the lists below more of the fixed-height screen. */}
       <div className="flex items-center gap-3 shrink-0 mb-3">
-        <span className="flex items-center justify-center h-10 w-10 rounded-xl shrink-0" style={{ background: "#2563eb", color: "#fff" }}>
-          <i className="pi pi-building" style={{ fontSize: "1.15rem" }} />
-        </span>
-        <div className="min-w-0">
-          <div className="text-xl font-bold leading-tight">Hospital Setup</div>
-          <div className="text-xs text-gray-500 truncate">
-            Each tab is a patient category and what it pays. Base Prices, on the right, is the hospital's own price list.
-          </div>
-        </div>
+        {!embedded && (
+          <>
+            <span className="flex items-center justify-center h-10 w-10 rounded-xl shrink-0" style={{ background: "#2563eb", color: "#fff" }}>
+              <i className="pi pi-building" style={{ fontSize: "1.15rem" }} />
+            </span>
+            <div className="min-w-0">
+              <div className="text-xl font-bold leading-tight">Hospital Setup</div>
+              <div className="text-xs text-gray-500 truncate">
+                Each tab is a patient category and what it pays. Base Prices, on the right, is the hospital's own price list.
+              </div>
+            </div>
+          </>
+        )}
         {dirty && (
           <span className="ml-auto text-[11px] font-semibold rounded-full px-2.5 py-1 shrink-0 flex items-center gap-1.5"
             style={{ background: "#fef3c7", color: "#b45309" }}>
@@ -478,7 +483,6 @@ export const HospitalSetup = () => {
               opdUniversal={opdUniversal}
               onUnlockOpd={() => setOpdUniversal(false)}
               specialtyTypes={specialtyTypes}
-              labTests={labTests}
               onPatch={(updater) => patchCategory(i, updater)}
               onRename={(name) => renameCategory(i, name)}
               onDelete={() => removeCategory(i)}
@@ -543,18 +547,10 @@ export const HospitalSetup = () => {
                   ? <div className="p-4 text-sm text-gray-400">No specialties yet — press <b>Add</b> and type the name and fee.</div>
                   : specialtyTypes.map((x, i) => catalogueRow("spec", x, i, "fee"))}
               </Box>
-
-              <Box icon="pi pi-flask" title="Laboratory Prices" count={labTests.length}
-                sub="Each test's standard price"
-                right={<Button icon="pi pi-plus" label="Add" size="small" outlined className="shrink-0" onClick={() => addItem("lab")} />}
-                footer={<BoxFooter><span className="text-gray-500">{labTests.length} tests</span><span className="text-gray-700">Total {pkr(labTotal)}</span></BoxFooter>}>
-                {labTests.length === 0
-                  ? <div className="p-4 text-sm text-gray-400">No tests yet — press <b>Add</b> and type the name and price.</div>
-                  : labTests.map((x, i) => catalogueRow("lab", x, i, "price"))}
-              </Box>
             </div>
           </div>
         </TabPanel>
+
       </TabView>
 
       {/* ===== Add a fee category — the ONE dialog on this screen =====

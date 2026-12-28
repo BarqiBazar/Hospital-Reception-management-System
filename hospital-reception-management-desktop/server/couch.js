@@ -14,7 +14,7 @@ const baseDatabases = [
     // transaction/appointment/reports controllers; they are removed when those are rewritten (Phase 4/5).
     'products',
     'stock',
-    'stockHistory',
+    'stock_history',
     'patients',
     'patients_id',
     'transactions',
@@ -23,12 +23,16 @@ const baseDatabases = [
     'expenses',
     'expensecategories',
     'refund',
-    'refundRef',
+    'refund_ref',
     'doctor',
     // Government-hospital configuration DBs (Phase 3): departments, billing categories, lab test catalog.
     'opds',
     'visitcategories',
     'labtests',
+    // Laboratory shared configuration (tests, categories, result templates; no patient data).
+    'labconfig',
+    // Laboratory report PDFs (attachments), mirrored from lms-files.
+    'labfiles',
     // Location hierarchy reference data (Phase 4): District -> Tehsil -> Union Council -> Village.
     'locations',
     // Saved daily cash closings (accountant day-end reconciliation).
