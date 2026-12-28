@@ -14,6 +14,7 @@ const pouchDB = require("pouchdb");
 const { logInfo, logError } = require("../utils/logger");
 const syncTracker = require("../utils/syncTracker");
 const { createSyncScheduler, settingsFromEnv } = require("./syncScheduler");
+const { createConnectivityWatcher } = require("./connectivityWatcher");
 
 // ----------------------------------------------------------------------------------------------
 // Environment: "local" | "production". Chosen in the System screen (persisted via utils/envConfig)
@@ -297,10 +298,21 @@ syncDatabase(dbAmbulance, "ambulance");
 syncDatabase(dbPharmacy, "pharmacy");
 if (SYNC_ENABLED && syncSettings.mode !== "live") syncScheduler.start();
 
+// The moment the internet/LAN to CouchDB comes back after being down, sync right away instead of
+// waiting for the next scheduled round (up to an hour away). The scheduled round stays on as a
+// backstop for failures that aren't a connectivity drop.
+const connectivityWatcher = createConnectivityWatcher({
+  url: COUCH_DB_URI,
+  onOnline: () => { console.log("[Sync] connection to CouchDB restored — syncing now"); syncScheduler.syncNow(); },
+  logError,
+});
+if (SYNC_ENABLED && syncSettings.mode !== "live") connectivityWatcher.start();
+
 
 /** Stop the sync and close every database (shutdown). Gives up after `timeoutMs`: quitting must never hang. */
 async function closeDatabases({ timeoutMs = 8000 } = {}) {
   try { syncScheduler.stop(); } catch (e) { /* nothing to stop */ }
+  try { connectivityWatcher.stop(); } catch (e) { /* nothing to stop */ }
   for (const handle of syncHandles.splice(0)) {
     try { handle.cancel(); } catch (e) { /* already stopped */ }
   }
